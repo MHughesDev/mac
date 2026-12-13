@@ -1,5 +1,7 @@
 # Orbit Desktop session handoff
 
+See [START_HERE.md](START_HERE.md) for the first session and six assignment prompts.
+
 Read the [accepted architecture decisions](DECISIONS.md) before changing shared boundaries. They govern implementation direction.
 
 

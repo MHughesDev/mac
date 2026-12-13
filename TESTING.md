@@ -33,3 +33,5 @@ For a shared change run the mobile fixture with the candidate Mac checkout in a 
 ## Delivery
 
 Submit a scoped PR with issue, checks, supplied evidence, migration impact and rollback. Wait for the browser job to pass on the exact head. The deployment job is intentionally skipped for PRs. Merge after review and check main. A release uses the verified static artifact. Only deploy when requested via manual dispatch on main with Pages configured. Smoke the published URL and revert via PR to the last verified build on regression. No automatic production updates, telemetry or private uploads.
+
+Run `python verify_handoff.py` to check local links, required handoff documents and the six lanes. Pass another checkout path to validate the mobile docs.
