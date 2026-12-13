@@ -1,3 +1,4 @@
+(() => {
 const $ = (id) => document.getElementById(id);
 const env = (p, name, target) => ({
 	profile: p.id,
@@ -10,7 +11,12 @@ const env = (p, name, target) => ({
 const mobile = profiles[0].family === "mobile";
 const key = "orbit/" + profiles[0].family + "/1";
 document.title = mobile ? "Orbit Mobile" : "Orbit Desktop";
-$("info").onclick = () => $("about").showModal();
+$("info").onclick = () => {
+	$("compare-target").value = e.target;
+	$("min").value = "";
+	check();
+	$("about").showModal();
+};
 const state = JSON.parse(localStorage.getItem(key) || "null") || {
 	items: [env(profiles.at(-1), mobile ? "My phone" : "My desktop")],
 	index: 0,
@@ -37,24 +43,27 @@ function switchTo(i) {
 	$("details").innerHTML = "<b>" + label(p) + "</b><p>" + p.features + ".</p>";
 	$("caption").textContent =
 		"Target " + family(p) + " " + e.target + " · Interface preview only";
+	$("compare-target").value = e.target;
 	$("min").value = "";
 	check();
 	draw();
 }
 function check() {
+	const target = $("compare-target").value.trim();
 	const min = $("min").value.trim();
 	$("check").textContent = !min
 		? "Compare against " +
 			family(p) +
 			" " +
-			e.target +
+			target +
 			". Native apps cannot run here."
 		: {
 				invalid: "Enter a version like 17.5.1.",
 				below: "Below the app’s minimum version.",
 				meets: "Meets the version minimum. App compatibility is unverified.",
-			}[compare(e.target, min)];
+			}[compare(target, min)];
 }
+$("compare-target").oninput = check;
 $("min").oninput = check;
 $("environment").onchange = (event) => switchTo(Number(event.target.value));
 function resetTarget() {
@@ -289,6 +298,7 @@ function draw() {
 		}
 	}
 	tick();
+	notifyClient();
 }
 document.addEventListener("keydown", (event) => {
 	if (
@@ -300,5 +310,78 @@ document.addEventListener("keydown", (event) => {
 		draw();
 	}
 });
+// The reviewed client entrypoint is trusted. This is a UI API, not a sandbox.
+const listeners = new Set();
+function snapshot() {
+	return Object.freeze({
+		family: p.family,
+		profile: p.id,
+		index: state.index,
+		active: active || null,
+		tools: Object.freeze(Object.keys(icons)),
+		workspaces: Object.freeze(state.items.map((item, index) =>
+			Object.freeze({
+				id: item.id ?? null,
+				index,
+				name: item.name,
+				profile: item.profile,
+				target: item.target,
+			}),
+		)),
+	});
+}
+function notifyClient() {
+	if (!listeners.size) return;
+	const current = snapshot();
+	for (const listener of [...listeners]) {
+		try {
+			listener(current);
+		} catch (error) {
+			console.error("Orbit client render failed", error);
+		}
+	}
+}
+const workspaceAPI = Object.freeze({
+	snapshot,
+	open(tool) {
+		if (typeof tool !== "string" || !Object.hasOwn(icons, tool)) {
+			throw new RangeError("Unknown Orbit tool");
+		}
+		active = tool;
+		draw();
+	},
+	home() {
+		active = "";
+		draw();
+	},
+	switch(target) {
+		const index = typeof target === "string"
+			? state.items.findIndex(item => item.id === target)
+			: target;
+		if (!Number.isInteger(index) || index < 0 || index >= state.items.length) {
+			throw new RangeError("Unknown Orbit workspace");
+		}
+		switchTo(index);
+	},
+	subscribe(listener) {
+		if (typeof listener !== "function") throw new TypeError("Expected a listener");
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	},
+});
+let clientInit;
+let shellReady = false;
+window.Orbit = Object.freeze({
+	mountClient(major, init) {
+		if (major !== 1) throw new RangeError("Unsupported Orbit interface version");
+		if (typeof init !== "function") throw new TypeError("Expected a client initializer");
+		if (clientInit) throw new Error("An Orbit client is already registered");
+		clientInit = init;
+		if (shellReady) init(workspaceAPI);
+	},
+});
 switchTo(state.index);
+shellReady = true;
+clientInit?.(workspaceAPI);
 setInterval(tick, 1000);
+})();

@@ -1,0 +1,7 @@
+.fixture-heading {
+	margin: 24px auto;
+	color: white;
+}
+#device .clock {
+	display: none;
+}
