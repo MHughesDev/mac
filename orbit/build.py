@@ -19,7 +19,7 @@ def build():
     with TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)
         html = (root / "index.html").read_text(encoding="utf-8")
-        for source in (root / "style.css", root / "app.js", Path("profiles.js")):
+        for source in (root / "style.css", root / "app.js", root / "storage.js", Path("profiles.js")):
             copyfile(source, stage / source.name)
         for marker, (path, tag) in optional.items():
             if path.is_symlink():

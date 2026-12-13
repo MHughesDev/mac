@@ -457,3 +457,19 @@ dialog {
 		gap: 20px 13px;
 	}
 }
+
+#storage-banner:not(.storage-alert) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.storage-alert {
+  position: relative;
+  padding: 1rem;
+  background: #fff1dc;
+  color: #4e260a;
+  overflow-wrap: anywhere;
+}
+.storage-alert button { margin: 0.25rem; }
