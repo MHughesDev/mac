@@ -27,6 +27,8 @@ Versions allows temporary comparison against a different OS generation. Reopenin
 
 ## Proposed M3 automation contract
 
+The [local control core](CONTROL.md) implements the opt-in pipe protocol and consent lifecycle with in-memory fixtures. Application wiring and worker admission remain future work.
+
 Start with inherited local process pipes and a versioned request/reply protocol. No network service or browser URL token. External managers negotiate capabilities. Session IDs are opaque and distinct from OS device IDs. Requests carry a unique request ID, protocol major, session, operation and bounded payload. Replies echo the request ID with a result or a typed error. Reject malformed input and repeated mutations. Return unsupported for undeclared capabilities.
 
 Offer list, describe, observe, input, pause, take over, release and stop only after the corresponding feature passes isolation tests. A trusted human controls grants, scope, expiry, takeover and global pause. Check permission again at dispatch, drop queued input on takeover and keep control with the person until explicit release. Never resume after a crash without consent. Log event type, session and outcome only. Exclude input text, contents, screenshots and credentials. Capability negotiation does not confer permission.
