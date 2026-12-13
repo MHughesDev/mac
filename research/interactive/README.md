@@ -51,3 +51,14 @@ clang -std=c11 -D_CRT_SECURE_NO_WARNINGS window_win32.c -o "$env:TEMP/OrbitMeter
 ```
 
 The separate Windows program provides a known-good host comparison for later work. It cannot satisfy the identical-binary acceptance gate above. Neither program is in the browser distribution.
+
+## Fixed ARM64 entry experiment
+
+The [entry workflow](../../.github/workflows/guest.yml) builds a separate, tightly bounded original application. The earlier source-portability control remains independent. This experiment never accepts an external program, user-supplied file, launch argument or network client.
+
+1. On an ARM64 Mac, the dependency-free Rust emitter in `guest/` writes the fixed instruction sequence in `guest/src/program.rs`. Clang links the guest main and four native bridge functions into one Mach-O. AppKit receives the fixed input sequence. The native check compares the observed main address with LC_MAIN and captures the client view.
+2. On Windows x64 the build verifies the native job’s SHA-256 before embedding the same linked file in a separate Win32 host PE as data. The Rust interpreter starts at the declared entry file offset. It checks the main symbol, recognizes only the exact reviewed instructions and resolves BL calls exclusively to the four expected symbol targets. It rejects any other sequence before calling the host. There is no general loader, executable mapping or JIT.
+3. The guest holds field and focus state in registers. It handles pointer hit tests, editing, incrementing, glyph selection and the display list. The adapter creates a window, receives raw client coordinates and digit or editing events, presents bounded literal rectangles, and closes. The host rasterizes the rectangles. This interface replaces the platform-dependent bridge at its four call boundaries. It does not emulate arbitrary system APIs, Objective-C or AppKit on Windows.
+4. The candidate must match the exact linked file, entry offset, each delivered event, focus and field state, and all eight client captures. The run stops on unexpected inputs, invalid bridge calls or instruction budget exhaustion. The interpreter uses at most 50,000 steps and accepts nine specific events. Its stack model handles only the four fixed register pairs. The workflow limits the build artifact to one MiB and each recording job step to one minute.
+
+Run `cargo test --locked --offline --manifest-path guest/Cargo.toml` here for host-independent validation. A passing local test does not establish a native result. The controlled host uses scripted input in native windows, not physical peripherals. The broader #10 goal still requires seeded interactions, a physical Windows host with virtualization disabled and further application coverage. The browser product is unchanged. To roll back the experiment revert its PR while retaining the separate portability control.

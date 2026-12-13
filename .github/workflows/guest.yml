@@ -1,0 +1,93 @@
+name: Owned ARM64 entry and window bridge
+on:
+  pull_request:
+    paths: [research/interactive/**, .github/workflows/guest.yml]
+  push:
+    branches: [main]
+    paths: [research/interactive/**, .github/workflows/guest.yml]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: research/interactive
+jobs:
+  guest-reference:
+    runs-on: macos-15
+    timeout-minutes: 6
+    outputs:
+      digest: ${{ steps.capture.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Build original entry and native bridge
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcrun clang --version
+          rustc -Vv
+          cargo test --manifest-path guest/Cargo.toml --locked --offline
+          cargo run --manifest-path guest/Cargo.toml --locked --offline --bin emit > main.s
+          mkdir evidence
+          xcrun clang -Wall -Wextra -Werror test_meter.c -o test-meter
+          ./test-meter > evidence/expected.rgba
+          xcrun clang -DORBIT_ENTRY -fobjc-arc -Wall -Werror -framework AppKit window.m main.s -o evidence/window
+          xcrun otool -l evidence/window > evidence/layout.txt
+      - id: capture
+        timeout-minutes: 1
+        run: |
+          ./evidence/window > evidence/native.tsv
+          cat evidence/native.tsv
+          python check_reference.py
+          echo "digest=$(shasum -a 256 evidence/window | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linked-window
+          path: research/interactive/evidence/
+          retention-days: 3
+  guest-replay:
+    needs: guest-reference
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      APPKIT_SHA: ${{ needs.guest-reference.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: linked-window
+          path: research/interactive/evidence
+      - run: python -m pip install Pillow==11.3.0
+      - name: Authenticate and embed the exact owned Mach-O
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected x64' }
+          if ((Get-Item evidence/window).Length -gt 1048576) { throw 'Oversized binary' }
+          if ((Get-FileHash evidence/window -Algorithm SHA256).Hash -ne $env:APPKIT_SHA) { throw 'Wrong guest' }
+          rustc -Vv
+          clang --version
+          New-Item -ItemType Directory windows
+          cargo build --manifest-path guest/Cargo.toml --locked --offline --lib --features linked --release
+          if ($LASTEXITCODE) { throw 'Interpreter build failed' }
+          clang -std=c11 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -DORBIT_ENTRY window_win32.c guest/target/release/orbit_window_guest.lib -o windows/host.exe -luser32 -lgdi32 -lws2_32 -luserenv -ladvapi32 -lntdll -lbcrypt -ldbghelp -lsynchronization
+      - name: Dispatch from guest entry and compare client captures
+        timeout-minutes: 1
+        run: |
+          ./windows/host.exe > windows/native.tsv
+          if ($LASTEXITCODE) { throw 'Guest stopped' }
+          Get-Content windows/native.tsv
+          python check_guest.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: guest-win32
+          path: research/interactive/windows/
+          retention-days: 3

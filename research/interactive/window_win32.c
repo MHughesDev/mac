@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "meter.h"
+#ifdef ORBIT_ENTRY
+#include "guest/bridge.h"
+#endif
 
 static Meter meter;
 static unsigned events, paints;
@@ -21,7 +24,11 @@ static void require(int ok, const char *message) {
 
 static void render(HDC dc) {
     Frame frame;
+#ifdef ORBIT_ENTRY
+    blit(frame);
+#else
     paint(&meter, frame);
+#endif
     for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
         Pixel *p = &frame[y][x];
         unsigned char red = p->r;
@@ -37,7 +44,11 @@ static LRESULT CALLBACK responder(HWND hwnd, UINT message, WPARAM key, LPARAM ar
         case WM_LBUTTONDOWN: {
             int x = GET_X_LPARAM(arg), y = GET_Y_LPARAM(arg);
             snprintf(input, sizeof(input), "click:%d:%d", x, y);
+#ifdef ORBIT_ENTRY
+            raw_pointer(x,y);
+#else
             click(&meter, x, y);
+#endif
             events++;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
@@ -45,7 +56,11 @@ static LRESULT CALLBACK responder(HWND hwnd, UINT message, WPARAM key, LPARAM ar
         case WM_CHAR: {
             unsigned value = key == VK_BACK ? 127 : (unsigned)key;
             snprintf(input, sizeof(input), "key:%u", value);
+#ifdef ORBIT_ENTRY
+            raw_key(value);
+#else
             type_key(&meter, value);
+#endif
             events++;
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
@@ -102,9 +117,8 @@ static void deliver(HWND hwnd, UINT message, WPARAM key, LPARAM position) {
     DispatchMessageW(&msg);
 }
 
-int main(int argc, char **argv) {
-    int scripted = argc == 2 && strcmp(argv[1], "--record") == 0;
-    require(argc == 1 || scripted, "Expected no arguments or --record");
+static HWND hwnd;
+static void create_window(void) {
     SetProcessDPIAware();
     WNDCLASSW wc = {.lpfnWndProc = responder, .hInstance = GetModuleHandleW(NULL),
                     .lpszClassName = L"OrbitMeter"};
@@ -113,7 +127,7 @@ int main(int argc, char **argv) {
     DWORD style = WS_CAPTION | WS_SYSMENU;
     RECT bounds = {0, 0, WIDTH, HEIGHT};
     require(AdjustWindowRect(&bounds, style, FALSE), "Sizing failed");
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Orbit \x00b7 Counter", style,
+    hwnd = CreateWindowW(wc.lpszClassName, L"Orbit \x00b7 Counter", style,
         CW_USEDEFAULT, CW_USEDEFAULT, bounds.right - bounds.left, bounds.bottom - bounds.top,
         NULL, NULL, wc.hInstance, NULL);
     require(hwnd != NULL, "Window creation failed");
@@ -121,6 +135,15 @@ int main(int argc, char **argv) {
     RECT client;
     require(GetClientRect(hwnd, &client) && client.right == WIDTH && client.bottom == HEIGHT,
             "Incorrect client dimensions");
+}
+
+#ifdef ORBIT_ENTRY
+#include "guest/win32.inc"
+#else
+int main(int argc, char **argv) {
+    int scripted = argc == 2 && strcmp(argv[1], "--record") == 0;
+    require(argc == 1 || scripted, "Expected no arguments or --record");
+    create_window();
     if (!scripted) {
         MSG msg;
         int result;
@@ -149,3 +172,4 @@ int main(int argc, char **argv) {
     record(hwnd, 8);
     return 0;
 }
+#endif

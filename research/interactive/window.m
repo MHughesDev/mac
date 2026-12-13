@@ -1,6 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <mach-o/ldsyms.h>
 #include "meter.h"
+#ifdef ORBIT_ENTRY
+#include "guest/bridge.h"
+#endif
 
 static void require(BOOL ok, NSString *message) {
     if (!ok) { NSLog(@"%@", message); exit(1); }
@@ -22,14 +25,22 @@ static void require(BOOL ok, NSString *message) {
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     snprintf(input, sizeof(input), "click:%d:%d", (int)p.x, (int)p.y);
+#ifdef ORBIT_ENTRY
+    raw_pointer((int)p.x, (int)p.y);
+#else
     click(&meter, (int)p.x, (int)p.y);
+#endif
     events++;
     [self setNeedsDisplay:YES];
 }
 - (void)keyDown:(NSEvent *)event {
     if (event.characters.length != 1) return;
     snprintf(input, sizeof(input), "key:%u", (unsigned)[event.characters characterAtIndex:0]);
+#ifdef ORBIT_ENTRY
+    raw_key([event.characters characterAtIndex:0]);
+#else
     type_key(&meter, [event.characters characterAtIndex:0]);
+#endif
     events++;
     [self setNeedsDisplay:YES];
 }
@@ -39,7 +50,11 @@ static void require(BOOL ok, NSString *message) {
 }
 - (void)drawRect:(NSRect)dirty {
     Frame frame;
+#ifdef ORBIT_ENTRY
+    blit(frame);
+#else
     paint(&meter, frame);
+#endif
     unsigned char *pixels[5] = {(unsigned char *)frame};
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
         initWithBitmapDataPlanes:pixels pixelsWide:WIDTH pixelsHigh:HEIGHT bitsPerSample:8
@@ -84,26 +99,35 @@ static void pointer(NSWindow *window, MeterView *view, int x, int y) {
         windowNumber:window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:0]];
 }
 
-int main(int argc, char **argv) {
-    uintptr_t entry = (uintptr_t)&main - (uintptr_t)&_mh_execute_header;
-    @autoreleasepool {
-        BOOL scripted = argc == 2 && strcmp(argv[1], "--record") == 0;
-        require(argc == 1 || scripted, @"Expected no arguments or --record");
+static NSWindow *window;
+static MeterView *view;
+static void create_window(void) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,WIDTH,HEIGHT)
+        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,WIDTH,HEIGHT)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
             backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.title = @"Orbit · Counter";
-        MeterView *view = [[MeterView alloc] initWithFrame:NSMakeRect(0,0,WIDTH,HEIGHT)];
+        view = [[MeterView alloc] initWithFrame:NSMakeRect(0,0,WIDTH,HEIGHT)];
         window.contentView = view;
         window.delegate = view;
         strcpy(view->input, "open");
         [window center];
         [window makeKeyAndOrderFront:nil];
         require([window makeFirstResponder:view], @"Missing keyboard responder");
+}
+
+#ifdef ORBIT_ENTRY
+#include "guest/appkit.inc"
+#else
+int main(int argc, char **argv) {
+    uintptr_t entry = (uintptr_t)&main - (uintptr_t)&_mh_execute_header;
+    @autoreleasepool {
+        BOOL scripted = argc == 2 && strcmp(argv[1], "--record") == 0;
+        require(argc == 1 || scripted, @"Expected no arguments or --record");
+        create_window();
         if (!scripted) {
             while (window.visible) {
                 @autoreleasepool {
@@ -139,3 +163,4 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+#endif
