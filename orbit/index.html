@@ -4,7 +4,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbit</title>
 <link rel="icon" href="data:,">
+<!-- tokens -->
 <link rel="stylesheet" href="style.css">
+<!-- client-style -->
 <body>
 <header><strong><i></i> Orbit</strong>
 <select aria-label="Workspace" id="environment"></select>
@@ -17,6 +19,8 @@
 <h2>Version details</h2>
 <div id="details"></div>
 <p id="caption"></p>
+<label for="compare-target">Compare against (temporary)</label>
+<input id="compare-target" inputmode="decimal" maxlength="16">
 <label for="min">App minimum OS version</label>
 <input id="min" inputmode="decimal" placeholder="e.g. 18.2" maxlength="16">
 <p id="check" role="status"></p>
@@ -32,4 +36,5 @@
 </form></dialog>
 <script src="profiles.js"></script>
 <script src="app.js"></script>
+<!-- client-script -->
 </body></html>
