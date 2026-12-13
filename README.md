@@ -43,3 +43,9 @@ Apache-2.0. No affiliation with Apple.
 - **Tasks** saves unfinished additions and edits locally, even when you switch tools. Use **Save** to commit an edit or **Cancel** to return to the previous text.
 - Undo restores the most recent deleted note and cleared task group in each workspace until you refresh or close the page. A new deletion replaces the previous undo for that tool. Export anything important before deleting it.
 - **Timer** continues counting between visits until you pause or reset it.
+
+### Arrange your desktop
+
+Open Notes and Tasks from the dock to use them side by side. Drag a title bar to move a window or its lower corner to resize it. Keyboard users can focus **Move** and use the arrow keys to reposition the window or Shift plus an arrow key to resize it. Use **Maximize** and **Restore** to change the view without losing the previous size. Minimize keeps the tool open. Choose it in the dock to bring it back.
+
+Each workspace remembers the open windows, stacking order and normal bounds in this browser. Narrow desktops show the front tool, then return to the previous arrangement when widened. Escape closes the foremost window after transient dialogs are dismissed. The mobile overlay keeps its single foreground tool.

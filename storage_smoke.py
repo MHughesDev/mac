@@ -88,6 +88,10 @@ def exercise(browser, url):
     page.get_by_role("button", name="Notes").click()
     assert page.input_value("textarea") == "<em>Olá</em>"
 
+    wait(page)
+    after_open = page.evaluate(READ)["metadata"][0]["revision"]
+    assert after_open == 2  # Layout change after migration.
+
     # Two tabs hold the same revision. B cannot overwrite A, even without delivery of a broadcast.
     other = page.context.new_page()
     other.add_init_script("window.BroadcastChannel = undefined")
@@ -101,7 +105,7 @@ def exercise(browser, url):
     draft = json.loads(recovery(other))
     assert draft["workspaces"][meta["activeId"]]["notes"][0]["text"] == "second draft"
     saved = page.evaluate(READ)
-    assert saved["metadata"][0]["revision"] == 2
+    assert saved["metadata"][0]["revision"] == after_open + 1
     assert (
         next(n for n in saved["documents"] if n["id"] == selected["activeNoteId"])[
             "text"

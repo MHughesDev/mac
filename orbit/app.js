@@ -193,29 +193,40 @@ function tick() {
 	$("hero").textContent = time;
 
 }
-let cleanup;
+let cleanup, desktop;
+
+function mobileHome() {
+	const tool = active;
+	active = "";
+	draw();
+	if (tool) $("device").querySelector('.apps button[title="' + tool + '"]')?.focus();
+}
+
 function renderTool(tool,panel){
   if(tool!=="Settings" && tool!=="About") return OrbitTools.mount(tool,panel,{item:e,save});
   const glass=p.version>=26;
 	function action(text, fn) {
 		const b = document.createElement("button");
-		b.textContent = text;
+		b.textContent = text();
 		b.className = "action";
 		b.onclick = () => {
 			fn();
 			save();
-			draw();
+			$("device").classList.toggle("night", e.night);
+			$("device").classList.toggle(glass ? "clear" : "dark", e.alt);
+			b.textContent = text();
+			notifyClient();
 		};
 		panel.append(b, document.createElement("br"));
 	}
 	if (tool === "Settings") {
 		action(
-			e.night ? "Day wallpaper" : "Night wallpaper",
+			() => e.night ? "Day wallpaper" : "Night wallpaper",
 			() => (e.night = !e.night),
 		);
 		if (glass || p.version === 18)
 			action(
-				e.alt ? "Color icons" : glass ? "Clear icons" : "Dark icons",
+				() => e.alt ? "Color icons" : glass ? "Clear icons" : "Dark icons",
 				() => (e.alt = !e.alt),
 			);
 	} else {
@@ -257,13 +268,24 @@ function draw() {
 		Object.keys(icons).map(icon).join("") +
 		"</div>" +
 		(phone ? '<button class="home" aria-label="Home"></button>' : "");
-	root.querySelectorAll("button").forEach(
-		(b) =>
-			(b.onclick = () => {
-				active = b.className === "home" ? "" : b.title;
-				draw();
-			}),
-	);
+	if (!phone) {
+		desktop = mountWindows(root, {
+			item: e, save, mount: renderTool,
+			onActive(tool) {
+				active = tool;
+				notifyClient();
+			},
+		});
+		active = desktop.active;
+		cleanup = desktop.dispose;
+		tick();
+		notifyClient();
+		return;
+	}
+	for (const button of root.querySelectorAll(".apps button")) {
+		button.onclick = () => workspaceAPI.open(button.title);
+	}
+	root.querySelector(".home").onclick = mobileHome;
 	if (active) {
 		root.querySelector(".clock").hidden = true;
 		const panel = document.createElement("div");
@@ -274,10 +296,7 @@ function draw() {
 			"</h2>";
 		root.append(panel);
 		panel.querySelector("button").focus();
-		panel.querySelector("button").onclick = () => {
-			active = "";
-			draw();
-		};
+		panel.querySelector("button").onclick = mobileHome;
 		cleanup = renderTool(active, panel);
 	}
 	tick();
@@ -285,12 +304,12 @@ function draw() {
 }
 document.addEventListener("keydown", (event) => {
 	if (
-		event.key === "Escape" &&
+		event.key === "Escape" && !event.defaultPrevented &&
 		!document.querySelector("dialog[open]") &&
 		active
 	) {
-		active = "";
-		draw();
+		if (mobile) mobileHome();
+		else desktop.close();
 	}
 });
 // The reviewed client entrypoint is trusted. This is a UI API, not a sandbox.
@@ -330,12 +349,13 @@ const workspaceAPI = Object.freeze({
 		if (typeof tool !== "string" || !Object.hasOwn(icons, tool)) {
 			throw new RangeError("Unknown Orbit tool");
 		}
+		if (!mobile) return desktop.open(tool);
 		active = tool;
 		draw();
 	},
 	home() {
-		active = "";
-		draw();
+		if (mobile) mobileHome();
+		else desktop.home();
 	},
 	switch(target) {
 		const index = typeof target === "string"

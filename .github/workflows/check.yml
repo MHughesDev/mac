@@ -27,6 +27,7 @@ jobs:
       - run: python smoke.py
       - run: python storage_smoke.py
       - run: python tools_smoke.py
+      - run: python windows_smoke.py
       - name: Include distribution license and notices
         run: |
           cp LICENSE dist/LICENSE
