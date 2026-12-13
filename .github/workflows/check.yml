@@ -33,6 +33,8 @@ jobs:
           cp LICENSE dist/LICENSE
           if test -f NOTICE; then cp NOTICE dist/NOTICE; fi
           cmp LICENSE dist/LICENSE
+      - name: Check packaged assets and desktop interactions
+        run: python tests/browser/release.py
       - uses: actions/upload-artifact@v6
         with:
           name: orbit-desktop
