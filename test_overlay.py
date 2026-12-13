@@ -57,6 +57,7 @@ class OverlayTests(unittest.TestCase):
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(f'http://127.0.0.1:{server.server_port}/')
+            page.wait_for_selector(".fixture-heading")
             self.assertEqual(page.locator('.fixture-heading').count(), 1)
             self.assertFalse(page.locator('.clock').is_visible())
             page.evaluate("""() => {

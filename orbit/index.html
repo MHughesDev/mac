@@ -13,6 +13,14 @@
 <button id="add" aria-label="New workspace">＋</button>
 <button id="info">Versions</button>
 </header>
+<div id="storage-banner">
+  <span id="save-status" role="status">Opening workspaces…</span>
+  <div id="recovery" hidden>
+    <button id="backup">Download recovery copy</button>
+    <button id="retry">Retry</button>
+    <button id="reload">Reload</button>
+  </div>
+</div>
 <main><section aria-label="Workspace"><div id="device"></div></section></main>
 <dialog id="about">
 <form method="dialog">
@@ -35,6 +43,7 @@
 <footer><button type="button" id="cancel">Cancel</button><button class="primary">Create</button></footer>
 </form></dialog>
 <script src="profiles.js"></script>
+<script src="storage.js"></script>
 <script src="app.js"></script>
 <!-- client-script -->
 </body></html>

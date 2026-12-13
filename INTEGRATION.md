@@ -2,7 +2,7 @@
 
 ## Supported today
 
-The public dependency direction is [ios](https://github.com/MHughesDev/ios) → [mac](https://github.com/MHughesDev/mac). Mobile pins a reviewed Mac commit in the `mac` gitlink. Mac never requires an iOS checkout to build. Both clients run their build from their own repository root. The baseline static output includes index.html, style.css, app.js and profiles.js, plus the optional assets described below.
+The public dependency direction is [ios](https://github.com/MHughesDev/ios) → [mac](https://github.com/MHughesDev/mac). Mobile pins a reviewed Mac commit in the `mac` gitlink. Mac never requires an iOS checkout to build. Both clients run their build from their own repository root. The baseline static output includes index.html, style.css, storage.js, app.js and profiles.js, plus the optional assets described below.
 
 The client supplies a nonempty profiles array for one family and version comparison helpers. Each profile includes a stable id, family, integer major version, name and features text. Current clients initialize new users from the last listed profile. Keep historical IDs and explicitly test ordering. Mac provides `orbit.host.developer_dir()`, `run(*argv, timeout=30)` and `HostError`. Host tools run locally and never ship inside the static site.
 
@@ -15,12 +15,12 @@ The client supplies a nonempty profiles array for one family and version compari
 
 ## Shared client contract v1
 
-The builder reads optional client.js and client.css from the client root. Use a dedicated dist directory. Builds remove stale optional assets and preserve unrelated files. Shared orbit/tokens.css (if present) loads before style.css. Client CSS loads last. Scripts run in order profiles.js, app.js, client.js. These modules are trusted reviewed assets with full page access. Never load extensions from user uploads or remote URLs.
+The builder reads optional client.js and client.css from the client root. Use a dedicated dist directory. Builds remove stale optional assets and preserve unrelated files. Shared orbit/tokens.css (if present) loads before style.css. Client CSS loads last. Scripts run in order profiles.js, storage.js, app.js, client.js. These modules are trusted reviewed assets with full page access. Never load extensions from user uploads or remote URLs.
 
 Register once with `Orbit.mountClient(1, api => { ... })`. The initializer runs after the workspace is ready. Unsupported major versions, duplicate registrations and unknown targets throw before the requested action runs. See `tests/fixture/client.js` for a home screen example.
 
 - `api.snapshot()` returns frozen metadata including family, profile ID, current index, active tool name (null for home), tools and workspaces. Each workspace contains index, name, profile, target and id (null on legacy data). Notes and tasks remain outside this API.
-- `api.open("Notes")` opens a named built-in tool. `api.home()` restores the home surface. `api.switch(index)` selects an existing workspace. When storage supplies stable IDs, prefer `api.switch(id)`.
+- `api.open("Notes")` opens a named built-in tool. `api.home()` restores the home surface. `api.switch(index)` selects an existing workspace. Prefer `api.switch(id)`.
 - `api.subscribe(listener)` returns an unsubscribe function. Read the initial state via snapshot(). After each shell render the listener receives a new snapshot. Reattach client views inside #device because the shell replaces its children. Avoid synchronous navigation in listeners.
 
 Versions allows temporary comparison against a different OS generation. Reopening the dialog restores the workspace comparison target. The stored style and target remain unchanged.

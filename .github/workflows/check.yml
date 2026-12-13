@@ -25,6 +25,7 @@ jobs:
       - run: python -m unittest
       - run: python orbit/build.py
       - run: python smoke.py
+      - run: python storage_smoke.py
       - name: Include distribution license and notices
         run: |
           cp LICENSE dist/LICENSE

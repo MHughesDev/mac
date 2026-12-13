@@ -23,10 +23,16 @@ python -m http.server 8080 --directory dist --bind 127.0.0.1
 
 Open http://127.0.0.1:8080. Use **+** to create another workspace. **Versions** checks a manually entered minimum version only. This browser interface does not run native Mac apps. Each workspace stores unencrypted local data in this browser. Use a single tab, avoid sensitive notes and save a copy before clearing site data.
 
+## Saving and recovery
+
+Keep the same browser and origin (including port). Orbit copies the previous localStorage state to a family-specific IndexedDB database and verifies it before use. It preserves the original. Older builds can read only that older snapshot. Save important edits separately before downgrading.
+
+If storage fails, download the recovery JSON before clearing anything. It contains unencrypted user data for manual recovery. Retry a failed save after freeing space. If another tab has newer edits, keep the recovery copy and reload to see the committed version. Close old tabs before upgrading. This release does not import recovery JSON automatically.
+
 ## Development
 
 The shared UI and build tools live in `orbit/`. The [mobile client](https://github.com/MHughesDev/ios) pins a commit of this repository. Its native launcher uses the host module to locate the active Xcode installation on a real Mac. Each client supplies its own profiles. Preserve old profile IDs when adding styles.
 
-Run `node --test test.js`, `python -m unittest`, then build as above and run `python smoke.py` with Playwright and Chromium installed. Set UPDATE_PREVIEW=1 to refresh the screenshot. CI packages only dist. After merge, enable GitHub Pages with GitHub Actions as source and manually run **Verify and package** on main to deploy. PRs never deploy.
+Run `node --test test.js`, `python -m unittest`, then build as above and run `python smoke.py` and `python storage_smoke.py` with Playwright and Chromium installed. Set UPDATE_PREVIEW=1 to refresh the screenshot. CI packages only dist. After merge, enable GitHub Pages with GitHub Actions as source and manually run **Verify and package** on main to deploy. PRs never deploy.
 
 Apache-2.0. No affiliation with Apple.
