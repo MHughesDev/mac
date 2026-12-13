@@ -58,5 +58,5 @@ See [the delivery roadmap](ROADMAP.md) for acceptance criteria and [current stat
 
 - M1 #2 ships the optional mount, open, home and switch hooks against fixtures without waiting for Mobile. Verify an overlay build followed by a clean plain build in the same output directory. Mobile can immediately adopt that SHA in a pin-only PR.
 - M1 #3 owns the IndexedDB migration specified by MAC-03. Test failures before and after transaction commit with the original localStorage record intact.
-- M2 #8 publishes a tested candidate SHA before requiring adoption. Mobile #8 verifies that candidate, then Mac can close the cross-client gate. Do not block the upstream change on its own downstream pin.
-- M3 #9 provides the protocol fixture before Mobile #9 integrates. Both clients must report unsupported actions explicitly.
+- M2 #8 requires downstream verification. [Mobile PR #27](https://github.com/MHughesDev/ios/pull/27) pins Mac 38eb6a3. Confirm the exact gitlink, backup round trip and mobile checks from a recursive checkout. Monitor [issue #8](https://github.com/MHughesDev/mac/issues/8) for the result.
+- M3 #9 has [built-in Tasks evidence](https://github.com/MHughesDev/mac/issues/9#issuecomment-7682637728). The two demo clients have input scope only. Mobile integration, production worker limits and admission require separate evidence.

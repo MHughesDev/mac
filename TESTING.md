@@ -45,3 +45,9 @@ Run `python verify_handoff.py` to check local links, required handoff documents 
 The personal tools smoke test exercises literal markup, Unicode search and UTF-8 downloads, draft recovery across tool switches and reloads, edits, scoped undo and a narrow panel. To roll back the tools UI, revert the tools change without clearing IndexedDB. The earlier single-note editor displays only the active note. Reinstall the newer build to reach the other notes and task drafts.
 
 Run `python windows_smoke.py` after packaging for desktop window arrangement, text selection, launcher focus, narrow viewport recovery, reload and workspace isolation. The mobile overlay fixture also covers Escape and Close with keyboard focus restoration.
+
+## Independent release checks
+
+- For browser zoom, use a temporary profile at 1280 × 720. Select 200% under Chromium’s Appearance settings. At device scale 1 the page should now see a 640 × 360 CSS viewport and device pixel ratio 2. Try all five dock actions in light, dark and forced-color modes and use Escape after each. [Recorded results](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) cover Chromium on Linux.
+- For [recovery and downgrade](https://github.com/MHughesDev/mac/issues/3#issuecomment-7682636963), serve the legacy build from 16c1562 and the new build on distinct paths under one disposable origin. Restart the browser with the same temporary profile between builds. Verify the old build sees its original note, and the new build still has the recovered draft and both open tools.
+- Run the [optional Tasks demonstration](CONTROL.md#optional-tasks-demonstration) for explicit console control. The ordinary test suite runs the two-session regression headlessly. Test only disposable workspaces.
