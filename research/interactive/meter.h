@@ -15,6 +15,7 @@ typedef struct {
 typedef struct { uint8_t r, g, b, a; } Pixel;
 typedef Pixel Frame[HEIGHT][WIDTH];
 
+#ifndef ORBIT_ENTRY
 static void click(Meter *m, int x, int y) {
     if (x >= 12 && x < 180 && y >= 12 && y < 54) {
         m->focus = FIELD;
@@ -40,6 +41,8 @@ static void type_key(Meter *m, unsigned key) {
     m->digits[m->length] = 0;
 }
 
+#endif
+
 static void rect(Frame frame, int x, int y, int w, int h, int radius, unsigned color) {
     const Pixel pixel = {(color >> 16) & 255, (color >> 8) & 255, color & 255, 255};
     for (int v = 0; v < h; v++) for (int u = 0; u < w; u++) {
@@ -49,6 +52,7 @@ static void rect(Frame frame, int x, int y, int w, int h, int radius, unsigned c
     }
 }
 
+#ifndef ORBIT_ENTRY
 static void paint(const Meter *m, Frame frame) {
     const unsigned digits[10] = { 0x7b6f, 0x2c97, 0x73e7, 0x73cf, 0x5bc9,
                                   0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf };
@@ -70,4 +74,5 @@ static void paint(const Meter *m, Frame frame) {
     // Three adjacent strokes mark the native experiment.
     for (int i = 0; i < 3; i++) rect(frame, 16+i*10, 78-i*5, 7, 12+i*5, 3, 0xb39bff);
 }
+#endif
 #endif
