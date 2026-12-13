@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit · Desktop studio</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<body>
+<header><strong><i></i> Orbit</strong><small>Desktop studio</small><span>Local preview</span></header>
+<main>
+<aside>
+<p class="tag">WORKSPACE</p><h1>Desktop lab</h1>
+
+<label for="environment">Saved environment</label>
+<select id="environment"></select>
+<button id="add">＋ New environment</button>
+<hr>
+<div id="details"></div>
+<label for="min">App minimum OS version</label>
+<input id="min" inputmode="decimal" placeholder="e.g. 18.2" maxlength="16">
+<p id="check" role="status"></p>
+</aside>
+<section aria-label="Interactive preview">
+<div id="device"></div>
+<p id="caption"></p>
+</section>
+</main>
+<dialog><form id="create">
+<h2>New environment</h2>
+<label for="title">Name</label><input id="title" required maxlength="32" pattern=".*\S.*">
+<label for="profile">Interface profile</label><select id="profile"></select>
+<label for="target">OS version to compare against</label><input id="target" required maxlength="16" inputmode="decimal">
+<p>Profiles change appearance and interactions. The comparison version checks minimum requirements only. Native apps are unavailable.</p>
+<footer><button type="button" id="cancel">Cancel</button><button class="primary">Create</button></footer>
+</form></dialog>
+<script src="profiles.js"></script>
+<script src="app.js"></script>
+</body></html>

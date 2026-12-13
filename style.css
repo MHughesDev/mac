@@ -1,0 +1,387 @@
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	background: #f5f6fa;
+	color: #182337;
+	font:
+		15px system-ui,
+		sans-serif;
+}
+header,
+nav,
+footer,
+.bar,
+.dock,
+.apps,
+strong {
+	display: flex;
+	align-items: center;
+}
+header {
+	height: 72px;
+	padding: 0 5vw;
+	background: white;
+	border-bottom: 1px solid #e2e6ef;
+	gap: 20px;
+}
+strong {
+	font-size: 23px;
+	letter-spacing: -1px;
+	gap: 12px;
+}
+i {
+	display: block;
+	width: 24px;
+	height: 24px;
+	border: 6px solid #5055ef;
+	border-radius: 50%;
+	outline: 1px solid #5055ef;
+	outline-offset: 3px;
+}
+header span {
+	margin-left: auto;
+	font-size: 13px;
+	color: #167159;
+	background: #e6f8f1;
+	padding: 6px 12px;
+	border-radius: 20px;
+}
+main {
+	max-width: 1320px;
+	margin: auto;
+	display: grid;
+	grid-template-columns: 310px 1fr;
+	gap: 40px;
+	padding: 36px 4vw;
+}
+aside,
+dialog {
+	background: white;
+	border-radius: 24px;
+	padding: 26px;
+	border: 1px solid #e0e4eb;
+	align-self: start;
+}
+h1,
+h2 {
+	letter-spacing: -1px;
+	margin: 0 0 20px;
+}
+.tag {
+	letter-spacing: 2px;
+	font-size: 11px;
+	font-weight: 700;
+	color: #555bec;
+	margin: 0 0 6px;
+}
+button,
+select,
+input,
+textarea {
+	font: inherit;
+	color: inherit;
+	border-radius: 11px;
+	border: 1px solid #dbe1ea;
+	background: white;
+	padding: 11px;
+}
+button,
+select {
+	cursor: pointer;
+}
+button:hover {
+	filter: brightness(0.93);
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+	outline: 3px solid #7593fa;
+}
+nav {
+	background: #f0f2f6;
+	border-radius: 14px;
+	padding: 4px;
+}
+nav button {
+	flex: 1;
+	background: none;
+	border: 0;
+}
+nav [aria-pressed="true"] {
+	background: white;
+	box-shadow: 0 2px 6px #0001;
+}
+label {
+	display: block;
+	margin: 20px 0 7px;
+	font-size: 13px;
+	font-weight: 600;
+}
+input,
+select,
+textarea,
+#add {
+	width: 100%;
+}
+#add,
+.primary {
+	background: #494de6;
+	color: white;
+	margin-top: 10px;
+	border: none;
+	font-weight: 600;
+}
+p,
+small {
+	font-size: 13px;
+	line-height: 1.55;
+	color: #59667a;
+}
+hr {
+	border: 0;
+	border-top: 1px solid #e6e9ef;
+	margin: 24px 0;
+}
+dialog {
+	max-width: min(390px, 94vw);
+}
+dialog::backdrop {
+	background: #10172c70;
+	backdrop-filter: blur(6px);
+}
+footer {
+	justify-content: end;
+	gap: 8px;
+}
+footer .primary {
+	margin: 0;
+}
+section {
+	display: grid;
+	justify-items: center;
+	align-content: center;
+	min-width: 0;
+	width: 100%;
+}
+#device {
+	position: relative;
+	isolation: isolate;
+	overflow: hidden;
+	width: min(344px, 100%);
+	height: 660px;
+	border: 8px solid #141827;
+	border-radius: 46px;
+	color: white;
+	background: linear-gradient(
+		150deg,
+		#232d78,
+		#5c7bea 36%,
+		#f4bbcb 62%,
+		#fdaa71
+	);
+	box-shadow:
+		0 28px 60px -18px #1a254459,
+		0 0 0 2px #80869a;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+#device:before,
+#device:after {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: 43% -55% -52% -12%;
+	border-radius: 46% 65% 0 0;
+	transform: rotate(-32deg);
+	background: linear-gradient(
+		130deg,
+		#fff0ba,
+		#ff9f80 15%,
+		#ae4778 37%,
+		#3d236e 60%
+	);
+	box-shadow: inset 0 2px 3px #fff8;
+}
+#device:after {
+	inset: 59% -24% -47% -80%;
+	transform: rotate(22deg);
+	background: linear-gradient(155deg, #94ddff, #4a57de 21%, #18255e 53%);
+}
+#device.desktop {
+	width: 100%;
+	height: 540px;
+	border-radius: 22px;
+}
+.bar {
+	justify-content: space-between;
+	padding: 10px 20px;
+	font-size: 12px;
+	font-weight: 600;
+	width: 100%;
+}
+.mobile .bar:after {
+	content: "";
+	background: #101323;
+	width: 85px;
+	height: 23px;
+	border-radius: 20px;
+	position: absolute;
+	left: 50%;
+	transform: translateX(-50%);
+}
+.desktop .bar {
+	background: #1b255a;
+}
+.glass .bar,
+.glass .dock,
+.glass .panel {
+	backdrop-filter: blur(24px);
+	background: #ffffff24;
+	box-shadow: inset 0 1px 2px #fffa;
+}
+.clock {
+	text-align: center;
+	margin: 45px auto 35px;
+	letter-spacing: -4px;
+	font-size: 68px;
+	font-weight: 500;
+}
+.clock div {
+	letter-spacing: 0;
+	font-size: 16px;
+}
+.apps,
+.dock {
+	justify-content: center;
+	gap: 16px;
+}
+.dock {
+	margin: auto auto 20px;
+	padding: 10px 17px;
+	background: #ffffff52;
+	border-radius: 26px;
+}
+#device button {
+	padding: 0;
+	background: none;
+	border: 0;
+	color: inherit;
+}
+.icon {
+	display: grid;
+	place-items: center;
+	width: 54px;
+	height: 54px;
+	background: linear-gradient(150deg, var(--tone), var(--base));
+	border-radius: 16px;
+	margin: 0 auto 5px;
+	box-shadow:
+		inset 0 1px 2px #fffa,
+		0 6px 14px #0002;
+	color: white;
+}
+.icon svg {
+	width: 32px;
+	stroke: currentColor;
+	stroke-width: 1.6;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	fill: none;
+}
+.apps button,
+.dock button {
+	font-size: 11px;
+	text-shadow: 0 1px 4px #1119;
+}
+.dock .icon {
+	margin: 0;
+}
+.dark .icon {
+	background: #171923;
+	color: var(--tone);
+}
+.clear .icon {
+	background: #fff3;
+	backdrop-filter: blur(14px);
+}
+.panel,
+.glass .panel {
+	position: absolute;
+	top: 10%;
+	width: 92%;
+	height: 68%;
+	color: #172133;
+	background: #fffffff0;
+	border-radius: 21px;
+	padding: 18px;
+	overflow: auto;
+	box-shadow: 0 22px 60px #0003;
+}
+.desktop .panel {
+	max-width: 480px;
+}
+.glass .panel {
+	background: #ffffffd6;
+}
+#device .close {
+	float: right;
+	font-size: 22px;
+	width: 30px;
+	border-radius: 50%;
+	background: #0001;
+}
+textarea {
+	height: 75%;
+	resize: none;
+}
+#device .panel .action {
+	background: #484edc;
+	color: white;
+	padding: 10px 16px;
+	margin-top: 10px;
+}
+#device .home {
+	position: absolute;
+	bottom: 5px;
+	height: 12px;
+	width: 110px;
+	background: linear-gradient(white, white) center / 100% 4px no-repeat;
+}
+#caption {
+	text-align: center;
+	margin: 24px auto 0;
+}
+#device.night {
+	background: #141a49;
+}
+.night:before,
+.night:after {
+	filter: brightness(0.55);
+}
+@media (max-width: 780px) {
+	main {
+		grid-template-columns: 1fr;
+		gap: 26px;
+		padding: 20px;
+	}
+	header small {
+		display: none;
+	}
+	aside {
+		padding: 18px;
+	}
+	.apps,
+	.dock {
+		gap: 9px;
+	}
+	.icon {
+		width: 46px;
+		height: 46px;
+	}
+	.bar {
+		font-size: 10px;
+	}
+}
