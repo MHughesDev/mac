@@ -1,6 +1,6 @@
 # Local control core v1
 
-The core is off by default. No browser connection, launcher, network listener or host controls are included. The operator must explicitly select a trusted adapter and supply two private inherited binary pipes for each client. Never expose Python objects to an untrusted client. Importing this module creates no sessions.
+The core is off by default. The separate [Tasks demonstration](#optional-tasks-demonstration) is explicitly launched. The core alone opens no browser or network listener. The operator must explicitly select a trusted adapter and supply two private inherited binary pipes for each client. Never expose Python objects to an untrusted client. Importing this module creates no sessions.
 
 ## Operator lifecycle
 
@@ -48,3 +48,35 @@ Send one UTF-8 JSON object per line, including a final LF, up to 16,384 bytes pe
 Only input accepts a nonempty payload. All operations require an object payload. A reply echoes `id` with either `result` or `error`. Malformed frames use a null ID. Errors include `invalid`, `denied`, `unsupported`, `duplicate`, `request_limit`, `queue_full` and `adapter_failed`. The last 256 in-memory events retain only event type, known session ID and outcome.
 
 Run `python -m unittest test_control` to exercise two independent tool fixtures. This verifies the core only. Real host integration, resource admission and operator UI remain separate gates. To roll back, disconnect the clients and remove the host opt-in. No stored settings need migration.
+
+## Optional Tasks demonstration
+
+With Python 3.12, Playwright and Chromium installed as in [Testing](TESTING.md), run `python -m orbit.tasks_demo` from an interactive terminal at the repository root. This explicitly opens two temporary Chromium contexts named A and B, each running a fresh local build of Orbit Desktop. All workspace data disappears on exit. Use fictional task text because your terminal displays commands.
+
+The terminal is the trusted human operator. Two in-process test clients use the broker request path, each with a different session and no initial grant. Only the operator can authorize inputs for 1–300 seconds. Each input can append one printable task of up to 140 UTF-16 units. The clients have no observation scope. Inspect the actual Tasks windows to verify the result. Try these commands one line at a time.
+
+```text
+queue a No consent yet
+grant a 60
+grant b 60
+queue a Block this
+queue b Buy tea
+takeover a
+dispatch a
+dispatch b
+release a
+grant a 1
+queue a Wait two seconds before dispatch
+dispatch a
+pause
+resume
+quit
+```
+
+The first request is denied. Takeover drops A's queued change and blocks new grants until release. B saves one task. To see expiry, pause for two seconds before the last dispatch. Use `revoke b` to discard a grant or `stop b` to end the session permanently. Resume, release and restart never restore a grant.
+
+A single operator loop serializes commands. The broker checks consent when dispatch starts. It hands off one validated value synchronously without doing browser I/O under its lock. One fixed UI operation then checks the original Tasks window, foreground state and absence of drafts, submits the actual form and waits for a saved state. A changed UI revokes access. An ambiguous timeout after three seconds stops that session and discards the temporary context. Failed teardown ends the demo. Nothing retries. An accepted dispatch may finish before a pause or takeover is acknowledged. Acknowledgment waits for that operation to settle. It cannot undo a saved task.
+
+The bundled shell contains no demo channel or grants. The launcher handles local static requests for a synthetic address in memory and rejects other requests. No server, external client connection, real browser profile, arbitrary evaluator or debug port is exposed. The parent owns the browser. This is a trusted demonstration, with no production agent attachment or resource admission.
+
+Run `python -m unittest test_control test_tasks_demo` for protocol and tool evidence. The latter checks rendered tasks after reload, independence, draft preservation, expiry, pause, takeover ordering and timeout handling. For rollback, quit the demo. No production configuration changes.
