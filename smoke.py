@@ -7,7 +7,7 @@ from threading import Thread
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=None if os.getenv("CI") else shutil.which("chromium"))
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
     page = browser.new_page()
     page.set_default_timeout(3000)
     errors = []
