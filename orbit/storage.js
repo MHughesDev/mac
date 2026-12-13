@@ -56,8 +56,10 @@ const OrbitStorage = (() => {
 				check(typeof note.text === "string" && typeof note.title === "string");
 			}
 			check(Array.isArray(item.tasks));
+			check(item.taskDraft === undefined || typeof item.taskDraft === "string");
 			for (const task of item.tasks) {
 				identity(task.id);
+				check(task.draft === undefined || typeof task.draft === "string");
 				check(typeof task.text === "string" && typeof task.done === "boolean");
 			}
 		}

@@ -12,6 +12,7 @@ python -m unittest
 python orbit/build.py
 python smoke.py
 python storage_smoke.py
+python tools_smoke.py
 ```
 
 The smoke harness serves dist on ephemeral loopback. Keep the default screenshot unchanged unless intentionally refreshing it with UPDATE_PREVIEW=1. Review the rendered page. Record dependency, platform and skipped checks in every PR.
@@ -36,3 +37,5 @@ For a shared change run the mobile fixture with the candidate Mac checkout in a 
 Submit a scoped PR with issue, checks, supplied evidence, migration impact and rollback. Wait for the browser job to pass on the exact head. The deployment job is intentionally skipped for PRs. Merge after review and check main. A release uses the verified static artifact. Only deploy when requested via manual dispatch on main with Pages configured. Smoke the published URL and revert via PR to the last verified build on regression. No automatic production updates, telemetry or private uploads.
 
 Run `python verify_handoff.py` to check local links, required handoff documents and the six lanes. Pass another checkout path to validate the mobile docs.
+
+The personal tools smoke test exercises literal markup, Unicode search and UTF-8 downloads, draft recovery across tool switches and reloads, edits, scoped undo and a narrow panel. To roll back the tools UI, revert the tools change without clearing IndexedDB. The earlier single-note editor displays only the active note. Reinstall the newer build to reach the other notes and task drafts.

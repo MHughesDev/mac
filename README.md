@@ -33,6 +33,13 @@ If storage fails, download the recovery JSON before clearing anything. It contai
 
 The shared UI and build tools live in `orbit/`. The [mobile client](https://github.com/MHughesDev/ios) pins a commit of this repository. Its native launcher uses the host module to locate the active Xcode installation on a real Mac. Each client supplies its own profiles. Preserve old profile IDs when adding styles.
 
-Run `node --test test.js`, `python -m unittest`, then build as above and run `python smoke.py` and `python storage_smoke.py` with Playwright and Chromium installed. Set UPDATE_PREVIEW=1 to refresh the screenshot. CI packages only dist. After merge, enable GitHub Pages with GitHub Actions as source and manually run **Verify and package** on main to deploy. PRs never deploy.
+Run `node --test test.js`, `python -m unittest`, then build as above and run `python smoke.py` and `python storage_smoke.py` and `python tools_smoke.py` with Playwright and Chromium installed. Set UPDATE_PREVIEW=1 to refresh the screenshot. CI packages only dist. After merge, enable GitHub Pages with GitHub Actions as source and manually run **Verify and package** on main to deploy. PRs never deploy.
 
 Apache-2.0. No affiliation with Apple.
+
+### Personal tools
+
+- **Notes** keeps a title and plain text for each note. Search by title or body, choose a match and use **Save a copy** to download UTF-8 text. Delete is available when you have more than one note.
+- **Tasks** saves unfinished additions and edits locally, even when you switch tools. Use **Save** to commit an edit or **Cancel** to return to the previous text.
+- Undo restores the most recent deleted note and cleared task group in each workspace until you refresh or close the page. A new deletion replaces the previous undo for that tool. Export anything important before deleting it.
+- **Timer** continues counting between visits until you pause or reset it.

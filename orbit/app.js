@@ -191,13 +191,48 @@ function tick() {
 		time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 	$("time").textContent = time;
 	$("hero").textContent = time;
-	if ($("elapsed"))
-		$("elapsed").textContent =
-			Math.floor(
-				(e.duration || 0) + (e.start ? (Date.now() - e.start) / 1000 : 0),
-			) + " s";
+
+}
+let cleanup;
+function renderTool(tool,panel){
+  if(tool!=="Settings" && tool!=="About") return OrbitTools.mount(tool,panel,{item:e,save});
+  const glass=p.version>=26;
+	function action(text, fn) {
+		const b = document.createElement("button");
+		b.textContent = text;
+		b.className = "action";
+		b.onclick = () => {
+			fn();
+			save();
+			draw();
+		};
+		panel.append(b, document.createElement("br"));
+	}
+	if (tool === "Settings") {
+		action(
+			e.night ? "Day wallpaper" : "Night wallpaper",
+			() => (e.night = !e.night),
+		);
+		if (glass || p.version === 18)
+			action(
+				e.alt ? "Color icons" : glass ? "Clear icons" : "Dark icons",
+				() => (e.alt = !e.alt),
+			);
+	} else {
+		const about = document.createElement("p");
+		about.textContent =
+			e.name +
+			" · " +
+			label(p) +
+			" · " +
+			p.id +
+			". Saved in this browser. This original interface runs built-in tools only.";
+		panel.append(about);
+	}
 }
 function draw() {
+  cleanup?.();
+  cleanup=undefined;
 	const phone = mobile,
 		glass = p.version >= 26;
 	const root = $("device");
@@ -243,106 +278,7 @@ function draw() {
 			active = "";
 			draw();
 		};
-		function action(text, fn) {
-			const b = document.createElement("button");
-			b.textContent = text;
-			b.className = "action";
-			b.onclick = () => {
-				fn();
-				save();
-				draw();
-			};
-			panel.append(b, document.createElement("br"));
-		}
-		if (active === "Notes") {
-			const area = document.createElement("textarea");
-			area.placeholder = "Start a note…";
-			area.setAttribute("aria-label", "Note");
-			const note = e.notes.find(n=>n.id===e.activeNoteId);
-			area.value = note.text;
-			area.maxLength = 10000;
-			area.oninput = () => {
-				note.text = area.value;
-				save();
-			};
-			panel.append(area);
-			area.focus();
-			action("Save a copy", () => {
-				const link = document.createElement("a");
-				link.href = URL.createObjectURL(
-					new Blob([note.text], { type: "text/plain" }),
-				);
-				link.download = "Orbit Note.txt";
-				link.click();
-				setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-			});
-		} else if (active === "Tasks") {
-			const form = document.createElement("form");
-			form.innerHTML =
-				'<input required maxlength="140" aria-label="New task" placeholder="Add a task and press Enter"><button class="action">Add</button>';
-			panel.append(form);
-			const field = form.querySelector("input");
-			field.focus();
-			e.tasks ??= [];
-			form.onsubmit = (event) => {
-				event.preventDefault();
-				if (!field.value.trim()) return;
-				e.tasks.push({ id: OrbitStorage.uuid(), text: field.value.trim(), done: false });
-				save();
-				draw();
-			};
-			for (const task of e.tasks) {
-				const row = document.createElement("label");
-				const box = document.createElement("input");
-				box.type = "checkbox";
-				box.checked = task.done;
-				box.onchange = () => {
-					task.done = box.checked;
-					save();
-				};
-				row.append(box, document.createTextNode(task.text));
-				panel.append(row);
-			}
-			if (e.tasks.some((t) => t.done))
-				action(
-					"Clear completed",
-					() => (e.tasks = e.tasks.filter((t) => !t.done)),
-				);
-		} else if (active === "Settings") {
-			action(
-				e.night ? "Day wallpaper" : "Night wallpaper",
-				() => (e.night = !e.night),
-			);
-			if (glass || p.version === 18)
-				action(
-					e.alt ? "Color icons" : glass ? "Clear icons" : "Dark icons",
-					() => (e.alt = !e.alt),
-				);
-		} else if (active === "Timer") {
-			const out = document.createElement("h1");
-			out.id = "elapsed";
-			panel.append(out);
-			action(e.start ? "Pause" : "Start", () => {
-				if (e.start) {
-					e.duration = (e.duration || 0) + (Date.now() - e.start) / 1000;
-					e.start = null;
-				} else e.start = Date.now();
-			});
-			action("Reset", () => {
-				e.duration = 0;
-				e.start = null;
-			});
-		} else {
-			const about = document.createElement("p");
-			about.textContent =
-				e.name +
-				" · " +
-				label(p) +
-				" · " +
-				p.id +
-				". Saved in this browser. This original interface runs built-in tools only.";
-			panel.append(about);
-		}
+		cleanup = renderTool(active, panel);
 	}
 	tick();
 	notifyClient();
