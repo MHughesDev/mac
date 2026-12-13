@@ -47,3 +47,29 @@ Prove a native Mac reference run and the same SHA-256 on Windows x64 with virtua
 ## MAC-08 · Release authority
 
 Keep feature PRs small, ship a fresh static bundle only from reviewed inputs, lock upstream actions and dependencies as part of release hardening and generate a component and license inventory. Deploy manually after checks. Before updating a dependency prove the previous build and data can be restored. No private integration artifacts in public CI. A native installer requires separate signing, scanning and an operating system test matrix. Browser CI authorizes no native compatibility claim.
+
+## MAC-09 · Offline browser hosts
+
+**Accepted 2026-12-13.** This decision defines how a desktop host may embed Orbit. It does not certify a host or change how the standalone site is served.
+
+### User choice
+
+Expose Orbit Desktop (web) and Orbit Mobile (web) as separate browser experiences with stable IDs `orbit-desktop` and `orbit-mobile`. State that they run built-in web tools. Appearance and version comparisons do not imply native app support. A request for a native OS or Simulator must keep its requested target. If unavailable, explain the missing capability and let the person explicitly choose a web experience. Apply the same rule to automated creation.
+
+### Delivery and isolation
+
+- Package the reviewed static output locally. Record the source repository, exact commit, family, bundle digest and notices. Load only the selected bundle's declared files. Reject a missing or damaged bundle with a repair path. No fallback to a public site or a moving branch. Installing Chromium may require an initial download. Once provisioned, the workspace must start without network access.
+- Give every device an isolated persistent Chromium profile and stable local origin. Reopen the same device against its own data. Never reuse the person's regular browser or share a writable profile between devices. A workspace inside one device is an organizational choice. Only the device profile separates its data from another device.
+- Keep navigation within the selected experience. Permit only exact local asset requests and block popups and service workers. Block navigation to host files and caller-supplied URLs. Reject caller-supplied scripts. Imports and exports require explicit per-device file transfers. The host owns lifecycle, admission, per-device grants, audit and takeover. The web bundle receives no privileged bridge by default. Closing a view preserves saved work. Deleting a device or discarding its profile requires explicit destructive intent.
+
+### Ownership and updates
+
+Desktop owns the shared [client contract](CONTRACT_V1.md). [Mobile](https://github.com/MHughesDev/ios/blob/main/DECISIONS.md#ios-09--offline-mobile-hosts) owns its catalog, layout and Simulator integration and pins a reviewed Desktop revision. Desktop builds independently. A host consuming both must preserve Mobile's exact gitlink. Never silently relink its build against a newer Desktop release.
+
+Follow the [review sequence](INTEGRATION.md#change-sequence). Test the candidate on a copy of a saved profile, keep the last reviewed bundle and take a [workspace backup](BACKUPS.md) before migration. Activate updates after a clean stop. To roll back, restore the verified bundle and compatible profile, preserving newer data separately. Never clear storage or assume a database downgrade is safe.
+
+### Evidence required
+
+[Browser checks](TESTING.md) exercise the shared shell. Host integration still requires a fresh installation, an offline restart, simultaneous editing on two devices of the same family and one of the other family, independent restart and removal, blocked external navigation, denied access after takeover and rollback with drafts intact. Record the host OS, Chromium build, pins and results for each tested combination. A browser preview alone cannot satisfy these checks.
+
+Native Simulator operation requires its own compatible host and runtime. Keep all [application research](COMPATIBILITY.md#isolated-arm64-experiment) outside both browser bundles. The [MAC-07 gate](#mac-07--independent-application-compatibility-research) requires the exact owned binary, input and output evidence and a verified physical test environment. Recompiled source, selected functions, purpose-built bridges and hosted CI each have narrower evidence limits. None establishes general compatibility.

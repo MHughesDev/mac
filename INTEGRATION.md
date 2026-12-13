@@ -6,6 +6,8 @@ The public dependency direction is [ios](https://github.com/MHughesDev/ios) → 
 
 The client supplies a nonempty profiles array for one family and version comparison helpers. Each profile includes a stable id, family, integer major version, name and features text. Current clients initialize new users from the last listed profile. Keep historical IDs and explicitly test ordering. Mac provides `orbit.host.developer_dir()`, `run(*argv, timeout=30)` and `HostError`. Host tools run locally and never ship inside the static site.
 
+Hosts embedding local browser bundles must follow [MAC-09](DECISIONS.md#mac-09--offline-browser-hosts). The per-device Chromium profile belongs to the host. The shared shell owns workspace persistence within that profile.
+
 ## Change sequence
 
 1. Propose shared changes in Mac first. Write contract fixtures for both families. Keep the current mobile checkout working while the new API is optional.
