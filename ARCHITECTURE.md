@@ -1,5 +1,8 @@
 # Orbit Desktop architecture and behavior
 
+Read the [accepted architecture decisions](DECISIONS.md) before changing shared boundaries. They govern implementation direction.
+
+
 ## Boundaries
 
 Own the shared shell, build pipeline, workspace storage, desktop surface, shared host helpers and public client contract. The mobile repository owns mobile-specific behavior, runtime discovery and Simulator lifecycle. The [sibling project](https://github.com/MHughesDev/ios) is the only related public project needed for this design. No proprietary orchestration code, billing, credentials or private fixtures belong here.

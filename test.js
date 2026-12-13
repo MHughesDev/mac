@@ -12,8 +12,17 @@ test("numeric OS comparisons", () => {
 	])
 		assert.equal(compare(target, min), result);
 });
-test("revisioned profiles", () => {
-	assert.equal(new Set(profiles.map((p) => p.id)).size, profiles.length);
-	for (const p of profiles)
-		assert.equal(p.id, p.family + "-" + p.version + "-r1");
+const { validateCatalog } = require("./orbit/catalog-contract.cjs");
+const catalog = require("./profiles");
+test("desktop honors the shared contract", () => validateCatalog(catalog, "desktop"));
+test("saved IDs survive new revisions", () => {
+  const next = { ...profiles[0], id: "desktop-15-r2" };
+  validateCatalog({ ...catalog, profiles: [...profiles, next] }, "desktop");
+  assert.throws(() => validateCatalog({ ...catalog, profiles: [next] }, "desktop"), /Lost saved/);
+});
+test("reject incompatible profiles", () => {
+  for (const replacement of [{family:"mobile"}, {features:"<button>"}, {id:"desktop-15-r0"}]) {
+    const bad = [{...profiles[0], ...replacement}, ...profiles.slice(1)];
+    assert.throws(() => validateCatalog({...catalog, profiles:bad}, "desktop"));
+  }
 });
