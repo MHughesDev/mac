@@ -58,3 +58,31 @@
   cursor:nwse-resize;
   touch-action:none;
 }
+
+/* Give the workspace picker priority when text grows on a narrow desktop. */
+body:has(#device.desktop) header {
+  container: desktop-header / inline-size;
+}
+@container desktop-header (width < 15em) {
+  header strong {display:none}
+  #environment {min-width:44px;padding-inline:4px}
+  #info, #add {flex-shrink:0}
+  #info {padding-inline:6px}
+  #add {font-size:1rem}
+}
+
+/* A focused editor and its outline must fit inside even a resized window. */
+.window .tool-content {
+  container-type:size;
+  scroll-padding-block:8px;
+}
+.window .orbit-tool textarea {
+  max-height:100cqh;
+}
+.desktop .bar span {
+  white-space:nowrap;
+}
+.desktop .bar span:first-child {
+  overflow:hidden;
+  text-overflow:ellipsis;
+}

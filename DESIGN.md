@@ -26,3 +26,5 @@ The shell loads `orbit/tokens.css` before `orbit/style.css`. Client styles can r
 Navigation defaults to solid indigo. Glass appears only with backdrop filter support. Increased contrast, forced colors and reduced transparency restore opaque navigation. Reduced motion disables dock movement. The small-screen fallback reserves space for the dock and scrolls the active tool internally.
 
 Run `python -m unittest test_visual` with Playwright. Set `ORBIT_CAPTURES` to a directory outside the checkout for a local image set. The matrix includes 1280×720 and a 640×360 CSS viewport at device scale 2 to approximate the layout at 200% zoom. Browser zoom and OS accessibility settings still need a manual pass.
+
+On compact desktop windows, the editor fits the tool viewport and scrolls its focus ring into view on launch. At large text sizes the header can drop its duplicate brand label to preserve the workspace selector. The Notes capture suffixes 100, 125 and 200 denote root text percentages. The keyboard checks cover Escape and Close, then Tab to Timer.
