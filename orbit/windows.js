@@ -69,6 +69,8 @@ function mountWindows(root, {item, save, mount, onActive}) {
     if (!view) return buttons.get(fallback)?.focus();
     const target = view.last?.isConnected ? view.last : view.panel.querySelector("textarea") || view.panel.querySelector("input");
     target?.focus();
+    // Browsers may reveal only the caret when an editor receives focus.
+    if (target?.matches("textarea")) target.scrollIntoView({block: "nearest", inline: "nearest"});
     if (!view.panel.contains(document.activeElement)) view.panel.focus();
   }
 

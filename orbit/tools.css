@@ -34,3 +34,6 @@
 	color: var(--ink, #172133);
 	background: var(--surface-soft, #edf1fa);
 }
+.panel .task-list input[type="checkbox"] {
+	flex: none;
+}

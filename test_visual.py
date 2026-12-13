@@ -66,3 +66,39 @@ class VisualTests(unittest.TestCase):
             panel.getBoundingClientRect().bottom <= document.querySelector('.dock').getBoundingClientRect().top"""))
         if folder:
             page.screenshot(path=Path(folder) / f"desktop-{width}-{mode}-task.png")
+        if mode == "light":
+            page.get_by_label("New task").fill("Tea")
+            page.get_by_role("button", name="Add", exact=True).click()
+            checkbox = page.get_by_role("checkbox")
+            self.assertLessEqual(checkbox.evaluate("el => el.offsetWidth"), 24)
+            self.assertGreaterEqual(checkbox.evaluate("el => el.parentElement.offsetHeight"), 44)
+            checkbox.check()
+            self.assertTrue(checkbox.is_checked())
+        if width <= 640 and mode in ("light", "more", "forced"):
+            page.keyboard.press("Escape")
+            self.check_editor(page, width, mode, folder)
+
+    def check_editor(self, page, width, mode, folder):
+        # Text enlargement and browser zoom exercise different constraints.
+        percent = {"light": 100, "more": 125, "forced": 200}[mode]
+        page.add_style_tag(content=f":root {{ font-size: {percent}% }}")
+        self.assertTrue(page.evaluate("""document.documentElement.scrollWidth <= innerWidth &&
+            document.querySelector("#environment").offsetWidth >= 44"""))
+        notes = page.locator('.dock [title="Notes"]')
+        for dismiss in ("Escape", "Close"):
+            notes.press("Enter")
+            self.assertTrue(page.locator("textarea").evaluate("""area => {
+                const rect = area.getBoundingClientRect()
+                const viewport = area.closest('.tool-content').getBoundingClientRect()
+                return area.matches(':focus-visible') && rect.top >= viewport.top + 6 &&
+                    rect.bottom <= viewport.bottom - 6
+            }"""))
+            if dismiss == "Escape":
+                if folder:
+                    page.screenshot(path=Path(folder) / f"desktop-{width}-{mode}-notes-{percent}.png")
+                page.keyboard.press("Escape")
+            else:
+                page.locator(".window-title .close").press("Enter")
+            self.assertTrue(notes.evaluate("el => el === document.activeElement"))
+            page.keyboard.press("Tab")
+            self.assertEqual(page.evaluate("document.activeElement.title"), "Timer")
