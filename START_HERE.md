@@ -1,33 +1,24 @@
-# Orbit Desktop · first session
+# Orbit Desktop · engineering handoff
 
-Read [agent rules](AGENTS.md), [decisions](DECISIONS.md) and [assignments](TASKS.md). Check open PRs and issue comments before claiming work. The lead takes #2 and coordinates edits to `orbit/app.js`, HTML, shared CSS and the build manifest. Use a separate branch and worktree for each issue.
+Read [agent rules](AGENTS.md), [accepted decisions](DECISIONS.md), [current capability evidence](VISION.md) and the [roadmap](ROADMAP.md). The [six original workstreams](TASKS.md) are useful context for ownership and regression testing. Issues #2–7 have landed.
 
-**Merge order** is #2 → #3 → #6 → #5 → #4 → #7. Start #2, #3, #6 and #7 immediately. Use isolated fixtures for #5 and #4 until their dependencies land. Include activation and regression tests in each PR. Follow [test gates](TESTING.md), merge after review and green checks, and report the merged SHA, evidence and blockers.
+## Before starting
 
-**Mobile handoff** happens immediately after #2. Send the iOS lead the exact merged SHA and [overlay contract](INTEGRATION.md) for a pin-only PR before mobile layout and navigation land. Mac must build without iOS. At #8 publish the fixture-tested contract SHA before waiting for mobile validation.
+1. Check [open issues](https://github.com/MHughesDev/mac/issues?q=is%3Aissue+is%3Aopen), comments and [active PRs](https://github.com/MHughesDev/mac/pulls). Claim a specific unowned scope before editing. Use a separate branch and worktree for each issue. Coordinate changes to shared entry points with the lead.
+2. Run the [fresh checkout checks](TESTING.md#fresh-checkout). For a fast manual demonstration, open Notes beside Tasks, enter a draft, switch workspaces, return and reload. Confirm the windows and draft return. Test the same controls on a narrow viewport.
+3. Submit a scoped PR with reproduction, regression checks, observed limits and rollback. Verify the exact head, merge after review and check main. Deployment needs a separate explicit instruction.
 
-## Copy one prompt per contributor
+## Next work candidates
 
-### 1 · Extensions
+Confirm scope in GitHub first. These are independent proposals, not existing assignments.
 
-> Take MHughesDev/mac#2. Read AGENTS.md. Own orbit/build.py and orbit/index.html. Implement Orbit.mountClient and optional client.js and client.css. Prove a mobile fixture mounts once and both families work without overlays. Hand off the merged SHA.
+| Focus | Evidence to collect |
+| --- | --- |
+| Shared client | Test the precise reviewed SHA against the downstream [mobile client](https://github.com/MHughesDev/ios). Keep any gitlink update in its own mobile PR. |
+| Recovery | Exercise [backup](BACKUPS.md) transfer between two fresh browser profiles. Keep the separate failed-save recovery flow intact. |
+| Accessibility | Test real 200% zoom, keyboard movement, high contrast and screen reader announcements during workspace changes. |
+| Performance | Record startup and interaction timings on the reference machine in [Testing](TESTING.md). |
+| Local control | Plan a trusted operator view for explicit grant, expiry and takeover. Keep the [control core](CONTROL.md) disconnected by default. |
+| Native research | Review [issue #10](https://github.com/MHughesDev/mac/issues/10) and [the research limits](COMPATIBILITY.md) before expanding coverage. Keep user-supplied code out of the experiment. |
 
-### 2 · Persistence
-
-> Take MHughesDev/mac#3. Read AGENTS.md and MAC-03. Own orbit/storage.js and its tests. Migrate v1 into IndexedDB with stable IDs and read-back verification. Prove corrupt JSON, full storage and stale edits preserve recoverable originals.
-
-### 3 · Windows
-
-> Take MHughesDev/mac#4. Read AGENTS.md and MAC-04. Own orbit/windows.js and its tests. After #5, demonstrate Notes beside Tasks, keyboard focus and minimize/restore, workspace isolation and on-screen recovery after resizing.
-
-### 4 · Tools
-
-> Take MHughesDev/mac#5. Read AGENTS.md. Own orbit/tools.js and its tests. Use #3 storage for searchable titled notes, text export, editable tasks and undo. Verify draft recovery, Unicode and literal markup after reload.
-
-### 5 · Visual system
-
-> Take MHughesDev/mac#6. Read AGENTS.md and DESIGN.md. Own orbit/tokens.css and desktop styles. Implement light, dark, high contrast, reduced motion and opaque fallbacks. Capture 1280×720 at normal and 200% zoom with all dock actions reachable.
-
-### 6 · Release checks
-
-> Take MHughesDev/mac#7. Read AGENTS.md. Own tests/browser and the browser CI job. Preserve smoke.py. Add deterministic clock, keyboard, viewport and build allowlist tests. Prove missing controls and unexpected output fail using temporary fixtures. Verify a clean checkout after #4.
+Mobile consumes the shared shell through an exact commit. Send the mobile lead the verified merge SHA, [v1 contract](CONTRACT_V1.md), migration notes and rollback steps. The desktop build must remain independent of a mobile checkout.

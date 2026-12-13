@@ -8,7 +8,7 @@
 | Comparison target | Manually supplied numeric version | Compare major, minor and patch, treating missing components as zero |
 | Execution | Browser built-ins today, independent runtime research later | Only measured combinations can be advertised |
 
-A target like 18.10 is greater than 18.9. A target of 17.5 does not meet 17.5.1. Reject invalid input. A passing minimum does not establish executable, graphics, service or hardware compatibility. The current form limits targets to the selected style major. Move independent comparison into advanced settings and keep it separate from runtime choice. Never change installed software or rewrite the chosen profile when the user edits a comparison.
+A target like 18.10 is greater than 18.9. A target of 17.5 does not meet 17.5.1. Reject invalid input. A passing minimum does not establish executable, graphics, service or hardware compatibility. New workspaces use the selected style major. The Versions dialog allows a temporary comparison across any supported version number. Never change installed software or rewrite the chosen profile when the user edits a comparison.
 
 ## Maintaining one UI across generations
 
@@ -30,3 +30,12 @@ Research uses owned or explicitly licensed fixtures and published interfaces. Ke
 ## Isolated ARM64 experiment
 
 The counter proof in `research/counter/` compares a single three-instruction function from an owned Mac executable against native observations. Its CI results apply only to that exact build and recorded input trace. Desktop app execution, graphics, text entry and the virtualization-off test remain open.
+
+On 2026-12-13, [PR #23](https://github.com/MHughesDev/mac/pull/23) built a linked ARM64 Mach-O from the owned fixture on macOS 15.8.3 with Apple Clang 17.0.0. The [native job](https://github.com/MHughesDev/mac/actions/runs/49178268741/job/151284763700) ran that executable. The [Windows Server 2025 x64 job](https://github.com/MHughesDev/mac/actions/runs/49178268741/job/151285086171) checked the same file and trace hashes, extracted the three instruction words from `__TEXT,__orbit` and used Rust 1.100.1 to interpret that function. All 1,024 transitions matched.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Executable | `3b41c6a4e5cfb23db78c252985451a3e49a22bbc470f077c8439e1523942b855` |
+| Reference trace | `8fdddba409b0e59f0c26ba4a587cd416e0866463dfcc8d07fb63912631035cf5` |
+
+The Windows job did not launch the executable or load its libraries. The [next gates](https://github.com/MHughesDev/mac/issues/10#issuecomment-7682527513) cover rendering, events and application startup.
