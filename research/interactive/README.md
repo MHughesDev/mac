@@ -1,6 +1,19 @@
 # Owned window experiment · proposed architecture
 
-[Issue #10](https://github.com/MHughesDev/mac/issues/10) remains open. Review the boundary below before implementing a runner. The current code only checks the consistency of evidence. It does not start an application. It has no binary input, launcher, command line or networking.
+[Issue #10](https://github.com/MHughesDev/mac/issues/10) remains open. Review the boundary below before implementing a runner. The native reference opens an original AppKit window on an ARM64 Mac. The Windows replay architecture is still a proposal. Neither component accepts external programs.
+
+## Run the native reference
+
+From this directory on an ARM64 Mac with Xcode command line tools, run
+
+```sh
+xcrun clang -fobjc-arc -Wall -Werror -framework AppKit window.m -o /tmp/orbit-window
+/tmp/orbit-window
+```
+
+Click the field and enter up to two digits. Backspace corrects an entry. The plus control increments modulo 100. Close the window to exit.
+
+The [AppKit workflow](../../.github/workflows/window.yml) records a fixed sequence with `--record`. It sends generated input through AppKit’s queue and first responder, captures the client view through AppKit bitmap caching and records window closure. The checker compares the observed main function offset with the linked LC_MAIN command, checks state and focus, validates foreground geometry and requires matching frames after Backspace and redraw. Input comes from the fixture, not physical peripherals. Captures represent the view’s drawing path, not a screenshot of the monitor. The output is a reference for later comparison. It supplies no Windows GUI evidence.
 
 ## Current evidence and blocker
 
@@ -24,4 +37,4 @@ Set initial limits of 1 MiB executable, 4 MiB guest memory, one 192 × 112 RGBA8
 4. Independently review both recorders, their build identity and platform evidence. Pass the trusted build digest and linked entry offset separately to `compare`. Compare the full event sequence and every presented frame. Reject any missing event, divergence, residual frame after close or unsupported operation. Preserve the first failing observation.
 5. After the fixed sequence, add reproducible seeded pointer and text traces plus close and reopen. Keep the broader application gate open until real traces and the hardware record exist.
 
-Run `python -m unittest test_interactive_gate` from the root. These synthetic positive and negative cases test a comparator only. A fabricated log can be internally consistent. Never use these tests as platform evidence. Removing this directory and that test rolls back the proposal without changing any deployed or stored state.
+Run `python -m unittest test_interactive_gate` from the root. These synthetic positive and negative cases test the cross-host comparator only. A fabricated log can be internally consistent. Never use these tests as platform evidence. Removing this directory and that test rolls back the proposal without changing any deployed or stored state.
