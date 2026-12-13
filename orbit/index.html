@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<body>
+<header><strong><i></i> Orbit</strong>
+<select aria-label="Workspace" id="environment"></select>
+<button id="add" aria-label="New workspace">＋</button>
+<button id="info">Versions</button>
+</header>
+<main><section aria-label="Workspace"><div id="device"></div></section></main>
+<dialog id="about">
+<form method="dialog">
+<h2>Version details</h2>
+<div id="details"></div>
+<p id="caption"></p>
+<label for="min">App minimum OS version</label>
+<input id="min" inputmode="decimal" placeholder="e.g. 18.2" maxlength="16">
+<p id="check" role="status"></p>
+<button class="primary">Done</button>
+</form></dialog>
+<dialog id="new"><form id="create">
+<h2>New workspace</h2>
+<label for="title">Name</label><input id="title" required maxlength="32" pattern=".*\S.*">
+<label for="profile">Interface profile</label><select id="profile"></select>
+<label for="target">Version to compare against</label><input id="target" required maxlength="16" inputmode="decimal">
+<p>This sets the workspace style. Native apps require a separate compatible runtime.</p>
+<footer><button type="button" id="cancel">Cancel</button><button class="primary">Create</button></footer>
+</form></dialog>
+<script src="profiles.js"></script>
+<script src="app.js"></script>
+</body></html>

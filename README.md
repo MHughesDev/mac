@@ -1,23 +1,24 @@
 # Orbit Desktop
 
-A standalone, Apache-2.0 licensed browser prototype of an original desktop interface inspired by macOS 15, 26.
+A personal browser workspace with notes, a checklist, a stopwatch and customizable desktop profiles inspired by macOS 15 and 26.
 
-![Default workspace](preview.png)
+![Desktop workspace](preview.png)
 
 ## Run locally
 
-Download the [source ZIP](https://github.com/MHughesDev/mac/archive/refs/heads/main.zip) and extract it. Open index.html in a modern browser with local storage enabled. For consistent persistence across sessions run `python -m http.server 8080 --bind 127.0.0.1` from this directory and open http://127.0.0.1:8080.
+Use Python 3.10+ from the checkout root.
 
-Choose **New environment**. Select a style and target version. Try Notes, Timer, Settings and About. Escape closes the current app.
+```sh
+python orbit/build.py
+python -m http.server 8080 --directory dist --bind 127.0.0.1
+```
 
-Each workspace pins a revision in profiles.js. Add a new ID for behavior changes and retain existing IDs for saved workspaces. The comparison field accepts a manually entered minimum OS version. Numeric checks include patches and treat missing components as zero. Passing this check only means the target is high enough.
+Open http://127.0.0.1:8080. Use **+** to create another workspace. **Versions** checks a manually entered minimum version only. This browser interface does not run native Mac apps. Each workspace stores unencrypted local data in this browser. Use a single tab, avoid sensitive notes and save a copy before clearing site data.
 
-These are original interface studies. No Apple runtime, native app loader, hardware emulation, SDK, cloud service or DeviceLab code is included. No affiliation with Apple. Storage is per browser origin and shared across the demo. Use one tab at a time. Local notes are unencrypted and can be lost when clearing browser data. Do not enter sensitive data.
+## Development
 
-## Tests
+The shared UI and build tools live in `orbit/`. The [mobile client](https://github.com/MHughesDev/ios) pins a commit of this repository. Its native launcher uses the host module to locate the active Xcode installation on a real Mac. Each client supplies its own profiles. Preserve old profile IDs when adding styles.
 
-Run `node --test test.js` for profile and version checks. Run `python smoke.py` with Playwright and Chromium installed for browser tests.
+Run `node --test test.js`, `python -m unittest`, then build as above and run `python smoke.py` with Playwright and Chromium installed. Set UPDATE_PREVIEW=1 to refresh the screenshot. CI packages only dist. After merge, enable GitHub Pages with GitHub Actions as source and manually run **Verify and package** on main to deploy. PRs never deploy.
 
-## License
-
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. No affiliation with Apple.
