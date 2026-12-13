@@ -202,6 +202,68 @@ function mobileHome() {
 	if (tool) $("device").querySelector('.apps button[title="' + tool + '"]')?.focus();
 }
 
+function backupControls(panel){
+  const info=document.createElement("p");
+  info.textContent="The JSON file includes notes, tasks and drafts in plain text. Import adds a new workspace without replacing this one.";
+  const message=document.createElement("p");
+  message.setAttribute("role","status");
+  const download=document.createElement("button");
+  download.textContent="Export workspace";
+  download.className="action";
+  download.onclick=()=>{
+    try{
+      const copy=OrbitStorage.portableCopy(e,profiles);
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(new Blob([copy],{type:"application/json"}));
+      link.download="Orbit-workspace.json";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      message.textContent="";
+    }catch(error){message.textContent=error.message}
+  };
+  const label=document.createElement("label");
+  label.textContent="Import workspace";
+  const input=document.createElement("input");
+  input.type="file";
+  input.accept=".json,application/json";
+  label.append(input);
+  input.onchange=async()=>{
+    const file=input.files[0];
+    if(!file)return;
+    input.value="";
+    input.disabled=true;
+    message.textContent="Checking backup…";
+    try {
+      const copy=await OrbitStorage.importFile(file,profiles);
+      if(!panel.isConnected)return;
+      if(saving||dirty)throw new Error("Wait for your changes to be saved before importing.");
+      // Only adopt the copy when every store has committed. Never mutate the
+      // current workspace on parse, quota or stale-revision failure.
+      const names=new Set(state.items.map(item=>item.name));
+      const original=copy.name;
+      for(let number=2;names.has(copy.name);number++){
+        const suffix=" ("+number+")";
+        copy.name=original.slice(0,32-suffix.length)+suffix;
+      }
+      saving=true;
+      try{
+        await store.commit(structuredClone({items:[...state.items,copy],index:state.items.length}));
+        state.items.push(copy);
+        state.index=state.items.length-1;
+        switchTo(state.index);
+      }finally{
+        saving=false;
+        if(dirty) save();
+      }
+    }catch(error){
+      message.textContent="Import failed. "+error.message;
+    }finally{
+      input.disabled=false;
+    }
+  };
+  panel.append(info,download,label,message);
+}
+
 function renderTool(tool,panel){
   if(tool!=="Settings" && tool!=="About") return OrbitTools.mount(tool,panel,{item:e,save});
   const glass=p.version>=26;
@@ -229,6 +291,7 @@ function renderTool(tool,panel){
 				() => e.alt ? "Color icons" : glass ? "Clear icons" : "Dark icons",
 				() => (e.alt = !e.alt),
 			);
+		backupControls(panel);
 	} else {
 		const about = document.createElement("p");
 		about.textContent =
