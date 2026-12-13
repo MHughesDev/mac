@@ -61,3 +61,10 @@ Do not postpone tests to lane 6. Each feature ships its own regression test. A l
 - [M2 · Shared foundations](https://github.com/MHughesDev/mac/milestone/2) starts with [Publish the shared client contract and backup format](https://github.com/MHughesDev/mac/issues/8).
 - [M3 · Local integration](https://github.com/MHughesDev/mac/milestone/3) starts with [Prototype an opt-in local control adapter](https://github.com/MHughesDev/mac/issues/9).
 - [M4 · Application research](https://github.com/MHughesDev/mac/milestone/4) starts with [Prove an owned Mac binary can run unchanged](https://github.com/MHughesDev/mac/issues/10).
+
+## Cross-project gates
+
+- M1 #2 ships the optional mount, open, home and switch hooks against fixtures without waiting for Mobile. Verify an overlay build followed by a clean plain build in the same output directory. Mobile can immediately adopt that SHA in a pin-only PR.
+- M1 #3 owns the IndexedDB migration specified by MAC-03. Test failures before and after transaction commit with the original localStorage record intact.
+- M2 #8 publishes a tested candidate SHA before requiring adoption. Mobile #8 verifies that candidate, then Mac can close the cross-client gate. Do not block the upstream change on its own downstream pin.
+- M3 #9 provides the protocol fixture before Mobile #9 integrates. Both clients must report unsupported actions explicitly.
