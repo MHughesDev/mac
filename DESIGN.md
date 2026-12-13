@@ -18,3 +18,11 @@ Use system fonts, 16px body text, 13px supporting labels and 24–32px titles. U
 Support Tab and Shift+Tab, Enter, Escape, keyboard window movement and a visible alternative to dragging. Preserve browser shortcuts. At narrow widths switch to one focused panel rather than shrinking every window. Dialogs trap focus until dismissed and return it to the invoking control. In automation mode keep Pause and Take over reachable even when a tool is fullscreen.
 
 Include before and after captures using original sample data. Compare the default, a long workspace name, an empty tool and a failed save against [TESTING.md](TESTING.md).
+
+## Implemented appearance
+
+The shell loads `orbit/tokens.css` before `orbit/style.css`. Client styles can reuse the surface/ink and accent/ink pairs, spacing scale, focus colors and elevation. Browser color scheme controls the document surfaces independently of the selected wallpaper. The ridge illustration is original CSS and inline vector geometry.
+
+Navigation defaults to solid indigo. Glass appears only with backdrop filter support. Increased contrast, forced colors and reduced transparency restore opaque navigation. Reduced motion disables dock movement. The small-screen fallback reserves space for the dock and scrolls the active tool internally.
+
+Run `python -m unittest test_visual` with Playwright. Set `ORBIT_CAPTURES` to a directory outside the checkout for a local image set. The matrix includes 1280×720 and a 640×360 CSS viewport at device scale 2 to approximate the layout at 200% zoom. Browser zoom and OS accessibility settings still need a manual pass.
