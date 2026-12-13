@@ -11,6 +11,7 @@ node --test test.js
 python -m unittest
 python orbit/build.py
 python smoke.py
+python storage_smoke.py
 ```
 
 The smoke harness serves dist on ephemeral loopback. Keep the default screenshot unchanged unless intentionally refreshing it with UPDATE_PREVIEW=1. Review the rendered page. Record dependency, platform and skipped checks in every PR.

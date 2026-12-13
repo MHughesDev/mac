@@ -9,7 +9,7 @@ Own the shared shell, build pipeline, workspace storage, desktop surface, shared
 
 ## Current execution path
 
-`python orbit/build.py` copies the shared HTML, CSS and JavaScript plus this client’s profiles into dist. The browser loads profiles first and selects its family. A single state record at `orbit/desktop/1` holds items and the active index. Notes, task text, elapsed time, start timestamp, wallpaper and icon preferences belong to each item. Origin storage is plaintext and shared between tabs. Use one tab today.
+`python orbit/build.py` copies the shared HTML, CSS and JavaScript plus this client’s profiles into dist. The browser loads profiles first and selects its family. The v2 database at `orbit/desktop/2` holds ordered workspace UUIDs, preferences, note documents, tasks and timers. Version-one data is migrated from `orbit/desktop/1` and retained. Metadata tracks the active ID, a pending migration flag and a revision. The browser verifies the imported records against the original before clearing that flag. Background tabs receive revision notices without contents. Any stale write, even for another workspace, fails conservatively and offers recovery. Origin storage is plaintext and shared between tabs. Use one tab today.
 
 The Mac host module resolves simctl using the selected Xcode installation. It does not start a native service or expose a network port.
 

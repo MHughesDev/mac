@@ -9,7 +9,7 @@ const env = (p, name, target) => ({
 	alt: false,
 });
 const mobile = profiles[0].family === "mobile";
-const key = "orbit/" + profiles[0].family + "/1";
+
 document.title = mobile ? "Orbit Mobile" : "Orbit Desktop";
 $("info").onclick = () => {
 	$("compare-target").value = e.target;
@@ -17,11 +17,56 @@ $("info").onclick = () => {
 	check();
 	$("about").showModal();
 };
-const state = JSON.parse(localStorage.getItem(key) || "null") || {
+const initial = {
 	items: [env(profiles.at(-1), mobile ? "My phone" : "My desktop")],
 	index: 0,
 };
-const save = () => localStorage.setItem(key, JSON.stringify(state));
+let store, state, saving = false, dirty = false, recovery;
+function status(kind, message) {
+  document.body.dataset.storage = kind;
+  $("save-status").textContent = message;
+  $("storage-banner").classList.toggle("storage-alert", kind === "error");
+  $("recovery").hidden = kind !== "error";
+  $("backup").hidden = !state && recovery == null;
+  $("retry").hidden = !state;
+}
+function watchUnload(event) {
+  if (dirty || saving) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+}
+window.addEventListener("beforeunload",watchUnload);
+$("backup").onclick = () => {
+  const copy = state ? store.exportCopy(state) : recovery;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([copy],{type:"application/json"}));
+  link.download = "Orbit-recovery.json";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+$("reload").onclick=()=>location.reload();
+$("retry").onclick=()=>save();
+
+// Save ordered snapshots. Collapse edits that arrive while the last transaction runs.
+async function save() {
+  dirty=true;
+  if (saving) return;
+  saving=true;
+  status("saving","Saving…");
+  try {
+    while(dirty) {
+      dirty=false;
+      await store.commit(structuredClone(state));
+    }
+    status("saved","Saved");
+  } catch (error) {
+    dirty=true;
+    status("error", "Changes are in memory only. " + error.message);
+  } finally {
+    saving=false;
+  }
+}
 const profile = (e) => profiles.find((p) => p.id === e.profile);
 const family = () => (mobile ? "iOS" : "macOS");
 const label = (p) => family(p) + " " + p.version + " style · " + p.name;
@@ -29,11 +74,12 @@ let e,
 	p,
 	active = "";
 function switchTo(i) {
+	const changed = i !== state.index;
 	state.index = i;
 	e = state.items[i];
 	p = profile(e);
 	active = "";
-	save();
+	if(changed) save();
 	$("environment").replaceChildren();
 	state.items.forEach((x, n) => {
 		if (profile(x).family === p.family)
@@ -99,7 +145,7 @@ $("create").onsubmit = (event) => {
 		t.reportValidity();
 		return;
 	}
-	state.items.push(env(preset, $("title").value.trim(), t.value));
+	state.items.push(OrbitStorage.upgradeItem(env(preset, $("title").value.trim(), t.value)));
 	$("new").close();
 	switchTo(state.items.length - 1);
 };
@@ -212,10 +258,11 @@ function draw() {
 			const area = document.createElement("textarea");
 			area.placeholder = "Start a note…";
 			area.setAttribute("aria-label", "Note");
-			area.value = e.note;
+			const note = e.notes.find(n=>n.id===e.activeNoteId);
+			area.value = note.text;
 			area.maxLength = 10000;
 			area.oninput = () => {
-				e.note = area.value;
+				note.text = area.value;
 				save();
 			};
 			panel.append(area);
@@ -223,7 +270,7 @@ function draw() {
 			action("Save a copy", () => {
 				const link = document.createElement("a");
 				link.href = URL.createObjectURL(
-					new Blob([e.note], { type: "text/plain" }),
+					new Blob([note.text], { type: "text/plain" }),
 				);
 				link.download = "Orbit Note.txt";
 				link.click();
@@ -240,7 +287,7 @@ function draw() {
 			form.onsubmit = (event) => {
 				event.preventDefault();
 				if (!field.value.trim()) return;
-				e.tasks.push({ text: field.value.trim(), done: false });
+				e.tasks.push({ id: OrbitStorage.uuid(), text: field.value.trim(), done: false });
 				save();
 				draw();
 			};
@@ -380,8 +427,23 @@ window.Orbit = Object.freeze({
 		if (shellReady) init(workspaceAPI);
 	},
 });
-switchTo(state.index);
+async function start() {
+  const header = document.querySelector("header");
+  header.inert=true;
+  try {
+    store=await OrbitStorage.open(profiles,initial, message=>status("error",message));
+  } catch(error) {
+    recovery=error.recovery;
+    status("error", "Unable to open workspaces. Your saved data has been left in place. " + error.message);
+    return;
+  }
+  state=store.state;
+  status("saved","Saved");
+  header.inert=false;
+  switchTo(state.index);
 shellReady = true;
 clientInit?.(workspaceAPI);
 setInterval(tick, 1000);
+}
+start();
 })();
