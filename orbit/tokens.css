@@ -1,0 +1,77 @@
+/* Shared defaults. The OS owns appearance and accessibility preferences. */
+:root {
+	color-scheme: light dark;
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 20px;
+	--space-6: 24px;
+	--radius-control: 12px;
+	--radius-panel: 20px;
+	--motion: 160ms;
+	--surface: #fffefa;
+	--surface-soft: #f2f2f7;
+	--ink: #171833;
+	--muted: #555b72;
+	--stroke: #84889d;
+	--accent: #4a3abb;
+	--accent-ink: white;
+	--warning: #fff3ce;
+	--warning-ink: #552500;
+	--focus: #3425ae;
+	--focus-halo: white;
+	--elevation: 0 24px 60px -16px #14123770, 0 4px 14px #100d331c;
+	--navigation: #171c42;
+	--navigation-ink: #fff;
+	--navigation-stroke: #ffffff5e;
+	--glass: #131938b5;
+	--blur: blur(22px) saturate(1.25);
+	--bar-height: 36px;
+	--dock-height: 106px;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--surface: #202135;
+		--surface-soft: #2b2c41;
+		--ink: #faf9ff;
+		--muted: #c7cae3;
+		--stroke: #898fae;
+		--accent: #beb9ff;
+		--accent-ink: #191642;
+		--focus: #dbd7ff;
+		--focus-halo: #14152a;
+		--navigation: #0e1027;
+		--glass: #0b102acc;
+		--warning: #432c1e;
+		--warning-ink: #ffe4ad;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--motion: 0ms;
+	}
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce),
+	(forced-colors: active) {
+	:root {
+		--glass: var(--navigation);
+		--blur: none;
+		--elevation: none;
+		--navigation-stroke: var(--navigation-ink);
+		--stroke: var(--ink);
+		--muted: var(--ink);
+	}
+}
+@media (forced-colors: active) {
+	:root {
+		--surface: Canvas;
+		--surface-soft: Canvas;
+		--ink: CanvasText;
+		--navigation: Canvas;
+		--navigation-ink: CanvasText;
+		--focus: Highlight;
+		--accent: ButtonText;
+		--accent-ink: ButtonFace;
+	}
+}

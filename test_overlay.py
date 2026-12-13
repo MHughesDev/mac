@@ -34,7 +34,8 @@ class OverlayTests(unittest.TestCase):
     def test_only_explicit_assets_and_no_stale_overlay(self):
         (self.root / 'other.js').write_text('throw Error()')
         html = self.build()
-        assets = ['style.css', 'client.css', 'profiles.js', 'app.js', 'client.js']
+        self.assertEqual((self.dist / 'tokens.css').read_bytes(), (ROOT / 'orbit/tokens.css').read_bytes())
+        assets = ['tokens.css', 'style.css', 'client.css', 'profiles.js', 'app.js', 'client.js']
         self.assertEqual(sorted(assets, key=html.index), assets)
         self.assertFalse((self.dist / 'other.js').exists())
         for name in ('client.css', 'client.js'):
