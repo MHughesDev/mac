@@ -37,6 +37,8 @@ class VisualTests(unittest.TestCase):
                                     contrast="more" if mode == "more" else "no-preference",
                                     forced_colors="active" if mode == "forced" else "none")
                                 page.goto(url)
+                                # The header remains inert until the asynchronous workspace load completes.
+                                page.wait_for_selector('body[data-storage="saved"]')
                                 self.check_dock(page, width, mode)
                                 page.close()
                     browser.close()

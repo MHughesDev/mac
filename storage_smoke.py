@@ -60,6 +60,58 @@ def wait(page, expected="saved"):
     page.wait_for_selector(f'body[data-storage="{expected}"]')
 
 
+def simultaneous_edits(browser, url, *, broadcast):
+    context = browser.new_context()
+    context.set_default_timeout(5000)
+    if not broadcast:
+        context.add_init_script("window.BroadcastChannel = undefined")
+    try:
+        first = context.new_page()
+        first.goto(url)
+        first.get_by_role("button", name="Notes").click()
+        wait(first)
+        with first.expect_popup() as popup:
+            first.evaluate("() => { window.peer = window.open(location.href); }")
+        second = popup.value
+        wait(second)
+        before = first.evaluate(READ)
+        assert before == second.evaluate(READ)
+
+        # Start both writes in one browser turn, before either editor can process
+        # a commit or a broadcast. Never rely on which transaction wins.
+        drafts = ["Left draft 🫖", "Right draft 🍵"]
+        first.evaluate(
+            """texts => {
+          [window, window.peer].forEach((tab, index) => {
+            const field = tab.document.querySelector('textarea');
+            field.value = texts[index];
+            field.dispatchEvent(new tab.Event('input', {bubbles: true}));
+          });
+        }""",
+            drafts,
+        )
+        pages = [first, second]
+        for tab in pages:
+            tab.wait_for_function("document.body.dataset.storage !== 'saving'")
+        states = [tab.get_attribute("body", "data-storage") for tab in pages]
+        assert sorted(states) == ["error", "saved"]
+        loser = states.index("error")
+        stale = pages[loser]
+        stale.locator("#retry").click()
+        wait(stale, "error")
+        copy = json.loads(recovery(stale))
+        assert copy["workspaces"][copy["activeId"]]["notes"][0]["text"] == drafts[loser]
+
+        winner = pages[1 - loser]
+        after = winner.evaluate(READ)
+        assert after["metadata"][0]["revision"] == before["metadata"][0]["revision"] + 1
+        winner.reload()
+        wait(winner)
+        assert winner.input_value("textarea") == drafts[1 - loser]
+    finally:
+        context.close()
+
+
 def exercise(browser, url):
     def seeded(raw=RAW, setup=""):
         page = browser.new_context().new_page()
@@ -200,7 +252,10 @@ if __name__ == "__main__":
             executable_path=shutil.which("chromium") or shutil.which("google-chrome")
         )
         try:
-            exercise(browser, f"http://127.0.0.1:{server.server_port}/")
+            url = f"http://127.0.0.1:{server.server_port}/"
+            exercise(browser, url)
+            for broadcast in (True, False):
+                simultaneous_edits(browser, url, broadcast=broadcast)
         finally:
             browser.close()
             server.shutdown()
