@@ -1,8 +1,10 @@
-// Emit 1024 deterministic (command, resulting counter) byte pairs on macOS.
+// Emit 1024 deterministic command, counter and 16 x 16 grayscale frame records on macOS.
 #include <stdint.h>
 #include <stdio.h>
 
 extern uint32_t orbit_step(uint32_t counter, int32_t delta);
+
+extern uint32_t orbit_pixel(uint32_t counter, uint32_t position);
 
 int main(void) {
     const int32_t deltas[] = {1, -1, 10, -10};
@@ -13,6 +15,11 @@ int main(void) {
         state = orbit_step(state, deltas[command]);
         if (state > 255 || putchar(command) == EOF || putchar((int)state) == EOF)
             return 1;
+        for (uint32_t pos = 0; pos < 256; pos++) {
+            uint32_t pixel = orbit_pixel(state, pos);
+            if (pixel > 255 || putchar((int)pixel) == EOF)
+                return 1;
+        }
     }
     return fflush(stdout) != 0;
 }

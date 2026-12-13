@@ -33,7 +33,7 @@ jobs:
           mkdir evidence
           xcrun clang -arch arm64 -Wall -Wextra -Werror reference.c step.s -o evidence/counter
           ./evidence/counter > evidence/reference.bin
-          test "$(wc -c < evidence/reference.bin)" -eq 2048
+          test "$(wc -c < evidence/reference.bin)" -eq 264192
       - id: digest
         run: |
           echo "binary=$(shasum -a 256 evidence/counter | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -57,7 +57,7 @@ jobs:
         with:
           name: owned-counter
           path: research/counter/evidence
-      - name: Verify both SHA-256 values and replay the same function
+      - name: Verify both SHA-256 values and replay the same functions
         shell: pwsh
         env:
           NATIVE_BINARY: ${{ needs.reference.outputs.binary }}
