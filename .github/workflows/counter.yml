@@ -1,0 +1,75 @@
+name: Counter function research
+on:
+  pull_request:
+    paths:
+      - research/counter/**
+      - .github/workflows/counter.yml
+  push:
+    branches: [main]
+    paths:
+      - research/counter/**
+      - .github/workflows/counter.yml
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: research/counter
+jobs:
+  reference:
+    runs-on: macos-15
+    timeout-minutes: 8
+    outputs:
+      binary: ${{ steps.digest.outputs.binary }}
+      trace: ${{ steps.digest.outputs.trace }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and run only the checked-in native fixture
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcrun clang --version
+          mkdir evidence
+          xcrun clang -arch arm64 -Wall -Wextra -Werror reference.c step.s -o evidence/counter
+          ./evidence/counter > evidence/reference.bin
+          test "$(wc -c < evidence/reference.bin)" -eq 2048
+      - id: digest
+        run: |
+          echo "binary=$(shasum -a 256 evidence/counter | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "trace=$(shasum -a 256 evidence/reference.bin | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          shasum -a 256 evidence/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: owned-counter
+          path: research/counter/evidence/
+          retention-days: 1
+          if-no-files-found: error
+  replay:
+    needs: reference
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: owned-counter
+          path: research/counter/evidence
+      - name: Verify both SHA-256 values and replay the same function
+        shell: pwsh
+        env:
+          NATIVE_BINARY: ${{ needs.reference.outputs.binary }}
+          NATIVE_TRACE: ${{ needs.reference.outputs.trace }}
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected Windows x64' }
+          [System.Environment]::OSVersion
+          rustc -Vv
+          $binary = (Get-FileHash evidence/counter -Algorithm SHA256).Hash
+          $trace = (Get-FileHash evidence/reference.bin -Algorithm SHA256).Hash
+          if ($binary -ne $env:NATIVE_BINARY -or $trace -ne $env:NATIVE_TRACE) { throw 'Digest mismatch' }
+          Write-Output "Mach-O $binary, trace $trace"
+          cargo test --locked --offline
+          if ($LASTEXITCODE) { throw 'Unit tests failed' }
+          cargo run --locked --offline

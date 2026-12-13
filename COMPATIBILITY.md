@@ -26,3 +26,7 @@ Publish one row per app build and workflow in release notes. Include date, sourc
 - **Untested** covers every other combination, including missing hardware.
 
 Research uses owned or explicitly licensed fixtures and published interfaces. Keep a provenance record for each dependency. Never bundle proprietary frameworks, system images, account material or protected application binaries. Stop for licensing review before redistributing new third-party material. No claims of universal compatibility.
+
+## Isolated ARM64 experiment
+
+The counter proof in `research/counter/` compares a single three-instruction function from an owned Mac executable against native observations. Its CI results apply only to that exact build and recorded input trace. Desktop app execution, graphics, text entry and the virtualization-off test remain open.
