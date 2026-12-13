@@ -4,19 +4,19 @@ Give someone on an ordinary Windows, Linux or Mac computer a desktop that feels 
 
 ## What someone can do today
 
-The [shared desktop at 5c81329](https://github.com/MHughesDev/mac/commit/5c81329) runs in a browser. Open Notes beside Tasks, arrange windows with the mouse or keyboard, save a draft and return to it after reloading. Each workspace has its own appearance, timer and local documents. Export a single workspace in Settings. The mobile repository chooses when to adopt a new shell revision.
+The [shared desktop at 38eb6a3](https://github.com/MHughesDev/mac/commit/38eb6a3) runs in a browser. Open Notes beside Tasks, arrange windows with the mouse or keyboard, save a draft and return to it after reloading. Each workspace has its own appearance, timer and local documents. Export a single workspace in Settings. The mobile repository chooses when to adopt a new shell revision.
 
 | Work | Verified result | Remaining boundary |
 | --- | --- | --- |
 | [#2](https://github.com/MHughesDev/mac/pull/15) · Client layers | Trusted optional assets and a versioned navigation API | No arbitrary add-ons |
-| [#3](https://github.com/MHughesDev/mac/pull/16) · Storage | IndexedDB migration, stale-tab checks and recovery downloads | Browser data stays tied to its origin |
+| [#3](https://github.com/MHughesDev/mac/pull/16) · Storage | IndexedDB migration, stale-tab checks and [restart and rollback evidence](https://github.com/MHughesDev/mac/issues/3#issuecomment-7682636963) | Browser data stays tied to its origin |
 | [#4](https://github.com/MHughesDev/mac/pull/21) · Windows | Side-by-side tools, focus return, saved bounds and narrow views | One window per built-in tool |
 | [#5](https://github.com/MHughesDev/mac/pull/20) · Personal tools | Searchable notes, task drafts, text export and undo | Undo history ends on refresh |
-| [#6](https://github.com/MHughesDev/mac/pull/18) · Visual system | Shared tokens, light and dark themes, contrast and reduced motion tests | Real zoom and screen reader checks remain |
+| [#6](https://github.com/MHughesDev/mac/pull/18) · Visual system | Shared tokens, contrast, reduced motion and [200% dock checks](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) | Screen reader and broader browser checks remain |
 | [#7](https://github.com/MHughesDev/mac/pull/17) · Release checks | [Packaged browser checks](https://github.com/MHughesDev/mac/actions/runs/49178200252) reject missing controls and stray files | Deployment requires a separate release decision |
-| [#8](https://github.com/MHughesDev/mac/pull/19) · Client contract and [backups](https://github.com/MHughesDev/mac/pull/24) | Desktop and mobile fixtures verify independent data and fresh IDs on import | Real downstream adoption requires a reviewed pin |
-| [#9](https://github.com/MHughesDev/mac/pull/22) · Local control | Fixture sessions exercise grants, expiry, pause and human takeover | No connected operator interface or browser automation |
-| [#10](https://github.com/MHughesDev/mac/issues/10) · Application research | [One owned function](COMPATIBILITY.md#isolated-arm64-experiment) reproduced its native trace on Windows x64 | No application entry point, GUI or third-party execution |
+| [#8](https://github.com/MHughesDev/mac/pull/19) · Client contract and [backups](https://github.com/MHughesDev/mac/pull/24) | Desktop and mobile fixtures verify independent data and fresh IDs on import | See the [reviewed mobile pin](https://github.com/MHughesDev/ios/pull/27) for the exact candidate and check status |
+| [#9](https://github.com/MHughesDev/mac/pull/22) · Local control | [Two temporary Tasks workspaces](CONTROL.md#optional-tasks-demonstration) exercise grants, expiry, pause and human takeover | Add-task input only. No external agent connection or production admission |
+| [#10](https://github.com/MHughesDev/mac/issues/10) · Application research | Windows x64 reproduced [two owned routines](COMPATIBILITY.md#raster-result-and-interactive-gate), including a 16 × 16 raster | No application entry point, GUI or third-party execution |
 
 The [roadmap](ROADMAP.md) defines the remaining evidence gates. The scenarios below describe the intended experience.
 

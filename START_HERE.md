@@ -14,11 +14,11 @@ Confirm scope in GitHub first. These are independent proposals, not existing ass
 
 | Focus | Evidence to collect |
 | --- | --- |
-| Shared client | Test the precise reviewed SHA against the downstream [mobile client](https://github.com/MHughesDev/ios). Keep any gitlink update in its own mobile PR. |
+| Shared client | Compare the [mobile pin](https://github.com/MHughesDev/ios/pull/27) with the tested Mac revision. Verify a recursive checkout with the mobile package checks before updating the gitlink again. |
 | Recovery | Exercise [backup](BACKUPS.md) transfer between two fresh browser profiles. Keep the separate failed-save recovery flow intact. |
-| Accessibility | Test real 200% zoom, keyboard movement, high contrast and screen reader announcements during workspace changes. |
+| Accessibility | Extend the [Chromium dock checks](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) to keyboard movement, editor visibility and screen reader announcements during workspace changes. |
 | Performance | Record startup and interaction timings on the reference machine in [Testing](TESTING.md). |
-| Local control | Plan a trusted operator view for explicit grant, expiry and takeover. Keep the [control core](CONTROL.md) disconnected by default. |
-| Native research | Review [issue #10](https://github.com/MHughesDev/mac/issues/10) and [the research limits](COMPATIBILITY.md) before expanding coverage. Keep user-supplied code out of the experiment. |
+| Local control | Run the [optional Tasks demonstration](CONTROL.md#optional-tasks-demonstration). Require worker admission and isolation evidence before connecting any external agent. Keep ordinary browser builds disconnected. |
+| Native research | Review [issue #10](https://github.com/MHughesDev/mac/issues/10) and [the interactive window gate](COMPATIBILITY.md#raster-result-and-interactive-gate) before expanding beyond the isolated counter and raster routines. Keep user-supplied code out of the experiment. |
 
 Mobile consumes the shared shell through an exact commit. Send the mobile lead the verified merge SHA, [v1 contract](CONTRACT_V1.md), migration notes and rollback steps. The desktop build must remain independent of a mobile checkout.
