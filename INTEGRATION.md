@@ -24,3 +24,5 @@ Start with inherited local process pipes and a versioned request/reply protocol.
 Offer list, describe, observe, input, pause, take over, release and stop only after the corresponding feature passes isolation tests. A trusted human controls grants, scope, expiry, takeover and global pause. Check permission again at dispatch, drop queued input on takeover and keep control with the person until explicit release. Never resume after a crash without consent. Log event type, session and outcome only. Exclude input text, contents, screenshots and credentials. Capability negotiation does not confer permission.
 
 The shared contract must pass two simulated clients and a paused session before external integration. Reserve CPU and memory per worker and reject starts that exceed the configured pool.
+
+CI adds LICENSE and any NOTICE to each distributed static bundle. Preserve these files when repackaging.
