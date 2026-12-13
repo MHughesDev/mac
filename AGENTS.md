@@ -1,5 +1,8 @@
 # Orbit Desktop session handoff
 
+Read the [accepted architecture decisions](DECISIONS.md) before changing shared boundaries. They govern implementation direction.
+
+
 Start by reading [Vision](VISION.md), [Roadmap](ROADMAP.md), [Architecture](ARCHITECTURE.md), [Integration](INTEGRATION.md), [Design](DESIGN.md), [Compatibility](COMPATIBILITY.md) and [Testing](TESTING.md). Use [Tasks](TASKS.md) to select the first open, unclaimed issue. The first lead assignment is [Extract the shared workspace extension points](https://github.com/MHughesDev/mac/issues/2). Verify the current issue status before acting. These documents describe future goals as well as shipped behavior.
 
 Own the shared shell, build pipeline, workspace storage, desktop surface, shared host helpers and public client contract. The mobile repository owns mobile-specific behavior, runtime discovery and Simulator lifecycle.
