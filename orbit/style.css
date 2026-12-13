@@ -10,7 +10,6 @@ body {
 		sans-serif;
 }
 header,
-nav,
 footer,
 .bar,
 .dock,
@@ -40,23 +39,6 @@ i {
 	outline: 1px solid #5055ef;
 	outline-offset: 3px;
 }
-header span {
-	margin-left: auto;
-	font-size: 13px;
-	color: #167159;
-	background: #e6f8f1;
-	padding: 6px 12px;
-	border-radius: 20px;
-}
-main {
-	max-width: 1320px;
-	margin: auto;
-	display: grid;
-	grid-template-columns: 310px 1fr;
-	gap: 40px;
-	padding: 36px 4vw;
-}
-aside,
 dialog {
 	background: white;
 	border-radius: 24px;
@@ -98,20 +80,6 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible {
 	outline: 3px solid #7593fa;
-}
-nav {
-	background: #f0f2f6;
-	border-radius: 14px;
-	padding: 4px;
-}
-nav button {
-	flex: 1;
-	background: none;
-	border: 0;
-}
-nav [aria-pressed="true"] {
-	background: white;
-	box-shadow: 0 2px 6px #0001;
 }
 label {
 	display: block;
@@ -334,7 +302,7 @@ section {
 	background: #0001;
 }
 textarea {
-	height: 75%;
+	height: 60%;
 	resize: none;
 }
 #device .panel .action {
@@ -361,27 +329,131 @@ textarea {
 .night:after {
 	filter: brightness(0.55);
 }
-@media (max-width: 780px) {
-	main {
-		grid-template-columns: 1fr;
-		gap: 26px;
-		padding: 20px;
+body {
+	background: radial-gradient(ellipse at top, #354874, #12172a 75%);
+	min-height: 100dvh;
+}
+header {
+	height: 62px;
+	background: #ffffff0b;
+	color: white;
+	border: 0;
+	gap: 10px;
+	padding: 0 3vw;
+}
+header strong {
+	margin-right: auto;
+}
+header i {
+	border-color: #bfcaff;
+	outline-color: #bfcaff;
+}
+header button,
+header select {
+	border: 1px solid #ffffff30;
+	background: #ffffff12;
+	color: white;
+	width: auto;
+	padding: 8px 14px;
+	max-width: 36vw;
+}
+header option {
+	color: #162342;
+	background: white;
+}
+#add {
+	width: auto;
+	margin: 0;
+	background: #ffffff26;
+}
+main {
+	padding: 14px 2vw 26px;
+}
+#device.desktop {
+	height: max(500px, calc(100dvh - 102px));
+	border: 1px solid #ffffff47;
+	border-radius: 24px;
+}
+#device.mobile {
+	height: clamp(600px, calc(100dvh - 110px), 810px);
+	width: min(382px, 98%);
+}
+.apps {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 24px 20px;
+}
+.mobile .panel {
+	height: 83%;
+}
+.desktop .clock {
+	margin-top: 10vh;
+	font-size: clamp(65px, 8vw, 115px);
+	text-shadow: 0 3px 35px #12153233;
+}
+.dock {
+	padding: 13px 18px;
+	gap: 20px;
+}
+.dock button:hover {
+	transform: translateY(-5px);
+}
+.dock button {
+	transition: transform 0.18s;
+}
+.panel label {
+	display: flex;
+	align-items: center;
+	overflow-wrap: anywhere;
+	gap: 10px;
+	font-size: 16px;
+}
+.panel input[type="checkbox"] {
+	width: 20px;
+	height: 20px;
+	accent-color: #484edc;
+	flex: none;
+}
+.panel label:has(:checked) {
+	text-decoration: line-through;
+	color: #59667a;
+}
+.panel textarea {
+	resize: none;
+}
+dialog {
+	width: 390px;
+}
+@media (max-width: 520px) {
+	header {
+		gap: 5px;
 	}
-	header small {
-		display: none;
+	header strong {
+		font-size: 17px;
 	}
-	aside {
-		padding: 18px;
+	header i {
+		width: 15px;
+		height: 15px;
+		border-width: 3px;
 	}
-	.apps,
-	.dock {
-		gap: 9px;
+	header select,
+	header button {
+		font-size: 13px;
+		padding: 8px;
 	}
 	.icon {
-		width: 46px;
-		height: 46px;
+		width: 42px;
+		height: 42px;
+		border-radius: 13px;
 	}
-	.bar {
-		font-size: 10px;
+	.dock {
+		gap: 9px;
+		padding: 9px;
+	}
+	.clock {
+		font-size: 53px;
+	}
+	.apps {
+		gap: 20px 13px;
 	}
 }

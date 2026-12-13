@@ -7,14 +7,17 @@ const env = (p, name, target) => ({
 	night: false,
 	alt: false,
 });
-const key = "orbit/desktop/1";
+const mobile = profiles[0].family === "mobile";
+const key = "orbit/" + profiles[0].family + "/1";
+document.title = mobile ? "Orbit Mobile" : "Orbit Desktop";
+$("info").onclick = () => $("about").showModal();
 const state = JSON.parse(localStorage.getItem(key) || "null") || {
-	items: [env(profiles.at(-1), "My desktop")],
+	items: [env(profiles.at(-1), mobile ? "My phone" : "My desktop")],
 	index: 0,
 };
 const save = () => localStorage.setItem(key, JSON.stringify(state));
 const profile = (e) => profiles.find((p) => p.id === e.profile);
-const family = () => "macOS";
+const family = () => (mobile ? "iOS" : "macOS");
 const label = (p) => family(p) + " " + p.version + " style · " + p.name;
 let e,
 	p,
@@ -68,11 +71,11 @@ $("add").onclick = () => {
 	$("profile").value = p.id;
 	resetTarget();
 	$("title").value = "Workspace " + (state.items.length + 1);
-	document.querySelector("dialog").showModal();
+	$("new").showModal();
 };
 $("profile").onchange = resetTarget;
 $("target").oninput = () => $("target").setCustomValidity("");
-$("cancel").onclick = () => document.querySelector("dialog").close();
+$("cancel").onclick = () => $("new").close();
 $("create").onsubmit = (event) => {
 	event.preventDefault();
 	const preset = profiles.find((x) => x.id === $("profile").value);
@@ -88,10 +91,15 @@ $("create").onsubmit = (event) => {
 		return;
 	}
 	state.items.push(env(preset, $("title").value.trim(), t.value));
-	document.querySelector("dialog").close();
+	$("new").close();
 	switchTo(state.items.length - 1);
 };
 const icons = {
+	Tasks: [
+		"#4adeba",
+		"#027c86",
+		"M3 6l2 2 3-4M11 6h10M3 13l2 2 3-4M11 13h10M4 20h17",
+	],
 	Notes: ["#ffda64", "#ff8725", "M6 3h12v18H6z M9 8h6M9 12h6M9 16h4"],
 	Timer: [
 		"#ff8899",
@@ -119,7 +127,7 @@ function icon(name) {
 		'"><svg viewBox="0 0 24 24"><path d="' +
 		d +
 		'"/></svg></span>' +
-		(false ? name : "") +
+		(mobile ? name : "") +
 		"</button>"
 	);
 }
@@ -135,8 +143,8 @@ function tick() {
 			) + " s";
 }
 function draw() {
-	const phone = false,
-		glass = p.version === 26;
+	const phone = mobile,
+		glass = p.version >= 26;
 	const root = $("device");
 	root.className = [
 		p.family,
@@ -167,6 +175,7 @@ function draw() {
 			}),
 	);
 	if (active) {
+		root.querySelector(".clock").hidden = true;
 		const panel = document.createElement("div");
 		panel.className = "panel";
 		panel.innerHTML =
@@ -174,6 +183,7 @@ function draw() {
 			active +
 			"</h2>";
 		root.append(panel);
+		panel.querySelector("button").focus();
 		panel.querySelector("button").onclick = () => {
 			active = "";
 			draw();
@@ -201,6 +211,47 @@ function draw() {
 			};
 			panel.append(area);
 			area.focus();
+			action("Save a copy", () => {
+				const link = document.createElement("a");
+				link.href = URL.createObjectURL(
+					new Blob([e.note], { type: "text/plain" }),
+				);
+				link.download = "Orbit Note.txt";
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+			});
+		} else if (active === "Tasks") {
+			const form = document.createElement("form");
+			form.innerHTML =
+				'<input required maxlength="140" aria-label="New task" placeholder="Add a task and press Enter"><button class="action">Add</button>';
+			panel.append(form);
+			const field = form.querySelector("input");
+			field.focus();
+			e.tasks ??= [];
+			form.onsubmit = (event) => {
+				event.preventDefault();
+				if (!field.value.trim()) return;
+				e.tasks.push({ text: field.value.trim(), done: false });
+				save();
+				draw();
+			};
+			for (const task of e.tasks) {
+				const row = document.createElement("label");
+				const box = document.createElement("input");
+				box.type = "checkbox";
+				box.checked = task.done;
+				box.onchange = () => {
+					task.done = box.checked;
+					save();
+				};
+				row.append(box, document.createTextNode(task.text));
+				panel.append(row);
+			}
+			if (e.tasks.some((t) => t.done))
+				action(
+					"Clear completed",
+					() => (e.tasks = e.tasks.filter((t) => !t.done)),
+				);
 		} else if (active === "Settings") {
 			action(
 				e.night ? "Day wallpaper" : "Night wallpaper",
@@ -242,7 +293,7 @@ function draw() {
 document.addEventListener("keydown", (event) => {
 	if (
 		event.key === "Escape" &&
-		!document.querySelector("dialog").open &&
+		!document.querySelector("dialog[open]") &&
 		active
 	) {
 		active = "";
