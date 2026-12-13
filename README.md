@@ -49,3 +49,9 @@ Apache-2.0. No affiliation with Apple.
 Open Notes and Tasks from the dock to use them side by side. Drag a title bar to move a window or its lower corner to resize it. Keyboard users can focus **Move** and use the arrow keys to reposition the window or Shift plus an arrow key to resize it. Use **Maximize** and **Restore** to change the view without losing the previous size. Minimize keeps the tool open. Choose it in the dock to bring it back.
 
 Each workspace remembers the open windows, stacking order and normal bounds in this browser. Narrow desktops show the front tool, then return to the previous arrangement when widened. Escape closes the foremost window after transient dialogs are dismissed. The mobile overlay keeps its single foreground tool.
+
+### Move a workspace
+
+In **Settings**, choose **Export workspace** to save the current workspace as a plaintext JSON file. Keep the file private. On a second browser running the same Orbit family, choose **Settings → Import workspace** and select the file. Orbit opens a new copy and preserves the original. Duplicate names get a number.
+
+The copy includes notes, tasks, drafts, wallpaper and icon preferences. Running timers arrive paused. Window arrangements, undo history and host permissions stay behind. The separate recovery download from a storage warning is for manual recovery. See [workspace backup v2](BACKUPS.md) for compatibility and rollback.

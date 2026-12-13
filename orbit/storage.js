@@ -320,7 +320,142 @@ const OrbitStorage = (() => {
 				),
 			});
 		}
-		return { state: data.state, commit, exportCopy };
+		return {
+			state: data.state,
+			commit,
+			exportCopy,
+			portableCopy: (item) =>
+				portableCopy(item, profiles, expected.metadata[0].revision),
+		};
 	}
-	return { open, upgradeItem, uuid };
+	// Explicit projection keeps local permissions, window state and host IDs private.
+	const limit = 8 * 1024 * 1024;
+	function project(item) {
+		const {
+			id,
+			name,
+			profile,
+			target,
+			night,
+			alt,
+			notes,
+			activeNoteId,
+			taskDraft,
+			tasks,
+		} = item;
+		return {
+			id,
+			name,
+			profile,
+			target,
+			night,
+			alt,
+			activeNoteId,
+			duration:
+				(item.duration ?? 0) +
+				(item.start ? Math.max(0, Date.now() - item.start) / 1000 : 0),
+			taskDraft,
+			tasks: tasks.map(({ id, text, done, draft }) => ({
+				id,
+				text,
+				done,
+				draft,
+			})),
+			notes: notes.map(({ id, title, text }) => ({ id, title, text })),
+		};
+	}
+	function checkKeys(record, keys) {
+		check(record && typeof record === "object" && !Array.isArray(record));
+		check(Object.keys(record).every((key) => keys.includes(key)));
+	}
+	function checkSize(bytes) {
+		if (bytes > limit)
+			throw new Error("Choose a workspace file no larger than 8 MiB.");
+	}
+	function portableCopy(item, profiles, revision) {
+		const copy = JSON.stringify({
+			schema: 2,
+			revision,
+			family: profiles[0].family,
+			activeId: item.id,
+			workspaces: { [item.id]: project(item) },
+		});
+		checkSize(new Blob([copy]).size);
+		readPortable(copy, profiles);
+		return copy;
+	}
+	function readPortable(text, profiles) {
+		let data;
+		try {
+			data = JSON.parse(text);
+		} catch {
+			throw new Error("Choose a valid JSON workspace backup.");
+		}
+		checkKeys(data, ["schema", "revision", "family", "activeId", "workspaces"]);
+		if (data.schema !== 2)
+			throw new Error("Unsupported workspace backup version.");
+		check(Number.isSafeInteger(data.revision) && data.revision > 0);
+		if (data.family !== profiles[0].family)
+			throw new Error("Choose a backup from the same Orbit family.");
+		checkKeys(data.workspaces, [data.activeId]);
+		const item = data.workspaces[data.activeId];
+		checkKeys(item, [
+			"id",
+			"name",
+			"profile",
+			"target",
+			"night",
+			"alt",
+			"duration",
+			"tasks",
+			"notes",
+			"taskDraft",
+			"activeNoteId",
+		]);
+		check(
+			item.id === data.activeId &&
+				Array.isArray(item.notes) &&
+				Array.isArray(item.tasks),
+		);
+		check(item.notes.length <= 10000 && item.tasks.length <= 10000);
+		for (const task of item.tasks)
+			checkKeys(task, ["id", "text", "done", "draft"]);
+		for (const note of item.notes) checkKeys(note, ["id", "title", "text"]);
+		check(typeof item.profile === "string" && item.profile.length <= 100);
+		validate({ items: [item], index: 0 }, profiles);
+		check(item.name.length <= 32 && item.target.length <= 16);
+		check(
+			Number(item.target.split(".")[0]) ===
+				profiles.find((p) => p.id === item.profile).version,
+		);
+		check(
+			Number.isFinite(item.duration) &&
+				item.duration >= 0 &&
+				item.duration <= Number.MAX_SAFE_INTEGER,
+		);
+		check((item.taskDraft ?? "").length <= 140);
+		for (const task of item.tasks)
+			check(
+				task.text.trim() &&
+					task.text.length <= 140 &&
+					(task.draft ?? "").length <= 140,
+			);
+		for (const note of item.notes)
+			check(note.title.length <= 140 && note.text.length <= 10000);
+		item.id = uuid();
+		for (const task of item.tasks) task.id = uuid();
+		const current = item.notes.find((n) => n.id === item.activeNoteId);
+		for (const note of item.notes) note.id = uuid();
+		item.activeNoteId = current.id;
+		return item;
+	}
+	async function importFile(file, profiles) {
+		checkSize(file.size);
+		const text = new TextDecoder("utf-8", { fatal: true }).decode(
+			await file.arrayBuffer(),
+		);
+		return readPortable(text, profiles);
+	}
+
+	return { open, upgradeItem, uuid, importFile };
 })();
