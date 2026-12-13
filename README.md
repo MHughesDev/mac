@@ -6,6 +6,8 @@ A personal browser workspace with notes, a checklist, a stopwatch and customizab
 
 ## Engineering handoff
 
+**[Start your session here](START_HERE.md)** for the lead assignment, merge order and six ready-to-use prompts.
+
 Start with [agent instructions](AGENTS.md) and the [six workstreams](TASKS.md). The [roadmap](ROADMAP.md) links the milestones and acceptance criteria.
 
 [Product vision](VISION.md) · [Architecture](ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [Design](DESIGN.md) · [Integration](INTEGRATION.md) · [Compatibility](COMPATIBILITY.md) · [Testing](TESTING.md)
