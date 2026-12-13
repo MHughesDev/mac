@@ -1,4 +1,4 @@
-name: Native counter window
+name: Native counter windows
 on:
   pull_request:
     paths: [research/interactive/**, .github/workflows/window.yml]
@@ -9,6 +9,8 @@ permissions:
   contents: read
 jobs:
   appkit:
+    outputs:
+      digest: ${{ steps.capture.outputs.digest }}
     runs-on: macos-15
     timeout-minutes: 6
     defaults:
@@ -33,14 +35,58 @@ jobs:
           xcrun clang -fobjc-arc -Wall -Werror -framework AppKit window.m -o evidence/window
           xcrun otool -l evidence/window > evidence/layout.txt
       - name: Drive the native responder chain and check client captures
+        id: capture
         timeout-minutes: 1
         run: |
           ./evidence/window --record > evidence/native.tsv
           cat evidence/native.tsv
           python check_reference.py
+          echo "digest=$(shasum -a 256 evidence/window | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: appkit-window
           path: research/interactive/evidence/
+          retention-days: 3
+  win32-portability:
+    needs: appkit
+    runs-on: windows-2025
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: research/interactive
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: appkit-window
+          path: research/interactive/evidence
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compile the distinct Win32 executable
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected x64' }
+          clang --version
+          New-Item -ItemType Directory windows
+          clang -std=c11 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS window_win32.c -o windows/window.exe -luser32 -lgdi32
+      - name: Verify window events and pixels against the Mac reference
+        timeout-minutes: 1
+        env:
+          APPKIT_SHA: ${{ needs.appkit.outputs.digest }}
+        run: |
+          $env:WIN32_SHA = (Get-FileHash windows/window.exe -Algorithm SHA256).Hash
+          ./windows/window.exe --record > windows/native.tsv
+          if ($LASTEXITCODE) { throw 'Window recording failed' }
+          Get-Content windows/native.tsv
+          python portability.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: win32-portability
+          path: research/interactive/windows/
           retention-days: 3

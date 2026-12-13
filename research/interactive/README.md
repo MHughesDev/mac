@@ -38,3 +38,16 @@ Set initial limits of 1 MiB executable, 4 MiB guest memory, one 192 × 112 RGBA8
 5. After the fixed sequence, add reproducible seeded pointer and text traces plus close and reopen. Keep the broader application gate open until real traces and the hardware record exist.
 
 Run `python -m unittest test_interactive_gate` from the root. These synthetic positive and negative cases test the cross-host comparator only. A fabricated log can be internally consistent. Never use these tests as platform evidence. Removing this directory and that test rolls back the proposal without changing any deployed or stored state.
+
+## Source portability control
+
+The Windows control compiles `window_win32.c` and the shared `meter.h` into a new x64 PE. It never executes the Mac file. The two jobs record distinct SHA-256 identities and compare all nine event and focus records and all eight 192 × 112 client captures. Each automated run delivers fixed messages with the native event queue. Windows forces WM_PAINT and captures the client drawing through WM_PRINTCLIENT. The comparison normalizes the opaque Windows BGRX buffer to RGBA8 and checks every byte. A failed comparison blocks the control.
+
+On a Windows x64 developer shell with Clang and the Windows SDK, run
+
+```powershell
+clang -std=c11 -D_CRT_SECURE_NO_WARNINGS window_win32.c -o "$env:TEMP/OrbitMeter.exe" -luser32 -lgdi32
+& "$env:TEMP/OrbitMeter.exe"
+```
+
+The separate Windows program provides a known-good host comparison for later work. It cannot satisfy the identical-binary acceptance gate above. Neither program is in the browser distribution.
