@@ -2,6 +2,8 @@
 
 Read [agent rules](AGENTS.md), [accepted decisions](DECISIONS.md), [current capability evidence](VISION.md) and the [roadmap](ROADMAP.md). The [six original workstreams](TASKS.md) are useful context for ownership and regression testing. Issues #2–7 have landed.
 
+For embedding, follow [MAC-09 · Offline browser hosts](DECISIONS.md#mac-09--offline-browser-hosts). Verify each device profile independently and keep browser, native and research results separate.
+
 ## Before starting
 
 1. Check [open issues](https://github.com/MHughesDev/mac/issues?q=is%3Aissue+is%3Aopen), comments and [active PRs](https://github.com/MHughesDev/mac/pulls). Claim a specific unowned scope before editing. Use a separate branch and worktree for each issue. Coordinate changes to shared entry points with the lead.
