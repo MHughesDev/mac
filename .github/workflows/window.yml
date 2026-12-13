@@ -1,0 +1,46 @@
+name: Native counter window
+on:
+  pull_request:
+    paths: [research/interactive/**, .github/workflows/window.yml]
+  push:
+    branches: [main]
+    paths: [research/interactive/**, .github/workflows/window.yml]
+permissions:
+  contents: read
+jobs:
+  appkit:
+    runs-on: macos-15
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: research/interactive
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0
+      - name: Compile the original native window
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcrun clang --version
+          mkdir evidence
+          xcrun clang -Wall -Wextra -Werror test_meter.c -o test-meter
+          ./test-meter > evidence/expected.rgba
+          xcrun clang -fobjc-arc -Wall -Werror -framework AppKit window.m -o evidence/window
+          xcrun otool -l evidence/window > evidence/layout.txt
+      - name: Drive the native responder chain and check client captures
+        timeout-minutes: 1
+        run: |
+          ./evidence/window --record > evidence/native.tsv
+          cat evidence/native.tsv
+          python check_reference.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: appkit-window
+          path: research/interactive/evidence/
+          retention-days: 3

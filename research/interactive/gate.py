@@ -76,7 +76,7 @@ def compare(native: Recording, replay: Recording, *, build_sha256: bytes, lc_mai
             elif not isinstance(row.pixels, bytes) or len(row.pixels) != 32:
                 raise ValueError("Missing presented frame digest")
         frames = [row.pixels for row in recording.observed]
-        if len(set(frames[:7])) != 7 or frames[6] != frames[7]:
+        if len(set(frames[:7])) != 6 or frames[2] != frames[4] or frames[6] != frames[7]:
             raise ValueError("Stale frame or inconsistent redraw")
     if native.observed != replay.observed:
         raise ValueError("Native and interpreted frames differ")

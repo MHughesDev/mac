@@ -13,7 +13,7 @@ class InteractiveEvidence(unittest.TestCase):
         self.digest = sha256(b"synthetic").digest()
         rows = tuple(
             Observation(event, text, focus, None if event.kind == 'close' else
-                        frame_digest(bytes([min(index, 6)]) * (WIDTH * HEIGHT * 4)))
+                        frame_digest(bytes([2 if index == 4 else min(index, 6)]) * (WIDTH * HEIGHT * 4)))
             for index, (event, (text, focus)) in enumerate(zip(SCRIPT, STATES))
         )
         self.native = Recording("appkit-arm64", self.digest, 4096, rows)
