@@ -1,6 +1,6 @@
-# Orbit Desktop working queue
+# Orbit Desktop · original M1 workstreams
 
-Start with [M1 · Everyday desktop](https://github.com/MHughesDev/mac/milestone/1). The session lead owns integration and can take lane 1. Use up to six contributors total when available. One active issue, branch and isolated worktree per contributor. Check issue comments and open PRs for ownership before starting. If working alone, follow the merge order below.
+These six assignments are complete. Use them to locate owners and regression evidence. See the [handoff](START_HERE.md) for current work.
 
 ## Lane 1 · [Extract the shared workspace extension points](https://github.com/MHughesDev/mac/issues/2)
 
@@ -50,17 +50,9 @@ Add deterministic clock fixtures, screen-size coverage, keyboard navigation chec
 
 **Prove** Run the checks on a fresh clone. Demonstrate the harness catches a missing control and a stray private file in dist using temporary fixtures.
 
-## Merge order and coordination
+## Related milestones
 
-Start lanes 1, 2, 5 and 6 against the baseline. Lanes 3 and 4 can start with isolated fixtures. Land the extension points, storage, visual tokens, tools, windows and final regression coverage in that order. The lead coordinates changes to orbit/app.js, orbit/index.html and shared CSS. Integrate each extracted module in the PR that activates it. Provide the mobile team a merged SHA and migration notes.
-
-Do not postpone tests to lane 6. Each feature ships its own regression test. A lane that needs another repo should link the blocking issue, keep independent tests moving and avoid temporary forks of shared code. Report the issue number, touched paths, tests, PR, merge SHA and any blocker at handoff.
-
-## Next milestones
-
-- [M2 · Shared foundations](https://github.com/MHughesDev/mac/milestone/2) starts with [Publish the shared client contract and backup format](https://github.com/MHughesDev/mac/issues/8).
-- [M3 · Local integration](https://github.com/MHughesDev/mac/milestone/3) starts with [Prototype an opt-in local control adapter](https://github.com/MHughesDev/mac/issues/9).
-- [M4 · Application research](https://github.com/MHughesDev/mac/milestone/4) starts with [Prove an owned Mac binary can run unchanged](https://github.com/MHughesDev/mac/issues/10).
+See [the delivery roadmap](ROADMAP.md) for acceptance criteria and [current status](VISION.md) for evidence.
 
 ## Cross-project gates
 

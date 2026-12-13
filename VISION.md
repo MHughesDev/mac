@@ -4,9 +4,21 @@ Give someone on an ordinary Windows, Linux or Mac computer a desktop that feels 
 
 ## What someone can do today
 
-As of [a713abb](https://github.com/MHughesDev/mac/commit/a713abb), the local browser supports Notes, Tasks, Timer, Settings and About. Each workspace stores its own data in one browser origin. Desktop has a single active tool panel, a dock and desktop styles inspired by macOS 15 and 26. The Python host helper locates Xcode on a real Mac. There is no native Mac app loader.
+The [shared desktop at 5c81329](https://github.com/MHughesDev/mac/commit/5c81329) runs in a browser. Open Notes beside Tasks, arrange windows with the mouse or keyboard, save a draft and return to it after reloading. Each workspace has its own appearance, timer and local documents. Export a single workspace in Settings. The mobile repository chooses when to adopt a new shell revision.
 
-Everything below describes intended work. The [roadmap](ROADMAP.md) defines when a claim can become a release promise.
+| Work | Verified result | Remaining boundary |
+| --- | --- | --- |
+| [#2](https://github.com/MHughesDev/mac/pull/15) · Client layers | Trusted optional assets and a versioned navigation API | No arbitrary add-ons |
+| [#3](https://github.com/MHughesDev/mac/pull/16) · Storage | IndexedDB migration, stale-tab checks and recovery downloads | Browser data stays tied to its origin |
+| [#4](https://github.com/MHughesDev/mac/pull/21) · Windows | Side-by-side tools, focus return, saved bounds and narrow views | One window per built-in tool |
+| [#5](https://github.com/MHughesDev/mac/pull/20) · Personal tools | Searchable notes, task drafts, text export and undo | Undo history ends on refresh |
+| [#6](https://github.com/MHughesDev/mac/pull/18) · Visual system | Shared tokens, light and dark themes, contrast and reduced motion tests | Real zoom and screen reader checks remain |
+| [#7](https://github.com/MHughesDev/mac/pull/17) · Release checks | [Packaged browser checks](https://github.com/MHughesDev/mac/actions/runs/49178200252) reject missing controls and stray files | Deployment requires a separate release decision |
+| [#8](https://github.com/MHughesDev/mac/pull/19) · Client contract and [backups](https://github.com/MHughesDev/mac/pull/24) | Desktop and mobile fixtures verify independent data and fresh IDs on import | Real downstream adoption requires a reviewed pin |
+| [#9](https://github.com/MHughesDev/mac/pull/22) · Local control | Fixture sessions exercise grants, expiry, pause and human takeover | No connected operator interface or browser automation |
+| [#10](https://github.com/MHughesDev/mac/issues/10) · Application research | [One owned function](COMPATIBILITY.md#isolated-arm64-experiment) reproduced its native trace on Windows x64 | No application entry point, GUI or third-party execution |
+
+The [roadmap](ROADMAP.md) defines the remaining evidence gates. The scenarios below describe the intended experience.
 
 ## The everyday experience
 

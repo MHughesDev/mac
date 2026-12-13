@@ -13,6 +13,10 @@ python orbit/build.py
 python smoke.py
 python storage_smoke.py
 python tools_smoke.py
+python windows_smoke.py
+cp LICENSE dist/LICENSE
+if test -f NOTICE; then cp NOTICE dist/NOTICE; fi
+python tests/browser/release.py
 ```
 
 The smoke harness serves dist on ephemeral loopback. Keep the default screenshot unchanged unless intentionally refreshing it with UPDATE_PREVIEW=1. Review the rendered page. Record dependency, platform and skipped checks in every PR.
@@ -28,7 +32,7 @@ The smoke harness serves dist on ephemeral loopback. Keep the default screenshot
 | Host failure | Missing Xcode or a non-Mac host must leave the browser functional. Test paths with spaces and process timeouts. |
 | Control milestone | Under concurrent activity pause input, revoke grants, restart and validate no leaked frames or commands between sessions. |
 
-Only the existing tests run automatically today. Add the applicable matrix cases with each feature. Before claiming everyday readiness test an offline reload after installation, failed storage and recovery of a real draft. For performance, record median of five cold starts on a reference 8 GB machine, targeting a usable local UI in two seconds. Measure input-to-paint p95 under 100 ms for 100 built-in tool actions. Record the host and any misses. Exclude native boot time and report it separately.
+The browser job runs these checks on Linux. Add applicable matrix cases with every feature. A reduced viewport models zoom but cannot establish real zoom or screen reader behavior. Before claiming everyday readiness test an offline reload after installation, failed storage and recovery of a real draft. For performance, record median of five cold starts on a reference 8 GB machine, targeting a usable local UI in two seconds. Measure input-to-paint p95 under 100 ms for 100 built-in tool actions. Record the host and any misses. Exclude native boot time and report it separately.
 
 For a shared change run the mobile fixture with the candidate Mac checkout in a temporary worktree. Verify the unmodified pinned client independently. Never move the production pin from the Mac PR.
 

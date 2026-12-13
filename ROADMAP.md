@@ -1,6 +1,6 @@
 # Orbit Desktop delivery roadmap
 
-Milestones are ordered by evidence, with no promised dates. These are planned capabilities. [Current behavior](VISION.md) and [open work](TASKS.md) are tracked separately.
+Milestones are ordered by evidence, with no promised dates. Read [current evidence](VISION.md) alongside the exit criteria below. Check [open issues](https://github.com/MHughesDev/mac/issues) for remaining work.
 
 ## [M1 · Everyday desktop](https://github.com/MHughesDev/mac/milestone/1)
 
