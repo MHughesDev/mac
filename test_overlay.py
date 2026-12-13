@@ -35,7 +35,7 @@ class OverlayTests(unittest.TestCase):
         (self.root / 'other.js').write_text('throw Error()')
         html = self.build()
         self.assertEqual((self.dist / 'tokens.css').read_bytes(), (ROOT / 'orbit/tokens.css').read_bytes())
-        assets = ['tokens.css', 'style.css', 'tools.css', 'client.css', 'profiles.js', 'storage.js', 'tools.js', 'app.js', 'client.js']
+        assets = ['tokens.css', 'style.css', 'tools.css', 'windows.css', 'client.css', 'profiles.js', 'storage.js', 'tools.js', 'windows.js', 'app.js', 'client.js']
         self.assertEqual(sorted(assets, key=html.index), assets)
         self.assertFalse((self.dist / 'other.js').exists())
         for name in ('client.css', 'client.js'):
@@ -81,6 +81,13 @@ class OverlayTests(unittest.TestCase):
                 fixture.home()
                 if (changes.length !== 1 || changes[0] !== 'Notes') throw Error()
             }""")
+            for dismiss in ('Escape', 'Close'):
+                page.locator('.apps [title=Notes]').press('Enter')
+                if dismiss == 'Escape':
+                    page.keyboard.press('Escape')
+                else:
+                    page.locator('.close').press('Enter')
+                self.assertEqual(page.evaluate('document.activeElement.title'), 'Notes')
             page.click('#add')
             page.fill('#title', 'New desk')
             page.click('#create .primary')

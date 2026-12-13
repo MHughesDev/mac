@@ -39,3 +39,5 @@ Submit a scoped PR with issue, checks, supplied evidence, migration impact and r
 Run `python verify_handoff.py` to check local links, required handoff documents and the six lanes. Pass another checkout path to validate the mobile docs.
 
 The personal tools smoke test exercises literal markup, Unicode search and UTF-8 downloads, draft recovery across tool switches and reloads, edits, scoped undo and a narrow panel. To roll back the tools UI, revert the tools change without clearing IndexedDB. The earlier single-note editor displays only the active note. Reinstall the newer build to reach the other notes and task drafts.
+
+Run `python windows_smoke.py` after packaging for desktop window arrangement, text selection, launcher focus, narrow viewport recovery, reload and workspace isolation. The mobile overlay fixture also covers Escape and Close with keyboard focus restoration.

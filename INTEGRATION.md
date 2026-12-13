@@ -34,3 +34,9 @@ Offer list, describe, observe, input, pause, take over, release and stop only af
 The shared contract must pass two simulated clients and a paused session before external integration. Reserve CPU and memory per worker and reject starts that exceed the configured pool.
 
 CI adds LICENSE and any NOTICE to each distributed static bundle. Preserve these files when repackaging.
+
+## Desktop windows
+
+The shell owns one window per workspace and built-in tool. A note selection stays inside its Notes tool. Stable DOM IDs use `window-<workspace UUID>-<lowercase tool>`. Locate a tool with `.window[data-tool="Notes"]` and the frontmost window with `.window[data-front="true"]`. The dock button's `aria-pressed` indicates focus order. Mobile continues to use one panel. Desktop `api.home()` minimizes all windows and `api.open(tool)` restores the selected tool.
+
+The optional workspace layout contains a back-to-front array of windows with the tool name, x, y, width, height, minimized and maximized flags. Coordinates are CSS pixels relative to the area between the menu bar and dock. Viewport changes only clamp displayed bounds. Legacy records without a layout start with an empty desktop. To roll back the feature, revert this change and retain the workspace records. The previous shell ignores the layout field.
