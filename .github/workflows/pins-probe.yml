@@ -3,16 +3,20 @@ on:
   pull_request:
     paths: ['.github/workflows/pins-probe.yml']
 jobs:
-  probe:
-    runs-on: ubuntu-24.04
+  win:
+    runs-on: windows-2022
+    defaults: { run: { shell: bash } }
     steps:
       - run: |
-          curl -fsSL https://qemu.weilnetz.de/w64/ | grep -o 'href="[^"]*"' | head -30
-          curl -fsSL https://qemu.weilnetz.de/w64/2026/ | grep -o 'qemu-w64-setup-[0-9]*\.exe' | sort -u | tail -8 || true
-          curl -fsSL https://qemu.weilnetz.de/w64/2025/ | grep -o 'qemu-w64-setup-[0-9]*\.exe' | sort -u | tail -3 || true
-      - run: |
-          curl -fsSL -o q.tar.xz https://download.qemu.org/qemu-11.1.4.tar.xz && sha256sum q.tar.xz
-          curl -fsSL -o w.exe https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261213.exe && sha256sum w.exe && ls -l w.exe
-          sudo apt-get install -y p7zip-full >/dev/null; 7z l w.exe | grep -i -E "COPYING|LICENSE|qemu-system-x86_64.exe|qemu-img.exe|edk2-x86_64-code|edk2-i386-vars|README|\.txt|Total|Date" | head -30
-          7z x -ow w.exe >/dev/null; ls w | head -50; cat w/*.txt 2>/dev/null | head -20
-          ls w/share | head -80; ./w/qemu-system-x86_64.exe --version 2>&1 | head -2 || true
+          curl -fsSL -o w.exe https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261213.exe
+          sha256sum w.exe
+          7z x -ow w.exe >/dev/null
+          ./w/qemu-img.exe --version; ./w/qemu-system-x86_64.exe --version; ./w/qemu-system-x86_64.exe -accel help; ./w/qemu-system-x86_64.exe -netdev help | head -5
+          ls w/share | grep -i -E "edk2|i386|firmware"; ls w/share/firmware | head; ls w | grep -v -i "\.dll" | head -60
+          curl -fsSL -o q.tar.xz https://download.qemu.org/qemu-11.1.4.tar.xz
+          tar -tJf q.tar.xz | grep -E "edk2-(i386|x86_64)|/COPYING|/LICENSE$" | head
+          which 7z; bash --version | head -1
+  intel:
+    runs-on: macos-15-intel
+    steps:
+      - run: uname -m; sw_vers; brew --prefix; xcodebuild -version; sysctl -n hw.ncpu
