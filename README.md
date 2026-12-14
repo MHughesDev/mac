@@ -124,7 +124,7 @@ The AppImage is not a place DeviceLab looks: set the path in DeviceLab's setting
 
 ### QEMU in the installers
 
-The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `qemu-img`, their libraries and the UEFI firmware), so nothing else needs installing. The emulator uses it unless `MACOS_EMULATOR_QEMU_DIR` names another (the bundled folder is `qemu` beside the program on Windows, `/usr/lib/macOS Emulator/qemu/bin` on Linux, `Contents/Resources/qemu/bin` in the app on macOS). Apple silicon uses the Virtualization framework and carries no QEMU.
+The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `qemu-img`, their libraries and the UEFI firmware), so nothing else needs installing. The emulator uses it unless `MACOS_EMULATOR_QEMU_DIR` names another (the bundled folder is `qemu` beside the program on Windows, `/usr/lib/macOS Emulator/qemu/bin` on Linux, `Contents/Resources/qemu/bin` in the app on macOS). Apple silicon uses the Virtualization framework and carries no QEMU. (TODO with MAC-E7: the Apple-silicon dmg must also carry the `vz-helper` and the guest agent package; see the TODO in `release.yml`.)
 
 The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every download is checked against them and the build stops on a mismatch. Linux and macOS build QEMU from the pinned source release (`packaging/qemu/stage-unix.sh`); Windows unpacks the pinned QEMU for Windows installer by Stefan Weil (`packaging/qemu/stage-windows.sh`), which is QEMU 7.1 or newer (the core's QMP uses AF_UNIX there). QEMU is GPL-2.0: each installer includes its licence texts in `qemu/licenses/` and `qemu/SOURCE.txt`, which points to the corresponding source (a pinned URL and checksum, and the recipe).
 

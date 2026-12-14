@@ -228,6 +228,11 @@ jobs:
           fi
           echo "Signing with the Developer ID."
 
+      # TODO(MAC-E7, mac#54): the macOS app also needs the Swift `vz-helper` next to macos-emulator in
+      # Contents/MacOS (Tauri: another externalBin, built with `swift build -c release` and signed with
+      # vz-helper/vz-helper.entitlements, com.apple.security.virtualization), and the guest agent package from the
+      # `agent` job as a resource that MACOS_EMULATOR_AGENT_PKG points at. Add them to tauri.bundle.conf.json
+      # (macOS only) and to the dmg verification below when #54 lands.
       - name: Build the installer
         working-directory: app
         run: |
