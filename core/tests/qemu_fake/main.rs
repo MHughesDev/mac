@@ -83,6 +83,10 @@ fn main() {
             a_disk_image_becomes_a_backing_file,
         ),
         (
+            "a_port_taken_before_qemu_binds_it_is_picked_again",
+            a_port_taken_before_qemu_binds_it_is_picked_again,
+        ),
+        (
             "duplicate_makes_an_independent_full_copy",
             duplicate_makes_an_independent_full_copy,
         ),
@@ -946,4 +950,15 @@ fn a_failed_duplicate_keeps_nothing() {
         "no half-made directory"
     );
     assert_eq!(h.state(&d), DeviceState::Stopped);
+}
+
+fn a_port_taken_before_qemu_binds_it_is_picked_again() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    let marker = h.store.root().join("busy-once");
+    let _g = EnvGuard::set("FAKE_QEMU_PORT_BUSY_ONCE", marker.to_str().unwrap());
+    let started = h.emu.start(&d.id).unwrap();
+    assert_eq!(started.state, DeviceState::Running);
+    assert!(marker.exists(), "the first QEMU found its port taken");
+    h.emu.stop(&d.id).unwrap();
 }

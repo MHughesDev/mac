@@ -158,6 +158,14 @@ pub fn main(args: Vec<String>) {
         fb: Mutex::new(fb),
     });
 
+    if let Some(marker) = std::env::var_os("FAKE_QEMU_PORT_BUSY_ONCE").map(PathBuf::from) {
+        // Another process took the port between the host picking it and QEMU binding it: the first start only.
+        if !marker.exists() {
+            fs::write(&marker, b"busy").unwrap();
+            eprintln!("qemu-system-x86_64: Failed to bind socket: Address already in use");
+            std::process::exit(1);
+        }
+    }
     if let Some(port) = guest_port {
         let l = TcpListener::bind(("127.0.0.1", port)).expect("the guest channel port");
         let st = state.clone();

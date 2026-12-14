@@ -649,27 +649,37 @@ impl Backend for QemuBackend {
                 device.spec.cpus
             ));
         }
-        let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir)?;
-        let cfg = MachineConfig {
-            name: device.id.0.clone(),
-            accel: choice.accel,
-            cpu: self
-                .config
-                .cpu
-                .clone()
-                .unwrap_or_else(|| machine::cpu_model(choice.accel)),
-            cpus,
-            memory_mib: device.spec.memory_mib,
-            firmware_code: absolute(&firmware.code),
-            display: device.spec.display,
-            qmp: arg_ep,
-            guest_channel: Some(
-                process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
-            ),
+        // The loopback ports are picked here and bound by QEMU a moment later, so another process can take one in
+        // between: when QEMU exits at once because a port is in use, pick again.
+        let mut attempt = 0;
+        let (connect_ep, guest_channel) = loop {
+            attempt += 1;
+            let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir)?;
+            let cfg = MachineConfig {
+                name: device.id.0.clone(),
+                accel: choice.accel,
+                cpu: self
+                    .config
+                    .cpu
+                    .clone()
+                    .unwrap_or_else(|| machine::cpu_model(choice.accel)),
+                cpus,
+                memory_mib: device.spec.memory_mib,
+                firmware_code: absolute(&firmware.code),
+                display: device.spec.display,
+                qmp: arg_ep,
+                guest_channel: Some(
+                    process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
+                ),
+            };
+            let guest_channel = cfg.guest_channel;
+            let args = machine::build_args(&cfg);
+            match self.spawn_and_wait(device, dir, &qemu, &args, &connect_ep) {
+                Ok(()) => break (connect_ep, guest_channel),
+                Err(e) if attempt < 5 && port_in_use(&e) => continue,
+                Err(e) => return Err(e),
+            }
         };
-        let guest_channel = cfg.guest_channel;
-        let args = machine::build_args(&cfg);
-        self.spawn_and_wait(device, dir, &qemu, &args, &connect_ep)?;
         match self.finish_start(
             &img,
             device,
@@ -832,6 +842,19 @@ impl Backend for QemuBackend {
         }
         Ok(())
     }
+}
+
+/// Whether a failed start says QEMU could not bind a port it was given because something else holds it.
+fn port_in_use(e: &Error) -> bool {
+    let text = e.to_string().to_lowercase();
+    text.contains("exited at start")
+        && [
+            "address already in use",
+            "addrinuse",
+            "only one usage of each socket address",
+        ]
+        .iter()
+        .any(|m| text.contains(m))
 }
 
 /// Snapshot names go onto HMP command lines, so only a safe set of characters is allowed.

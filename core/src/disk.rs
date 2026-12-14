@@ -184,9 +184,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (src, dst) = (dir.path().join("a.img"), dir.path().join("b.img"));
         fs::write(&src, vec![7u8; 1 << 20]).unwrap();
-        // A second clone onto an existing file must fail, never overwrite.
         let kind = clone_or_copy(&src, &dst, &|_| {}).unwrap();
         assert_eq!(fs::read(&dst).unwrap(), fs::read(&src).unwrap());
+        // A clone onto an existing file fails, never overwrites.
         assert!(clone_file(&src, &dst).is_err());
         // Whichever way it went, the two files are independent.
         fs::write(&dst, b"changed").unwrap();
