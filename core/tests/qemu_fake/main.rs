@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use macos_emulator_core::backend::qemu::config::{exe_name, Firmware, QemuConfig, QmpTransport};
 use macos_emulator_core::backend::qemu::{QemuBackend, CLEAN_SNAPSHOT};
-use macos_emulator_core::rfb::RfbClient;
+use macos_emulator_core::rfb::{Rect, RfbClient};
 use macos_emulator_core::{
-    BackendKind, Device, DeviceSpec, DeviceState, DeviceStore, Emulator, Error, ImageRef,
+    BackendKind, Device, DeviceSpec, DeviceState, DeviceStore, DisplayEvent, DisplaySession,
+    Emulator, Error, ImageRef,
 };
 
 use fake_img::FakeImage;
@@ -39,6 +40,10 @@ fn main() {
     type Test = (&'static str, fn());
     let tests: &[Test] = &[
         ("full_lifecycle", full_lifecycle),
+        (
+            "display_session_streams_and_forwards_input",
+            display_session_streams_and_forwards_input,
+        ),
         (
             "stop_escalates_to_quit_then_kill",
             stop_escalates_to_quit_then_kill,
@@ -229,6 +234,120 @@ fn arg_after<'a>(argv: &'a [String], flag: &str) -> Vec<&'a str> {
 }
 
 // ----- tests -----------------------------------------------------------------------------------------------------
+
+/// The window's screen path: a `DisplaySession` over the fake QEMU's VNC server gets the size and the first frame,
+/// forwards keys, the pointer and clipboard text, hears the guest's clipboard, and ends cleanly.
+fn display_session_streams_and_forwards_input() {
+    scenario("quiet_incremental");
+    let h = harness();
+    let mut spec = spec();
+    spec.display.width = 640;
+    spec.display.height = 640;
+    let d = h.emu.create(spec).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let vnc = h.emu.runtime(&d.id).unwrap().unwrap().vnc.unwrap();
+    let (fb_w, fb_h) = (640u16, 640u16);
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let session = DisplaySession::start(&vnc, Duration::from_secs(5), move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    assert_eq!(
+        session.size(),
+        (fb_w, fb_h),
+        "the size is known as soon as the session starts"
+    );
+    let wait = Duration::from_secs(5);
+    assert_eq!(
+        rx.recv_timeout(wait).unwrap(),
+        DisplayEvent::Size {
+            width: fb_w,
+            height: fb_h
+        }
+    );
+    match rx.recv_timeout(wait).unwrap() {
+        DisplayEvent::Frame { rect, rgba } => {
+            let full = Rect {
+                x: 0,
+                y: 0,
+                w: fb_w,
+                h: fb_h,
+            };
+            assert_eq!(rect, full);
+            assert_eq!(rgba.len(), usize::from(rect.w) * usize::from(rect.h) * 4);
+            assert!(rgba.chunks_exact(4).all(|p| p[3] == 255), "opaque");
+            // The fake draws [i % 256, 0x40, 0x80] as blue, green, red: red 0x80 comes out first.
+            assert_eq!(&rgba[..4], &[0x80, 0x40, 0, 255]);
+            assert_eq!(&rgba[4..8], &[0x80, 0x40, 1, 255]);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Input reaches QEMU, and each key changes the screen (an incremental update comes back).
+    session.key(0xffeb, true).unwrap(); // Super_L: Command
+    match rx.recv_timeout(wait).unwrap() {
+        DisplayEvent::Frame { rect, rgba } => {
+            assert_eq!(
+                rect,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 2,
+                    h: 2
+                }
+            );
+            assert_eq!(&rgba[..4], &[0xeb, 0xeb, 0xeb, 255]);
+        }
+        other => panic!("{other:?}"),
+    }
+    session.key(0xffeb, false).unwrap();
+    session.pointer(320, 200, 1).unwrap();
+    // The guest's clipboard comes back, and non-Latin-1 text is replaced on the way out.
+    session.cut_text("copy \u{1f600}").unwrap();
+    let mut heard = None;
+    while let Ok(e) = rx.recv_timeout(wait) {
+        if let DisplayEvent::CutText(t) = e {
+            heard = Some(t);
+            break;
+        }
+    }
+    assert_eq!(heard.as_deref(), Some("COPY ?"));
+    let log = h.qmp_log(&d);
+    for want in [
+        "rfb key down=1 sym=0xffeb",
+        "rfb key down=0 sym=0xffeb",
+        "rfb pointer buttons=0x01 x=320 y=200",
+        "rfb cuttext copy ?",
+    ] {
+        assert!(log.iter().any(|l| l == want), "{want} in {log:?}");
+    }
+
+    // Closing ends the stream with a Closed event, last.
+    session.close();
+    let mut last = None;
+    while let Ok(e) = rx.try_recv() {
+        last = Some(e);
+    }
+    assert!(matches!(last, Some(DisplayEvent::Closed(_))), "{last:?}");
+    assert!(session.key(0x61, true).is_err(), "no input after close");
+
+    // The VM stopping also ends a session.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _live = DisplaySession::start(&vnc, Duration::from_secs(5), move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    h.emu.stop(&d.id).unwrap();
+    let mut closed = false;
+    while let Ok(e) = rx.recv_timeout(wait) {
+        if matches!(e, DisplayEvent::Closed(_)) {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed, "the session ends when QEMU goes away");
+}
 
 fn full_lifecycle() {
     let h = harness();

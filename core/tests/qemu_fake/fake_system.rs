@@ -4,7 +4,7 @@
 //! - `-accel help` lists `FAKE_QEMU_ACCELS` (default `tcg`).
 //! - It writes its arguments to `fake-qemu.argv` and every QMP command to `fake-qemu.log`, in its working
 //!   directory (the device's), and its pid to the `-pidfile`.
-//! - `FAKE_QEMU_SCENARIO` (comma-separated) changes its behaviour: `exit_at_start` (fail like a QEMU that cannot
+//! - `FAKE_QEMU_SCENARIO` (comma-separated) changes its behaviour: `quiet_incremental` (answer incremental update requests only after input), `exit_at_start` (fail like a QEMU that cannot
 //!   initialise its accelerator), `no_qmp` (never open QMP), `ignore_powerdown` (the guest ignores the power
 //!   button), `ignore_quit` (only a kill ends it).
 //! - `savevm`, `loadvm` and `delvm` change the snapshots in the fake disk (see `fake_img`).
@@ -356,6 +356,9 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
     init.extend_from_slice(&(name.len() as u32).to_be_bytes());
     init.extend_from_slice(name);
     s.write_all(&init)?;
+    // Input the client sent that the screen has not answered yet, and whether an incremental request waits.
+    let mut dirty: Option<u8> = None;
+    let mut waiting = false;
     loop {
         let mut kind = [0u8; 1];
         if s.read(&mut kind)? == 0 {
@@ -376,19 +379,24 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
             3 => {
                 let mut rest = [0u8; 9];
                 s.read_exact(&mut rest)?;
-                let mut msg = vec![0u8, 0, 0, 1];
-                let (w, h) = (fb_w, fb_h);
-                for v in [0u16, 0, w, h] {
-                    msg.extend_from_slice(&v.to_be_bytes());
+                if rest[0] == 1 && st.has("quiet_incremental") {
+                    // Incremental: nothing changed until the client sends input.
+                    waiting = true;
+                } else {
+                    let mut msg = vec![0u8, 0, 0, 1];
+                    let (w, h) = (fb_w, fb_h);
+                    for v in [0u16, 0, w, h] {
+                        msg.extend_from_slice(&v.to_be_bytes());
+                    }
+                    msg.extend_from_slice(&0i32.to_be_bytes());
+                    msg.reserve(usize::from(w) * usize::from(h) * 4);
+                    for i in 0..(usize::from(w) * usize::from(h)) {
+                        msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
+                    }
+                    // A bell first: the client must skip it.
+                    s.write_all(&[2])?;
+                    s.write_all(&msg)?;
                 }
-                msg.extend_from_slice(&0i32.to_be_bytes());
-                msg.reserve(usize::from(w) * usize::from(h) * 4);
-                for i in 0..(usize::from(w) * usize::from(h)) {
-                    msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
-                }
-                // A bell first: the client must skip it.
-                s.write_all(&[2])?;
-                s.write_all(&msg)?;
             }
             // SetEncodings is 2 above; KeyEvent, PointerEvent and ClientCutText, which a client may send too.
             4 => {
@@ -399,6 +407,7 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                     rest[0],
                     u32::from_be_bytes([rest[3], rest[4], rest[5], rest[6]])
                 ));
+                dirty = Some(rest[6]);
             }
             5 => {
                 let mut rest = [0u8; 5];
@@ -409,8 +418,37 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                     u16::from_be_bytes([rest[1], rest[2]]),
                     u16::from_be_bytes([rest[3], rest[4]])
                 ));
+                dirty = Some(rest[0]);
+            }
+            6 => {
+                let mut hdr = [0u8; 7];
+                s.read_exact(&mut hdr)?;
+                let n = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]) as usize;
+                let mut text = vec![0u8; n];
+                s.read_exact(&mut text)?;
+                st.log(&format!("rfb cuttext {}", String::from_utf8_lossy(&text)));
+                // The guest's clipboard echoes it back, upper-cased.
+                let up = text.to_ascii_uppercase();
+                let mut msg = vec![3u8, 0, 0, 0];
+                msg.extend_from_slice(&(up.len() as u32).to_be_bytes());
+                msg.extend_from_slice(&up);
+                s.write_all(&msg)?;
             }
             _ => return Ok(()),
+        }
+        // With `quiet_incremental`, input changes the screen: a 2x2 patch at the top-left, coloured by the input.
+        if let (true, Some(shade)) = (waiting, dirty) {
+            let mut msg = vec![0u8, 0, 0, 1];
+            for v in [0u16, 0, 2, 2] {
+                msg.extend_from_slice(&v.to_be_bytes());
+            }
+            msg.extend_from_slice(&0i32.to_be_bytes());
+            for _ in 0..4 {
+                msg.extend_from_slice(&[shade, shade, shade, 0]);
+            }
+            s.write_all(&msg)?;
+            waiting = false;
+            dirty = None;
         }
     }
 }

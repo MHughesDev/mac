@@ -1,6 +1,7 @@
 // The window's view of the Rust core, through the Tauri commands in src-tauri/src/lib.rs. The types mirror the
-// core's JSON (core/src/device.rs, spec.rs, state.rs).
-import { invoke, isTauri } from "@tauri-apps/api/core";
+// core's JSON (core/src/device.rs, spec.rs, state.rs, backend/mod.rs). In a plain browser (`bun run dev`, the
+// Playwright tests) `fake/install.ts` answers the same commands from memory, so everything here runs unchanged.
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type DeviceState =
   | "creating"
@@ -15,14 +16,22 @@ export type DeviceState =
 
 export type BackendKind = "qemu" | "vz";
 
+export type ImageRef = { kind: "recovery"; version: string } | { kind: "disk"; path: string };
+
+export interface DisplaySpec {
+  width: number;
+  height: number;
+  hidpi: boolean;
+}
+
 export interface DeviceSpec {
   name: string;
   model: string;
-  image: { kind: "recovery"; version: string } | { kind: "disk"; path: string };
+  image: ImageRef;
   cpus: number;
   memory_mib: number;
   disk_gib: number;
-  display: { width: number; height: number; hidpi: boolean };
+  display: DisplaySpec;
 }
 
 export interface Device {
@@ -33,25 +42,139 @@ export interface Device {
   created_at: number;
 }
 
+/** The core's `spec::limits`, so the forms enforce the same numbers. */
+export interface Limits {
+  name_max_chars: number;
+  cpus_min: number;
+  cpus_max: number;
+  memory_mib_min: number;
+  memory_mib_max: number;
+  disk_gib_min: number;
+  disk_gib_max: number;
+  display_min: number;
+  display_max: number;
+}
+
 export interface AppInfo {
   version: string;
   backend: BackendKind;
   data_dir: string;
+  host_os: "windows" | "linux" | "macos" | string;
+  host_cpus: number;
+  max_macos_major: number | null;
+  unavailable_reason: string | null;
+  default_spec: DeviceSpec;
+  limits: Limits;
+}
+
+export interface RuntimeView {
+  accelerator: string;
+  slow: boolean;
+  accelerator_reason: string;
+  applied: { cpus: number; memory_mib: number; disk_gib: number };
+  notes: string[];
+  started_at: number;
+  pid: number | null;
+  screen: boolean;
+}
+
+export interface SnapshotInfo {
+  name: string;
+  created_at: number;
+  includes_memory: boolean;
+}
+
+export type HostModifier = "ctrl" | "alt" | "meta";
+
+export interface WindowSettings {
+  cmd_key: HostModifier;
+  option_key: HostModifier;
+  release_chord: "ctrl+alt" | "ctrl+shift+alt";
+  accelerator: "auto" | "kvm" | "whpx" | "hvf" | "tcg";
+  clipboard_sync: boolean;
+  setup_dismissed: boolean;
+  shared_folders: Record<string, string>;
+}
+
+export interface SharedFolderStatus {
+  path: string | null;
+  applied: boolean;
+  note: string;
+}
+
+export type SetupState = "required" | "in_progress" | "done";
+
+export interface SetupStatus {
+  state: SetupState;
+  osk_stored: boolean;
+  install: {
+    phase: "idle" | "downloading" | "installing" | "done" | "failed";
+    percent: number | null;
+    message: string;
+  };
+  /** Set while MAC-E3's part is a placeholder; the text says so. */
+  stub: string | null;
+}
+
+export interface DisplayInfo {
+  width: number;
+  height: number;
+  name: string;
 }
 
 export type DeviceAction = "start" | "stop" | "reset" | "snapshot";
 
-/** Whether the page runs inside the Tauri window (not in a plain browser on `bun run dev`). */
-export const inTauri = isTauri();
+export const appInfo = () => invoke<AppInfo>("app_info");
+export const listDevices = () => invoke<Device[]>("list_devices");
+export const createDevice = (spec: DeviceSpec) => invoke<Device>("create_device", { spec });
+export const updateDevice = (id: string, spec: DeviceSpec) =>
+  invoke<Device>("update_device", { id, spec });
+export const duplicateDevice = (id: string, name: string) =>
+  invoke<Device>("duplicate_device", { id, name });
+export const deleteDevice = (id: string) => invoke<void>("delete_device", { id });
+export const deviceAction = (id: string, action: DeviceAction) =>
+  invoke<void>("device_action", { id, action });
+export const listSnapshots = (id: string) => invoke<SnapshotInfo[]>("list_snapshots", { id });
+export const saveSnapshot = (id: string, name: string) =>
+  invoke<void>("save_snapshot", { id, name });
+export const restoreSnapshot = (id: string, name: string) =>
+  invoke<void>("restore_snapshot", { id, name });
+export const deleteSnapshot = (id: string, name: string) =>
+  invoke<void>("delete_snapshot", { id, name });
+export const runtimeInfo = (id: string) => invoke<RuntimeView | null>("runtime_info", { id });
 
-export function appInfo(): Promise<AppInfo> {
-  return invoke<AppInfo>("app_info");
+/** Opens the device's screen; `onMessage` gets the binary messages decoded by `display/protocol.ts`. */
+export function displayOpen(id: string, onMessage: (data: ArrayBuffer) => void) {
+  const channel = new Channel<ArrayBuffer>(onMessage);
+  return invoke<DisplayInfo>("display_open", { id, onEvent: channel });
 }
+export const displayClose = (id: string) => invoke<void>("display_close", { id });
+export const displayKey = (id: string, keysym: number, down: boolean) =>
+  invoke<void>("display_key", { id, keysym, down });
+export const displayPointer = (id: string, x: number, y: number, buttons: number) =>
+  invoke<void>("display_pointer", { id, x, y, buttons });
+export const displayCutText = (id: string, text: string) =>
+  invoke<void>("display_cut_text", { id, text });
 
-export function listDevices(): Promise<Device[]> {
-  return invoke<Device[]>("list_devices");
-}
+/** Saves a PNG and returns where it went. The bytes travel as the raw request body. */
+export const saveScreenshot = (deviceName: string, png: Uint8Array) =>
+  invoke<string>("save_screenshot", png, {
+    headers: { "x-device-name": deviceName.replace(/[^A-Za-z0-9]+/g, "-") },
+  });
 
-export function deviceAction(id: string, action: DeviceAction): Promise<void> {
-  return invoke<void>("device_action", { id, action });
+export const setSharedFolder = (id: string, path: string | null) =>
+  invoke<SharedFolderStatus>("set_shared_folder", { id, path });
+export const getSettings = () => invoke<WindowSettings>("get_settings");
+export const setSettings = (settings: WindowSettings) =>
+  invoke<WindowSettings>("set_settings", { settings });
+
+// MAC-E3's part: the OSK key and the install flow (placeholders in the Rust side until it lands).
+export const setupStatus = () => invoke<SetupStatus>("setup_status");
+export const setupStoreOsk = (key: string) => invoke<void>("setup_store_osk", { key });
+export const setupClearOsk = () => invoke<void>("setup_clear_osk");
+export const setupStartInstall = (id: string) => invoke<void>("setup_start_install", { id });
+
+/** Tauri rejects with the command's error string; anything else is an Error. */
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
 }
