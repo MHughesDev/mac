@@ -311,6 +311,48 @@ impl Emulator {
         self.backend.runtime(&device, &dir)
     }
 
+    /// Installs the operating system on a device `create` made (the Virtualization framework: macOS from an IPSW),
+    /// reporting progress. Nothing to do on a backend that has none.
+    pub fn install(&self, id: &DeviceId, progress: crate::backend::Progress<'_>) -> Result<()> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.install(&device, &dir, progress)
+    }
+
+    /// The picture-stream screen of a running device, for a backend that has one instead of RFB.
+    pub fn frames(&self, id: &DeviceId) -> Result<Option<crate::frames::FramesEndpoint>> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.frames(&device, &dir)
+    }
+
+    /// An in-process viewer of the same pictures: the window's seam (the window draws what the `frames` screen
+    /// serves).
+    pub fn subscribe_frames(&self, id: &DeviceId) -> Result<Option<crate::frames::Subscription>> {
+        let device = self.store.get(id)?;
+        Ok(self.backend.subscribe_frames(&device))
+    }
+
+    /// The screen's size of a running device with a picture-stream screen.
+    pub fn screen_size(&self, id: &DeviceId) -> Result<Option<(u32, u32)>> {
+        let device = self.store.get(id)?;
+        Ok(self.backend.screen_size(&device))
+    }
+
+    /// Sends one input event to a device whose backend takes input itself (no RFB screen).
+    pub fn send_input(&self, id: &DeviceId, event: &crate::backend::InputEvent) -> Result<()> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.send_input(&device, &dir, event)
+    }
+
+    /// Resizes a running device's screen live; the size it became.
+    pub fn set_display_live(&self, id: &DeviceId, width: u32, height: u32) -> Result<(u32, u32)> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.set_display_live(&device, &dir, width, height)
+    }
+
     /// Deletes a device and its files.
     pub fn delete(&self, id: &DeviceId) -> Result<()> {
         let mut device = self.store.get(id)?;
@@ -475,27 +517,6 @@ mod tests {
         });
         assert!(emu.create(spec()).is_err());
         assert!(emu.list().unwrap().is_empty());
-    }
-
-    #[test]
-    fn the_vz_stub_changes_nothing() {
-        let kind = BackendKind::Vz;
-        let tmp = tempfile::tempdir().unwrap();
-        let store = DeviceStore::open(tmp.path()).unwrap();
-        let emu = Emulator::new(store.clone(), kind.instantiate());
-        let err = emu.create(DeviceSpec::new("Mac", kind)).unwrap_err();
-        assert!(err.is_not_implemented(), "{err}");
-        assert!(emu.list().unwrap().is_empty());
-
-        // A device left by some other build: the stubs leave its state alone.
-        let mut d = Device::new(DeviceSpec::new("Mac", kind), kind);
-        d.state = DeviceState::Stopped;
-        store.save(&d).unwrap();
-        assert!(emu.start(&d.id).unwrap_err().is_not_implemented());
-        assert!(emu.reset(&d.id).unwrap_err().is_not_implemented());
-        assert!(emu.snapshot(&d.id, "s").unwrap_err().is_not_implemented());
-        assert!(emu.delete(&d.id).unwrap_err().is_not_implemented());
-        assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Stopped);
     }
 
     #[test]

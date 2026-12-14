@@ -1,5 +1,7 @@
 //! Plays DeviceLab's `devicelab-emu/1` conformance vectors (`cli/conformance/v1`, pinned to a device_lab commit by
-//! `cli/conformance/DEVICELAB_SHA`) against `macos-emulator --headless`, on the fake QEMU.
+//! `cli/conformance/DEVICELAB_SHA`) against `macos-emulator --headless`, twice: once as the QEMU profile (on a fake
+//! QEMU: an rfb screen) and once as the vz profile (on a fake `vz-helper`: a frames screen), each with its own counts
+//! and skips.
 //!
 //! The format is `docs/api/emulator-protocol-conformance/README.md` in device_lab (matchers, generators, variables,
 //! probes, the checks on every line); this file implements it, as DeviceLab's `emu_conformance.py` does.
@@ -7,6 +9,9 @@
 //! - This binary is its own fake: run under the name `qemu-system-x86_64` or `qemu-img` it acts as that program
 //!   (`core/tests/qemu_fake`), and run by cargo it copies itself into a temporary directory under those names and
 //!   points the emulator at them.
+//! - The vz profile starts the same binary with `MACOS_EMULATOR_BACKEND=vz`; the test binary also acts as the fake
+//!   `vz-helper` (`core/tests/vz_fake/fake_helper.rs`), copied under that name. Its frames probes open the screen's
+//!   WebSocket with a real client and check the header, a JPEG of the header's size, the 401 and the 400.
 //! - Every vector first runs against the real binary, spawned as DeviceLab spawns it (token in the environment,
 //!   standard input a pipe). The real catalog has only `interactive` images, so the vectors that need an `automatic`
 //!   one (a device ready after `create`: `bridge-to-the-guest`, `setup-done-after-create`, `setup-reset-after-done`)
@@ -15,6 +20,8 @@
 //! - Skips are counted and printed with their reasons. `cargo test -p macos-emulator-cli --test conformance` runs all;
 //!   an argument filters by vector name.
 
+#[path = "../../core/tests/vz_fake/fake_helper.rs"]
+mod fake_helper;
 #[path = "../../core/tests/qemu_fake/fake_img.rs"]
 mod fake_img;
 #[path = "../../core/tests/qemu_fake/fake_system.rs"]
@@ -34,6 +41,7 @@ use macos_emulator_cli::devicelab_emu::catalog::Image;
 use macos_emulator_cli::devicelab_emu::setup::SetupFlow;
 use macos_emulator_cli::devicelab_emu::{Server, ServerConfig};
 use macos_emulator_core::backend::qemu::CLEAN_SNAPSHOT;
+use macos_emulator_core::backend::vz::VzBackend;
 use macos_emulator_core::rfb::vnc_auth_response;
 use macos_emulator_core::{DeviceId, DeviceStore, Emulator, ImageRef, Result as CoreResult};
 use serde_json::{json, Value};
@@ -70,6 +78,9 @@ fn main() {
     }
     if stem.starts_with("qemu-img") {
         return fake_img::main(rest);
+    }
+    if stem.starts_with("vz-helper") {
+        return fake_helper::main(rest);
     }
     if rest.iter().any(|a| a == "--list") {
         println!("conformance: test");
@@ -181,6 +192,58 @@ fn fake_env() -> &'static [(String, String)] {
     .1
 }
 
+/// Which backend the emulator runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    /// QEMU, fake: an rfb screen.
+    Qemu,
+    /// The Virtualization framework, on a fake `vz-helper`: a frames screen.
+    Vz,
+}
+
+impl Profile {
+    fn label(self) -> &'static str {
+        match self {
+            Profile::Qemu => "qemu (rfb screen, fake QEMU)",
+            Profile::Vz => "vz (frames screen, fake vz-helper)",
+        }
+    }
+
+    fn env(self) -> &'static [(String, String)] {
+        match self {
+            Profile::Qemu => fake_env(),
+            Profile::Vz => vz_env(),
+        }
+    }
+}
+
+/// The directory with the fake `vz-helper` and the environment that makes `macos-emulator` use it as the vz backend.
+fn vz_env() -> &'static [(String, String)] {
+    static ENV: OnceLock<(tempfile::TempDir, Vec<(String, String)>)> = OnceLock::new();
+    &ENV.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = if cfg!(windows) {
+            "vz-helper.exe"
+        } else {
+            "vz-helper"
+        };
+        std::fs::copy(std::env::current_exe().unwrap(), dir.path().join(exe)).unwrap();
+        let env = vec![
+            ("MACOS_EMULATOR_BACKEND".to_string(), "vz".to_string()),
+            (
+                "MACOS_EMULATOR_VZ_HELPER".to_string(),
+                dir.path().join(exe).to_string_lossy().into_owned(),
+            ),
+        ];
+        (dir, env)
+    })
+    .1
+}
+
+fn vz_helper_path() -> PathBuf {
+    PathBuf::from(&vz_env()[1].1)
+}
+
 struct Real {
     child: Child,
     target: Target,
@@ -200,7 +263,12 @@ fn new_token() -> String {
 
 /// Starts the emulator as DeviceLab does: a fresh token in the environment (or in a 0600 file), standard input a pipe,
 /// then the ready line, which must be the only thing on standard output.
-fn launch(data: &Path, via_file: bool, extra_env: &[(&str, &str)]) -> (Child, Target) {
+fn launch(
+    profile: Profile,
+    data: &Path,
+    via_file: bool,
+    extra_env: &[(&str, &str)],
+) -> (Child, Target) {
     let token = new_token();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_macos-emulator"));
     cmd.args(["--headless", "--data-dir"]).arg(data);
@@ -212,7 +280,7 @@ fn launch(data: &Path, via_file: bool, extra_env: &[(&str, &str)]) -> (Child, Ta
         cmd.env("DEVICELAB_EMU_TOKEN", &token);
     }
     let mut child = cmd
-        .envs(fake_env().iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .envs(profile.env().iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .envs(extra_env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -239,9 +307,9 @@ fn launch(data: &Path, via_file: bool, extra_env: &[(&str, &str)]) -> (Child, Ta
     (child, Target { port, token })
 }
 
-fn launch_real() -> Real {
+fn launch_real(profile: Profile) -> Real {
     let data = tempfile::tempdir().unwrap();
-    let (child, target) = launch(&data.path().join("data"), false, &[]);
+    let (child, target) = launch(profile, &data.path().join("data"), false, &[]);
     Real {
         child,
         target,
@@ -276,7 +344,10 @@ impl Real {
 }
 
 /// The install flow of a stand-in automatic image: nothing to install, the baseline right away.
-struct AutomaticSetup;
+struct AutomaticSetup {
+    /// The vz profile: the install makes a device whose disk exists (the fake helper's), then the baseline.
+    vz: bool,
+}
 
 impl SetupFlow for AutomaticSetup {
     fn automatic(&self, image: &str) -> bool {
@@ -287,8 +358,11 @@ impl SetupFlow for AutomaticSetup {
         &self,
         emulator: &Emulator,
         id: &DeviceId,
-        _progress: &dyn Fn(&str, Option<f64>),
+        progress: &dyn Fn(&str, Option<f64>),
     ) -> CoreResult<()> {
+        if self.vz {
+            emulator.install(id, progress)?;
+        }
         emulator.snapshot(id, CLEAN_SNAPSHOT)
     }
 
@@ -303,10 +377,20 @@ struct InProcess {
     _data: tempfile::TempDir,
 }
 
-fn start_in_process() -> InProcess {
+fn start_in_process(profile: Profile) -> InProcess {
     let data = tempfile::tempdir().unwrap();
     let token = new_token();
-    let emulator = Emulator::for_host(DeviceStore::open(data.path()).unwrap());
+    let store = DeviceStore::open(data.path()).unwrap();
+    let emulator = match profile {
+        Profile::Qemu => Emulator::for_host(store),
+        Profile::Vz => {
+            let cfg = macos_emulator_core::backend::vz::config::VzConfig {
+                helper: Some(vz_helper_path()),
+                ..Default::default()
+            };
+            Emulator::new(store, Box::new(VzBackend::with_config(cfg)))
+        }
+    };
     let mut cfg = ServerConfig::new(token.clone(), emulator);
     cfg.catalog.images.insert(
         0,
@@ -315,11 +399,18 @@ fn start_in_process() -> InProcess {
             name: "macOS (automatic)".into(),
             version: "0".into(),
             source: ImageRef::Recovery {
-                version: "26".into(),
+                version: if profile == Profile::Vz {
+                    "latest"
+                } else {
+                    "26"
+                }
+                .into(),
             },
         },
     );
-    cfg.setup = Arc::new(AutomaticSetup);
+    cfg.setup = Arc::new(AutomaticSetup {
+        vz: profile == Profile::Vz,
+    });
     let server = Server::new(cfg).expect("the in-process server opens");
     assert!(
         server.backend_problem().is_none(),
@@ -346,7 +437,7 @@ fn start_in_process() -> InProcess {
 
 /// What happens around the connection: the token file, `--data-dir` against the environment, and each way the process
 /// ends (standard input, SIGTERM, `shutdown`), with a running device stopped on the way out.
-fn launch_checks() -> Result<(), String> {
+fn launch_checks(profile: Profile) -> Result<(), String> {
     let tmp = tempfile::tempdir().unwrap();
     let ps = |r: Res<Value>| {
         r.map_err(|e| match e {
@@ -357,6 +448,7 @@ fn launch_checks() -> Result<(), String> {
     // The token in a file, and --data-dir winning over MACOS_EMULATOR_DATA_DIR.
     let (data, ignored) = (tmp.path().join("data1"), tmp.path().join("ignored"));
     let (mut child, target) = launch(
+        profile,
         &data,
         true,
         &[("MACOS_EMULATOR_DATA_DIR", ignored.to_str().unwrap())],
@@ -402,7 +494,7 @@ fn launch_checks() -> Result<(), String> {
             record["state"]
         ));
     }
-    let (mut child, target) = launch(&data, false, &[]);
+    let (mut child, target) = launch(profile, &data, false, &[]);
     let mut sess =
         Session::open(&target, HashMap::new()).map_err(|_| "cannot connect".to_string())?;
     ps(sess.rpc(
@@ -425,7 +517,7 @@ fn launch_checks() -> Result<(), String> {
     }
     #[cfg(unix)]
     {
-        let (mut child, _) = launch(&tmp.path().join("data3"), false, &[]);
+        let (mut child, _) = launch(profile, &tmp.path().join("data3"), false, &[]);
         let killed = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
@@ -456,6 +548,13 @@ fn wait_state(s: &mut Session, dev: &str, want: &str) -> Result<(), String> {
 
 // ----- running everything ---------------------------------------------------------------------------------------
 
+/// What one profile's run came to.
+struct Tally {
+    vectors: usize,
+    played: usize,
+    skipped: usize,
+}
+
 fn run_all(filter: Option<&str>) -> bool {
     for (k, v) in fake_env() {
         std::env::set_var(k, v);
@@ -466,32 +565,58 @@ fn run_all(filter: Option<&str>) -> bool {
         .into_iter()
         .filter(|v| filter.is_none_or(|f| v.name().contains(f)))
         .collect();
+    let mut ok = true;
+    let mut tallies = Vec::new();
+    for profile in [Profile::Qemu, Profile::Vz] {
+        let (good, tally) = run_profile(profile, &vectors, sha.trim(), filter);
+        ok &= good;
+        tallies.push((profile, tally));
+    }
+    println!("\nconformance, both profiles (DeviceLab {}):", sha.trim());
+    for (profile, t) in &tallies {
+        println!(
+            "  {:<40} {} vectors, {} played, {} skipped",
+            profile.label(),
+            t.vectors,
+            t.played,
+            t.skipped
+        );
+    }
+    ok
+}
+
+fn run_profile(
+    profile: Profile,
+    vectors: &[Vector],
+    sha: &str,
+    filter: Option<&str>,
+) -> (bool, Tally) {
     println!(
-        "conformance: {} vectors of DeviceLab {} against macos-emulator --headless on the fake QEMU",
+        "\nconformance [{profile:?}]: {} vectors of DeviceLab {sha} against macos-emulator --headless, {}",
         vectors.len(),
-        sha.trim()
+        profile.label()
     );
 
     let mut ok = true;
-    match launch_checks() {
+    match launch_checks(profile) {
         Ok(()) => println!("ok      launch: ready line, token file, --data-dir, stdin EOF, SIGTERM, shutdown, devices stopped on exit"),
         Err(why) => {
             println!("FAILED  launch: {why}");
             ok = false;
         }
     }
-    let real = launch_real();
+    let real = launch_real(profile);
     let mut in_process: Option<InProcess> = None;
     let (mut passed, mut failed) = (0usize, 0usize);
     let mut skips: BTreeMap<String, String> = BTreeMap::new();
     let mut failures: Vec<String> = Vec::new();
-    for v in &vectors {
+    for v in vectors {
         let mut outcome = run_vector(v, &real.target);
         let needs_auto = v.data["requires"]["variables"]
             .as_array()
             .is_some_and(|a| a.iter().any(|x| x == "automatic_image"));
         if matches!(outcome, Err(Fail::Skipped(_))) && needs_auto {
-            let ip = in_process.get_or_insert_with(start_in_process);
+            let ip = in_process.get_or_insert_with(|| start_in_process(profile));
             outcome = run_vector(v, &ip.target);
         }
         match outcome {
@@ -516,13 +641,12 @@ fn run_all(filter: Option<&str>) -> bool {
     }
     let played = passed + failed;
     println!(
-        "\nconformance: {} vectors, {} played, {} passed, {} failed, {} skipped (DeviceLab {})",
+        "\nconformance [{profile:?}]: {} vectors, {} played, {} passed, {} failed, {} skipped (DeviceLab {sha})",
         vectors.len(),
         played,
         passed,
         failed,
         skips.len(),
-        sha.trim()
     );
     let mut by_reason: BTreeMap<&str, usize> = BTreeMap::new();
     for why in skips.values() {
@@ -532,22 +656,27 @@ fn run_all(filter: Option<&str>) -> bool {
     for (reason, n) in by_reason {
         println!("  skipped {n} x {reason}");
     }
+    let tally = Tally {
+        vectors: vectors.len(),
+        played,
+        skipped: skips.len(),
+    };
     if !ok {
-        return false;
+        return (false, tally);
     }
     if !ended_clean {
         println!("FAILED: the emulator did not exit 0 when its standard input closed");
-        return false;
+        return (false, tally);
     }
     if failed > 0 {
         println!("failures: {failures:?}");
-        return false;
+        return (false, tally);
     }
     if filter.is_none() && played == 0 {
         println!("FAILED: no vector was played");
-        return false;
+        return (false, tally);
     }
-    true
+    (true, tally)
 }
 
 // ----- variables ------------------------------------------------------------------------------------------------
@@ -1398,8 +1527,140 @@ fn probe(check: &str, ep: &Value) -> Res<()> {
     match check {
         "rfb-auth" => probe_rfb(ep, false),
         "rfb-wrong-password" => probe_rfb(ep, true),
-        c if c.starts_with("frames-") => skip("the emulator serves no frames screen"),
+        "frames-jpeg" | "frames-h264" | "frames-unauthorized" | "frames-bad-encoding" => {
+            probe_frames(check, ep)
+        }
         other => fail(format!("unknown probe {other}")),
+    }
+}
+
+/// The WebSocket client of the frames probes: opens `url` plus `query` with `token` as the bearer (or none), and says
+/// what the upgrade came to.
+fn ws_open(
+    ep: &Value,
+    query: &str,
+    token: Option<&str>,
+) -> Result<tungstenite::WebSocket<TcpStream>, tungstenite::Error> {
+    use tungstenite::client::IntoClientRequest;
+    let url = ep["url"].as_str().unwrap_or("");
+    let mut req = format!("{url}{query}").into_client_request()?;
+    if let Some(t) = token {
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {t}").parse().unwrap());
+    }
+    let port = url
+        .strip_prefix("ws://127.0.0.1:")
+        .and_then(|r| r.split('/').next())
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(0);
+    let stream = TcpStream::connect(("127.0.0.1", port)).map_err(tungstenite::Error::Io)?;
+    stream
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(tungstenite::Error::Io)?;
+    tungstenite::client(req, stream)
+        .map(|(ws, _)| ws)
+        .map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(e) => e,
+            tungstenite::HandshakeError::Interrupted(_) => tungstenite::Error::ConnectionClosed,
+        })
+}
+
+fn refused_with(
+    r: Result<tungstenite::WebSocket<TcpStream>, tungstenite::Error>,
+    status: u16,
+) -> Res<()> {
+    match r {
+        Err(tungstenite::Error::Http(resp)) if resp.status().as_u16() == status => Ok(()),
+        Err(tungstenite::Error::Http(resp)) => fail(format!(
+            "the upgrade was refused with HTTP {}, not {status}",
+            resp.status()
+        )),
+        Err(e) => fail(format!("the upgrade failed without an HTTP answer: {e}")),
+        Ok(_) => fail(format!(
+            "the upgrade succeeded; it must be refused with {status}"
+        )),
+    }
+}
+
+/// The width and height a JPEG picture says it has (its start-of-frame marker).
+fn jpeg_size(b: &[u8]) -> Option<(u64, u64)> {
+    if b.len() < 4 || b[..2] != [0xff, 0xd8] {
+        return None;
+    }
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xff {
+            return None;
+        }
+        let marker = b[i + 1];
+        if (0xc0..=0xcf).contains(&marker) && ![0xc4, 0xc8, 0xcc].contains(&marker) {
+            let h = u64::from(u16::from_be_bytes([b[i + 5], b[i + 6]]));
+            let w = u64::from(u16::from_be_bytes([b[i + 7], b[i + 8]]));
+            return Some((w, h));
+        }
+        i += 2 + usize::from(u16::from_be_bytes([b[i + 2], b[i + 3]]));
+    }
+    None
+}
+
+fn probe_frames(check: &str, ep: &Value) -> Res<()> {
+    if ep["kind"] != "frames"
+        || !ep["url"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("ws://127.0.0.1:"))
+    {
+        return fail(format!(
+            "not a frames endpoint on 127.0.0.1: {}",
+            show(Some(ep))
+        ));
+    }
+    let token = ep["token"].as_str().unwrap_or("");
+    let encodings = ep["encodings"].as_array().cloned().unwrap_or_default();
+    let offers = |e: &str| encodings.iter().any(|x| x == e);
+    match check {
+        "frames-unauthorized" => {
+            refused_with(ws_open(ep, "", None), 401)?;
+            refused_with(ws_open(ep, "", Some("not-the-token")), 401)
+        }
+        "frames-bad-encoding" => refused_with(ws_open(ep, "?encoding=gif", Some(token)), 400),
+        "frames-h264" => {
+            if !offers("h264") {
+                return skip("the frames endpoint does not offer h264");
+            }
+            fail("this runner does not play h264 endpoints")
+        }
+        _ => {
+            if !offers("jpeg") {
+                return fail("the frames endpoint does not offer jpeg");
+            }
+            let mut ws = ws_open(ep, "?encoding=jpeg", Some(token))
+                .map_err(|e| Fail::Failure(format!("the frames socket did not open: {e}")))?;
+            let head = match ws.read() {
+                Ok(tungstenite::Message::Text(t)) => serde_json::from_str::<Value>(t.as_str())
+                    .map_err(|e| Fail::Failure(format!("the header is not JSON: {e}")))?,
+                other => return fail(format!("the first message is not a text header: {other:?}")),
+            };
+            let want = json!({
+                "type": "header", "encoding": "jpeg", "mime": "image/jpeg",
+                "width": ep["width"], "height": ep["height"],
+            });
+            if head != want {
+                return fail(format!("the header is {head}, not {want}"));
+            }
+            match ws.read() {
+                Ok(tungstenite::Message::Binary(b)) => match jpeg_size(&b) {
+                    Some((w, h)) if json!(w) == ep["width"] && json!(h) == ep["height"] => Ok(()),
+                    Some((w, h)) => fail(format!(
+                        "the picture is {w}x{h}, the descriptor says {}x{}",
+                        ep["width"], ep["height"]
+                    )),
+                    None => fail("the first binary message is not a JPEG picture"),
+                },
+                other => fail(format!(
+                    "the second message is not a binary picture: {other:?}"
+                )),
+            }
+        }
     }
 }
 

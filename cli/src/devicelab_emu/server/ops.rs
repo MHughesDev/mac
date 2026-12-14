@@ -4,6 +4,7 @@
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 
+use macos_emulator_core::backend as core;
 use macos_emulator_core::backend::StopOptions;
 use macos_emulator_core::rfb::RfbClient;
 use serde_json::{json, Map, Value};
@@ -120,13 +121,18 @@ impl Inner {
     // ----- screen and guest bridge ----------------------------------------------------------------------------
 
     pub(super) fn m_screen(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let served = if self.frames_screen() {
+            "frames"
+        } else {
+            "rfb"
+        };
         match rq.p.get("kind") {
             None => {}
-            Some(Value::String(k)) if k == "rfb" => {}
-            Some(Value::String(k)) if k == "frames" => {
-                return Err(ProtoError::unsupported(
-                    "this emulator serves its screen as rfb",
-                ))
+            Some(Value::String(k)) if k == served => {}
+            Some(Value::String(k)) if k == "rfb" || k == "frames" => {
+                return Err(ProtoError::unsupported(format!(
+                    "this emulator serves its screen as {served}"
+                )))
             }
             Some(_) => return Err(ProtoError::bad_params("kind must be rfb or frames")),
         }
@@ -135,6 +141,30 @@ impl Inner {
         let g = self.lock_idle(&dev, rq);
         if g.state != PState::Running {
             return Err(Self::state_error(&g, "show its screen"));
+        }
+        if self.frames_screen() {
+            let fallback = g.applied.display;
+            drop(g);
+            let cid = Self::core_id(&id);
+            let ep = self
+                .emu
+                .frames(&cid)
+                .map_err(|e| ProtoError::failed(e.to_string()))?
+                .ok_or_else(|| ProtoError::failed("the device has no screen"))?;
+            let (width, height) = self
+                .emu
+                .screen_size(&cid)
+                .ok()
+                .flatten()
+                .unwrap_or((fallback.width, fallback.height));
+            return Ok(json!({
+                "kind": "frames",
+                "url": ep.url(&id),
+                "token": ep.token,
+                "encodings": ep.encodings,
+                "width": width,
+                "height": height,
+            }));
         }
         let vnc =
             g.rt.as_ref()
@@ -264,6 +294,14 @@ impl Inner {
                 }
                 if found.includes_memory {
                     result = inner.emu.restore_snapshot(&cid, &core);
+                    if result.is_ok() && inner.frames_screen() {
+                        // The saved state came back in place, but the screen and the guest bridge belong to the
+                        // run it replaced: they are made again.
+                        let rt = inner.emu.runtime(&cid).ok().flatten();
+                        let mut g = dev.lock();
+                        g.teardown();
+                        g.rt = rt;
+                    }
                 } else {
                     result = inner
                         .emu
@@ -387,20 +425,30 @@ impl Inner {
         }
         let channel = g.rt.as_ref().and_then(|r| r.guest_channel);
         let token = g.guest_token.clone();
+        let live = self.frames_screen();
         self.run_blocking(&dev, g, rq, move |inner, dev| {
-            let Some(channel) = channel else {
-                return (
-                    Err(ProtoError::failed("the device has no guest channel")),
-                    vec![],
-                );
+            let called = if live {
+                // The Virtualization framework resizes its display itself: no agent is needed.
+                inner
+                    .emu
+                    .set_display_live(&Self::core_id(&id), w, h)
+                    .map(|(width, height)| json!({"width": width, "height": height}))
+                    .map_err(|e| e.to_string())
+            } else {
+                let Some(channel) = channel else {
+                    return (
+                        Err(ProtoError::failed("the device has no guest channel")),
+                        vec![],
+                    );
+                };
+                guest::call(
+                    channel,
+                    &token,
+                    "set_display_size",
+                    json!({"width": w, "height": h}),
+                    GUEST_CALL,
+                )
             };
-            let called = guest::call(
-                channel,
-                &token,
-                "set_display_size",
-                json!({"width": w, "height": h}),
-                GUEST_CALL,
-            );
             match called {
                 Err(why) => {
                     let why = inner.logs.redact(&why);
@@ -471,6 +519,47 @@ impl Inner {
         }
         if g.state != PState::Running {
             return Err(Self::state_error(&g, "take input"));
+        }
+        if self.frames_screen() {
+            // No RFB screen: the backend delivers the event (the Virtualization framework's USB devices).
+            drop(g);
+            let event = match &op {
+                Op::Pointer(pt) => core::InputEvent::Pointer {
+                    action: match pt.action {
+                        PointerAction::Move => core::PointerAction::Move,
+                        PointerAction::Down => core::PointerAction::Down,
+                        PointerAction::Up => core::PointerAction::Up,
+                        PointerAction::Click => core::PointerAction::Click,
+                        PointerAction::DoubleClick => core::PointerAction::DoubleClick,
+                        PointerAction::Scroll => core::PointerAction::Scroll,
+                    },
+                    x: pt.x,
+                    y: pt.y,
+                    button: match pt.button {
+                        input::BUTTON_RIGHT => core::PointerButton::Right,
+                        input::BUTTON_MIDDLE => core::PointerButton::Middle,
+                        _ => core::PointerButton::Left,
+                    },
+                    dx: pt.dx,
+                    dy: pt.dy,
+                    modifiers: pt.modifiers.clone(),
+                },
+                Op::Key(k) => core::InputEvent::Key {
+                    keysym: k.keysym,
+                    press: match k.press {
+                        Press::Press => core::KeyPress::Press,
+                        Press::Down => core::KeyPress::Down,
+                        Press::Up => core::KeyPress::Up,
+                    },
+                    modifiers: k.modifiers.clone(),
+                },
+                Op::Text(t) => core::InputEvent::Text(t.clone()),
+            };
+            return self
+                .emu
+                .send_input(&Self::core_id(&id), &event)
+                .map(|()| json!({}))
+                .map_err(|e| ProtoError::failed(format!("the input was not delivered: {e}")));
         }
         // One session per device, made when first used and again after a failure.
         for attempt in 0..2 {
