@@ -125,7 +125,7 @@ jobs:
       - name: Cache the staged QEMU
         if: matrix.qemu != 'none'
         id: qemu-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: app/src-tauri/stage/qemu
           key: qemu-stage-${{ matrix.id }}-${{ hashFiles('packaging/qemu/**') }}
@@ -139,6 +139,13 @@ jobs:
           else
             packaging/qemu/stage-unix.sh app/src-tauri/stage/qemu
           fi
+      # Saved right away (not at the end of the job), so a later failure does not lose a 10-minute QEMU build.
+      - name: Save the staged QEMU
+        if: matrix.qemu != 'none' && steps.qemu-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/src-tauri/stage/qemu
+          key: qemu-stage-${{ matrix.id }}-${{ hashFiles('packaging/qemu/**') }}
       - name: No QEMU in this build (Apple silicon uses the Virtualization framework)
         if: matrix.qemu == 'none'
         run: |
@@ -226,7 +233,7 @@ jobs:
           bun install --frozen-lockfile
           cfg=(--config src-tauri/tauri.bundle.conf.json)
           if [ -n "${TAURI_EXTRA_CONFIG:-}" ]; then cfg+=(--config "$TAURI_EXTRA_CONFIG"); fi
-          bun run tauri build --bundles "${{ matrix.bundles }}" "${cfg[@]}"
+          bun run tauri build --verbose --bundles "${{ matrix.bundles }}" "${cfg[@]}"
       - name: Remove the signing keychain
         if: always() && env.KEYCHAIN != ''
         run: security delete-keychain "$KEYCHAIN" || true
