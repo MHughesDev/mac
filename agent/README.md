@@ -152,7 +152,7 @@ DeviceLab provisions a per-device token into the guest at
 /Library/Application Support/DeviceLab/guest-token
 ```
 
-owned by root, mode `0600` (the directory is `0700`, created by the installer). The agent reads it on every `hello`, so DeviceLab can write or rotate it without restarting the agent. Surrounding whitespace is ignored. If the file is missing, empty, or readable or writable by group or others, every `hello` is refused. The agent never logs or echoes a token, presented or expected.
+owned by root, mode `0600` (the directory is `0700`; the installer creates it if it is missing, but never the token: see [The token is DeviceLab's](#the-token-is-devicelabs)). The agent reads it on every `hello`, so DeviceLab can write or rotate it without restarting the agent. Surrounding whitespace is ignored. If the file is missing, empty, or readable or writable by group or others, every `hello` is refused. The agent never logs or echoes a token, presented or expected.
 
 ## Install layout
 
@@ -168,7 +168,7 @@ The `.pkg` installs:
 | `/Library/Logs/DeviceLab/guest-agent.log` | the daemon's stdout and stderr |
 | `~/Library/Logs/DeviceLab/guest-session.log` | the helper's log, per user |
 
-`preinstall` boots out a running daemon and the console user's helper; `postinstall` creates the token and log directories, bootstraps the daemon and, when a user is logged in at the console, bootstraps the helper in their GUI session (`launchctl bootstrap gui/<uid>`). Otherwise the helper starts at the next login. To remove it by hand:
+`preinstall` boots out a running daemon and the console user's helper; `postinstall` creates the token directory (never the token) and the log directory, bootstraps the daemon and, when a user is logged in at the console, bootstraps the helper in their GUI session (`launchctl bootstrap gui/<uid>`). Otherwise the helper starts at the next login. To remove it by hand:
 
 ```sh
 launchctl bootout gui/$(id -u)/dev.devicelab.guest-session
@@ -180,20 +180,60 @@ sudo pkgutil --forget dev.devicelab.guest-agent
 
 ## Releases
 
+The version is `agent/VERSION` (MAJOR.MINOR.PATCH). The agent reports the same number in `hello` (`guest.version`) from `AgentInfo.version` in `Sources/DeviceLabGuestAgent/Health.swift`; `VersionTests` (Swift) and `packaging/tests` (Python) fail when the two differ, so bump both together.
+
+A release is a GitHub release tagged `agent-v<version>` with two assets:
+
+- `devicelab-macos-guest-agent-<version>.pkg`
+- `devicelab-macos-guest-agent-<version>.pkg.sha256` (`<sha256>  <file name>`, as `shasum -a 256` writes it)
+
+DeviceLab pins the `.pkg` by URL and **sha256** in `apps/api/app/engines/apple_vz/components.json` (component `macos-guest-agent`, platform `macos-arm64`; ADR-0029 decision 5). The URL is always
+
+```
+https://github.com/MHughesDev/mac/releases/download/agent-v<version>/devicelab-macos-guest-agent-<version>.pkg
+```
+
+and the sha256 is the first field of the `.sha256` asset (the release notes repeat both). A new agent version reaches users only when DeviceLab bumps that pin. Assets are never replaced once published: a fix is a new version.
+
+### Cutting a release
+
+1. In a PR, set `agent/VERSION` and `AgentInfo.version` to the new number and merge it.
+2. Push the tag `agent-v<version>` on that commit, or run the **Agent release** workflow (`.github/workflows/agent-release.yml`) on `main` with the version; the workflow then creates the tag.
+3. The workflow (macOS 15, arm64) checks the version against `agent/VERSION`, runs `swift test` and the package checker's tests, builds the package with `packaging/build-pkg.sh`, checks it with `packaging/verify-pkg.py` and `shasum -c`, unpacks it and runs the packaged daemon (`--version`, then `hello` over loopback TCP with a test token and with a wrong one), and only then creates the release with both files. The same steps, without publishing, run on every pull request that touches `agent/`.
+4. In DeviceLab, set the component's `url`, `sha256`, `size_mb` and `version` from the release notes.
+
+### Building by hand
+
 On a Mac with Xcode or a Swift toolchain:
 
 ```sh
-VERSION=0.1.0 agent/packaging/build-pkg.sh
+agent/packaging/build-pkg.sh            # the version in agent/VERSION
+python3 agent/packaging/verify-pkg.py agent/out/devicelab-macos-guest-agent-$(cat agent/VERSION).pkg
 ```
 
-It builds release arm64 binaries of the daemon and the helper (DeviceLab macOS VMs run on Apple silicon only) and writes to `agent/out/`:
+It builds release arm64 binaries of the daemon and the helper (DeviceLab macOS VMs run on Apple silicon only), packages them with `pkgbuild` and `productbuild` (the install layout above, with `packaging/scripts/preinstall` and `postinstall`) and writes the two files to `agent/out/`. A version given as the argument (or `VERSION=`) must equal `agent/VERSION`.
 
-- `devicelab-guest-agent-<version>-macos-arm64.pkg`
-- `devicelab-guest-agent-<version>-macos-arm64.pkg.sha256`
+`verify-pkg.py` reads the product archive itself (xar and cpio, standard library only), so it also runs on Linux, for example on a downloaded release. It checks the name, the `.sha256`, the archive's checksums, the component's identifier (`dev.devicelab.guest-agent`), version and install location, that the payload is exactly the install layout (arm64 Mach-O executables with mode 0755, the two plists byte for byte as in `packaging/`, all owned by root), that the scripts are byte for byte `packaging/scripts/`, and that nothing is installed under `/Library/Application Support/DeviceLab`. Its tests (`python3 -m unittest discover -s agent/packaging/tests`) build fixture archives and run in the `agent` CI job.
 
-`VERSION` must match `AgentInfo.version` in `Sources/DeviceLabGuestAgent/Health.swift`. Signing is optional and comes from the build machine's keychain, never from this repository: `CODESIGN_IDENTITY` (Developer ID Application, signs both binaries with the hardened runtime), `INSTALLER_IDENTITY` (Developer ID Installer, signs the package) and `NOTARY_PROFILE` (a `notarytool` keychain profile; notarizes and staples). Unset, the package is unsigned, which is fine for testing in a VM.
+### The token is DeviceLab's
 
-A release is a GitHub release tagged `agent-v<version>` with both files attached. DeviceLab pins the `.pkg` by URL and **sha256** in `apps/api/app/engines/apple_vz/components.json` (ADR-0029 decision 5); a new agent version reaches users only when DeviceLab bumps that pin.
+The package never creates, writes or replaces `/Library/Application Support/DeviceLab/guest-token`: DeviceLab provisions it (today the person copies it from the VM's shared folder, before or after installing the package). `postinstall` only creates the folder if it is missing and sets its owner and mode (root, `0700`), and, if the token is already there, its owner and mode (root, `0600`), never its contents. `verify-pkg.py` refuses a payload with anything in that folder, and a test checks that the scripts do nothing else with it.
+
+### Signing
+
+The package is unsigned for now. macOS installs an unsigned package with `sudo installer -pkg` (DeviceLab's instructions); opening it in Finder asks for confirmation. An unsigned helper also loses the Accessibility permission at every upgrade (see [The Accessibility permission](#the-accessibility-permission)).
+
+Signing is opt-in and needs the maintainer's Apple Developer ID; no secret lives in this repository. `build-pkg.sh` signs when these are set: `CODESIGN_IDENTITY` (Developer ID Application, signs both binaries with the hardened runtime), `INSTALLER_IDENTITY` (Developer ID Installer, signs the package), `NOTARY_PROFILE` (a `notarytool` keychain profile; notarizes and staples) and optionally `KEYCHAIN` (the keychain holding them). The release workflow sets them, never on pull requests, when these repository secrets exist:
+
+| Secret | What |
+|---|---|
+| `MACOS_SIGNING_P12` | base64 of a `.p12` holding the Developer ID Application and Developer ID Installer identities with their keys |
+| `MACOS_SIGNING_P12_PASSWORD` | its password |
+| `MACOS_CODESIGN_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` |
+| `MACOS_INSTALLER_IDENTITY` | e.g. `Developer ID Installer: Name (TEAMID)` |
+| `APPLE_NOTARY_APPLE_ID`, `APPLE_NOTARY_TEAM_ID`, `APPLE_NOTARY_PASSWORD` | optional: notarize with an Apple ID and an app-specific password |
+
+The signing path has not run yet; the first signed release should be checked with `pkgutil --check-signature` and `spctl -a -vv -t install` in a VM.
 
 ## Build and test
 

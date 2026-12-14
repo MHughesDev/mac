@@ -57,9 +57,17 @@ The guest agent in `agent/` has its own Swift tests (framing, `hello` and authen
 cd agent && swift build && swift test
 ```
 
+The release package checker, `agent/packaging/verify-pkg.py`, has its own tests on fixture archives built the way `pkgbuild` and `productbuild` lay them out (standard library Python, no Mac), which the `agent` job also runs:
+
+```sh
+python3 -m unittest discover -s agent/packaging/tests
+```
+
+The **Agent release** workflow (`.github/workflows/agent-release.yml`) builds the real `.pkg` on macOS 15 for every pull request that touches `agent/`, checks it with `verify-pkg.py`, and runs the packaged daemon's `--version` and a `hello` over loopback TCP; on an `agent-v<version>` tag it also publishes the release.
+
 After an intended change to the `ui_tree` mapping, regenerate its golden files with `UPDATE_GOLDEN=1 swift test --filter UITreeTests` (in `agent/`) and review the diff.
 
-The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent, the AppKit and CoreGraphics calls behind `open_url`, the clipboard and `set_display_size` (`MacDesktop.swift`, not compiled on Linux), the AX reader with the Accessibility permission (`AXReader.swift`, likewise), the `.pkg` (`agent/packaging/build-pkg.sh`) and the app methods against the real system (NSWorkspace launch and quit, `installer`, `hdiutil`) need macOS; check them inside a DeviceLab macOS VM. A manual pass for apps, with the helper connected (a user logged in):
+The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent, the AppKit and CoreGraphics calls behind `open_url`, the clipboard and `set_display_size` (`MacDesktop.swift`, not compiled on Linux), the AX reader with the Accessibility permission (`AXReader.swift`, likewise), installing the `.pkg` (`agent/packaging/build-pkg.sh`) and the app methods against the real system (NSWorkspace launch and quit, `installer`, `hdiutil`) need macOS; check them inside a DeviceLab macOS VM. A manual pass for apps, with the helper connected (a user logged in):
 
 1. `push_file` a small `.app` (zipped and unpacked with `exec ditto -x -k`, or pushed as a `.dmg`), then `install_app` it; it appears in `/Applications` and `bundle_ids` names it.
 2. `install_app` a `.pkg` and a `.dmg` holding an app; after the `.dmg`, `hdiutil info` shows no image left attached.

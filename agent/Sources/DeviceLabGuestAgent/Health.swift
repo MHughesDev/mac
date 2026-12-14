@@ -3,8 +3,9 @@ import Foundation
 /// Who the agent is, reported in `hello`.
 public struct AgentInfo: Sendable, Equatable {
     public static let name = "devicelab-guest-agent"
-    /// Bumped by the release process (`packaging/build-pkg.sh` checks it
-    /// matches the VERSION it is given).
+    /// The release number, reported in `hello` as `guest.version`. It must
+    /// equal `agent/VERSION` (VersionTests enforces it; `packaging/build-pkg.sh`
+    /// and the release workflow check it too): bump both together.
     public static let version = "0.1.0"
 
     public var name: String
