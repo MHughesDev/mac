@@ -3,7 +3,9 @@
 //! (MAC-E4), and the window (MAC-E5) builds on this client.
 //!
 //! Supported: protocol 3.7 and 3.8, security types None and VNC Authentication, 32-bit true-colour pixels, and the
-//! Raw, CopyRect and ZRLE encodings plus the DesktopSize pseudo-encoding (a resized screen). `connect` asks for
+//! Raw, CopyRect, ZRLE and Tight (without JPEG) encodings plus the DesktopSize and Cursor pseudo-encodings (a
+//! resized screen; the guest's pointer shape, MAC-E9), and the Extended Clipboard pseudo-encoding (UTF-8 text both
+//! ways, falling back to Latin-1 cut text when the server does not answer it). `connect` asks for
 //! Raw only, which is all the one-shot [`RfbClient::update`] needs; the window turns the others on with
 //! [`RfbClient::set_encodings`] and streams with [`RfbClient::next_event`].
 //!
@@ -12,11 +14,14 @@
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use des::cipher::generic_array::GenericArray;
 use des::cipher::{BlockEncrypt, KeyInit};
-use flate2::{Decompress, FlushDecompress};
+use flate2::write::ZlibEncoder;
+use flate2::{Compression, Decompress, FlushDecompress};
 
 use crate::error::{Error, Result};
 
@@ -26,16 +31,33 @@ const SEC_VNC_AUTH: u8 = 2;
 /// Encoding numbers (RFC 6143 and the registered pseudo-encodings).
 pub const ENCODING_RAW: i32 = 0;
 pub const ENCODING_COPY_RECT: i32 = 1;
+pub const ENCODING_TIGHT: i32 = 7;
 pub const ENCODING_ZRLE: i32 = 16;
 /// Pseudo-encoding: the server may resize the screen.
 pub const ENCODING_DESKTOP_SIZE: i32 = -223;
+/// Pseudo-encoding: the server sends the pointer's shape, and the client draws it.
+pub const ENCODING_CURSOR: i32 = -239;
+/// Pseudo-encoding: the Extended Clipboard (UTF-8 text) extension, `0xC0A1E5CE`.
+pub const ENCODING_EXT_CLIPBOARD: i32 = 0xC0A1_E5CEu32 as i32;
 /// What the window asks for, best first.
-pub const WINDOW_ENCODINGS: [i32; 4] = [
+pub const WINDOW_ENCODINGS: [i32; 7] = [
     ENCODING_ZRLE,
+    ENCODING_TIGHT,
     ENCODING_COPY_RECT,
     ENCODING_RAW,
     ENCODING_DESKTOP_SIZE,
+    ENCODING_CURSOR,
+    ENCODING_EXT_CLIPBOARD,
 ];
+
+/// Extended Clipboard flags: the high byte is the action, the low bits the formats.
+const CLIP_TEXT: u32 = 1;
+const CLIP_CAPS: u32 = 1 << 24;
+const CLIP_REQUEST: u32 = 1 << 25;
+const CLIP_NOTIFY: u32 = 1 << 27;
+const CLIP_PROVIDE: u32 = 1 << 28;
+/// The largest cursor image taken (pixels on a side): bigger is a broken or hostile server.
+const MAX_CURSOR: usize = 512;
 
 /// The most pixels one framebuffer may hold (8K by 8K): anything bigger is a broken or hostile server.
 const MAX_PIXELS: usize = 8192 * 8192;
@@ -136,6 +158,17 @@ impl Rect {
     }
 }
 
+/// The guest's pointer: `rgba` holds `w * h` pixels, and `(hot_x, hot_y)` is the pixel that sits on the pointer's
+/// position. An image of 0x0 pixels hides the pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub hot_x: u16,
+    pub hot_y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub rgba: Vec<u8>,
+}
+
 /// What the server sent, one message at a time ([`RfbClient::next_event`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerEvent {
@@ -143,8 +176,10 @@ pub enum ServerEvent {
     Update {
         dirty: Vec<Rect>,
         resized: bool,
+        /// The guest's pointer shape, when this update carried one.
+        cursor: Option<Cursor>,
     },
-    /// The guest copied text: the server's cut text (Latin-1 on the wire).
+    /// The guest copied text: the server's cut text (Latin-1 on the wire, UTF-8 through the Extended Clipboard).
     CutText(String),
     Bell,
     /// A colour-map message, which a true-colour client ignores.
@@ -174,6 +209,50 @@ pub fn cut_text_bytes(text: &str) -> Vec<u8> {
     let mut out = vec![6, 0, 0, 0];
     out.extend_from_slice(&(latin1.len() as u32).to_be_bytes());
     out.extend_from_slice(&latin1);
+    out
+}
+
+/// Bytes of the Extended Clipboard capabilities message a client answers the server's with: it takes and gives
+/// text, and it handles every action but peek.
+pub fn ext_clipboard_caps_bytes() -> Vec<u8> {
+    let mut body = (CLIP_CAPS | CLIP_TEXT | CLIP_REQUEST | CLIP_NOTIFY | CLIP_PROVIDE)
+        .to_be_bytes()
+        .to_vec();
+    body.extend_from_slice(&(MAX_CUT_TEXT as u32).to_be_bytes()); // the most text it takes
+    ext_message(&body)
+}
+
+/// Bytes of an Extended Clipboard `Provide` carrying `text` (UTF-8, CRLF line ends, NUL-terminated, zlib).
+pub fn ext_clipboard_provide_bytes(text: &str) -> Vec<u8> {
+    let mut data = text
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
+        .into_bytes();
+    data.truncate(MAX_CUT_TEXT);
+    // Never cut a character in half.
+    while std::str::from_utf8(&data).is_err() {
+        data.pop();
+    }
+    data.push(0);
+    let mut plain = (data.len() as u32).to_be_bytes().to_vec();
+    plain.extend_from_slice(&data);
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+    z.write_all(&plain).expect("writing to a Vec cannot fail");
+    let mut body = (CLIP_PROVIDE | CLIP_TEXT).to_be_bytes().to_vec();
+    body.extend_from_slice(&z.finish().expect("writing to a Vec cannot fail"));
+    ext_message(&body)
+}
+
+/// Bytes of an Extended Clipboard `Request` for text.
+fn ext_clipboard_request_bytes() -> Vec<u8> {
+    ext_message(&(CLIP_REQUEST | CLIP_TEXT).to_be_bytes())
+}
+
+/// A `ClientCutText` whose length is negative: the Extended Clipboard's framing.
+fn ext_message(body: &[u8]) -> Vec<u8> {
+    let mut out = vec![6, 0, 0, 0];
+    out.extend_from_slice(&(-(body.len() as i32)).to_be_bytes());
+    out.extend_from_slice(body);
     out
 }
 
@@ -213,6 +292,8 @@ pub fn update_request_bytes(incremental: bool, rect: Rect) -> [u8; 10] {
 /// [`RfbClient::next_event`] while another sends input.
 pub struct RfbWriter {
     stream: TcpStream,
+    /// Whether the server speaks the Extended Clipboard (set by the reading side when it answers).
+    ext_clipboard: Arc<AtomicBool>,
 }
 
 impl RfbWriter {
@@ -230,8 +311,19 @@ impl RfbWriter {
         self.send(&pointer_event_bytes(x, y, buttons))
     }
 
+    /// Puts text on the guest's clipboard: UTF-8 through the Extended Clipboard when the server speaks it,
+    /// Latin-1 cut text (other characters become `?`) when it does not.
     pub fn cut_text(&mut self, text: &str) -> Result<()> {
-        self.send(&cut_text_bytes(text))
+        if self.ext_clipboard.load(Ordering::Acquire) {
+            self.send(&ext_clipboard_provide_bytes(text))
+        } else {
+            self.send(&cut_text_bytes(text))
+        }
+    }
+
+    /// Whether the server answered the Extended Clipboard request, so clipboard text is UTF-8.
+    pub fn utf8_clipboard(&self) -> bool {
+        self.ext_clipboard.load(Ordering::Acquire)
     }
 
     pub fn request_update(&mut self, incremental: bool, rect: Rect) -> Result<()> {
@@ -271,6 +363,9 @@ pub struct RfbClient {
     pub framebuffer: Framebuffer,
     /// The ZRLE zlib stream: one per connection, so it lives as long as the session.
     zrle: Option<Decompress>,
+    /// The four Tight zlib streams, which live as long as the session.
+    tight: [Option<Decompress>; 4],
+    ext_clipboard: Arc<AtomicBool>,
 }
 
 impl RfbClient {
@@ -302,6 +397,8 @@ impl RfbClient {
                 pixels: Vec::new(),
             },
             zrle: None,
+            tight: [None, None, None, None],
+            ext_clipboard: Arc::new(AtomicBool::new(false)),
         };
         c.handshake(password)?;
         Ok(c)
@@ -418,6 +515,11 @@ impl RfbClient {
         Ok(())
     }
 
+    /// Whether the server has answered the Extended Clipboard request.
+    pub fn utf8_clipboard(&self) -> bool {
+        self.ext_clipboard.load(Ordering::Acquire)
+    }
+
     /// Tells the server which encodings this client takes, best first. [`WINDOW_ENCODINGS`] is the window's list.
     pub fn set_encodings(&mut self, encodings: &[i32]) -> Result<()> {
         self.write(&set_encodings_bytes(encodings))
@@ -429,7 +531,10 @@ impl RfbClient {
             .stream
             .try_clone()
             .map_err(|e| rfb_err(format!("clone: {e}")))?;
-        Ok(RfbWriter { stream })
+        Ok(RfbWriter {
+            stream,
+            ext_clipboard: Arc::clone(&self.ext_clipboard),
+        })
     }
 
     /// Changes how long a read may block (`None`: forever, which a streaming session wants).
@@ -474,6 +579,16 @@ impl RfbClient {
 
     /// Reads one server message, applying a framebuffer update to [`RfbClient::framebuffer`]. Blocks.
     pub fn next_event(&mut self) -> Result<ServerEvent> {
+        loop {
+            if let Some(event) = self.next_message()? {
+                return Ok(event);
+            }
+        }
+    }
+
+    /// Reads one server message; `None` when it was protocol traffic with nothing to report (the Extended
+    /// Clipboard's capabilities and notifications).
+    fn next_message(&mut self) -> Result<Option<ServerEvent>> {
         let [kind] = self.read_exact::<1>()?;
         match kind {
             0 => {
@@ -481,10 +596,12 @@ impl RfbClient {
                 let rects = self.u16()?;
                 let mut dirty = Vec::new();
                 let mut resized = false;
+                let mut cursor = None;
                 for _ in 0..rects {
                     match self.read_rect()? {
-                        Some(r) => dirty.push(r),
-                        None => resized = true,
+                        RectKind::Dirty(r) => dirty.push(r),
+                        RectKind::Resized => resized = true,
+                        RectKind::Cursor(c) => cursor = Some(c),
                     }
                 }
                 if resized {
@@ -495,39 +612,77 @@ impl RfbClient {
                         h: self.framebuffer.height,
                     }];
                 }
-                Ok(ServerEvent::Update { dirty, resized })
+                Ok(Some(ServerEvent::Update {
+                    dirty,
+                    resized,
+                    cursor,
+                }))
             }
             1 => {
                 let _pad: [u8; 1] = self.read_exact()?;
                 let _first = self.u16()?;
                 let n = self.u16()?;
                 self.read_vec(usize::from(n) * 6)?;
-                Ok(ServerEvent::ColorMap)
+                Ok(Some(ServerEvent::ColorMap))
             }
-            2 => Ok(ServerEvent::Bell),
+            2 => Ok(Some(ServerEvent::Bell)),
             3 => {
                 let _pad: [u8; 3] = self.read_exact()?;
                 let n = self.u32()?;
-                // A negative length announces the extended-clipboard format, which this client never asks for.
+                // A negative length is the Extended Clipboard's framing.
                 let len = (n as i32).unsigned_abs() as usize;
                 if len > MAX_CUT_TEXT {
                     return Err(rfb_err(format!("cut text of {len} bytes")));
                 }
                 let bytes = self.read_vec(len)?;
                 if (n as i32) < 0 {
-                    return Ok(ServerEvent::Bell);
+                    return self.ext_clipboard_message(&bytes);
                 }
-                Ok(ServerEvent::CutText(
+                Ok(Some(ServerEvent::CutText(
                     bytes.iter().map(|&b| b as char).collect(),
-                ))
+                )))
             }
             other => Err(rfb_err(format!("unknown server message {other}"))),
         }
     }
 
-    /// Reads one rectangle and applies it; `None` for a DesktopSize pseudo-rectangle (the framebuffer was
-    /// reallocated).
-    fn read_rect(&mut self) -> Result<Option<Rect>> {
+    /// Handles one Extended Clipboard message: the server's capabilities (answered with ours, which turns UTF-8
+    /// on), a notification that it has text (answered with a request), or the text itself.
+    fn ext_clipboard_message(&mut self, body: &[u8]) -> Result<Option<ServerEvent>> {
+        let Some(flags) = body
+            .get(..4)
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+        else {
+            return Ok(None);
+        };
+        if flags & CLIP_CAPS != 0 {
+            self.write(&ext_clipboard_caps_bytes())?;
+            self.ext_clipboard.store(true, Ordering::Release);
+        } else if flags & CLIP_NOTIFY != 0 {
+            if flags & CLIP_TEXT != 0 {
+                self.write(&ext_clipboard_request_bytes())?;
+            }
+        } else if flags & CLIP_PROVIDE != 0 && flags & CLIP_TEXT != 0 {
+            let mut plain = Vec::new();
+            flate2::read::ZlibDecoder::new(&body[4..])
+                .take(MAX_CUT_TEXT as u64 + 8)
+                .read_to_end(&mut plain)
+                .map_err(|e| rfb_err(format!("clipboard: {e}")))?;
+            // Formats come in order, each a length and its bytes; text is the only one asked for.
+            if plain.len() < 4 {
+                return Ok(None);
+            }
+            let n = u32::from_be_bytes(plain[..4].try_into().unwrap()) as usize;
+            let data = plain.get(4..4 + n.min(plain.len() - 4)).unwrap_or_default();
+            let data = data.strip_suffix(&[0]).unwrap_or(data);
+            let text = String::from_utf8_lossy(data).replace("\r\n", "\n");
+            return Ok(Some(ServerEvent::CutText(text)));
+        }
+        Ok(None)
+    }
+
+    /// Reads one rectangle and applies it.
+    fn read_rect(&mut self) -> Result<RectKind> {
         let x = self.u16()?;
         let y = self.u16()?;
         let w = self.u16()?;
@@ -543,7 +698,10 @@ impl RfbClient {
                 height: h,
                 pixels: vec![0; usize::from(w) * usize::from(h) * 4],
             };
-            return Ok(None);
+            return Ok(RectKind::Resized);
+        }
+        if encoding == ENCODING_CURSOR {
+            return Ok(RectKind::Cursor(self.read_cursor(rect)?));
         }
         let (fb_w, fb_h) = (self.framebuffer.width, self.framebuffer.height);
         match encoding {
@@ -601,9 +759,177 @@ impl RfbClient {
                 )?;
                 zrle_decode(&data, rect, &mut self.framebuffer)?;
             }
+            ENCODING_TIGHT => {
+                self.check_inside(rect)?;
+                self.read_tight(rect)?;
+            }
             other => return Err(rfb_err(format!("unexpected encoding {other}"))),
         }
-        Ok(Some(rect))
+        Ok(RectKind::Dirty(rect))
+    }
+
+    /// Reads a Cursor pseudo-rectangle: `(x, y)` is the hot spot, then the image in the session's pixel format
+    /// and a bitmask (one bit per pixel, rows padded to bytes, most significant bit first) of the pixels drawn.
+    fn read_cursor(&mut self, rect: Rect) -> Result<Cursor> {
+        let (w, h) = (usize::from(rect.w), usize::from(rect.h));
+        if w > MAX_CURSOR || h > MAX_CURSOR {
+            return Err(rfb_err(format!("a {w}x{h} cursor is too big")));
+        }
+        let pixels = self.read_vec(w * h * 4)?;
+        let row = w.div_ceil(8);
+        let mask = self.read_vec(row * h)?;
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let on = mask[y * row + x / 8] & (0x80 >> (x % 8)) != 0;
+                rgba.extend_from_slice(&[
+                    pixels[i + 2],
+                    pixels[i + 1],
+                    pixels[i],
+                    if on { 255 } else { 0 },
+                ]);
+            }
+        }
+        Ok(Cursor {
+            hot_x: rect.x,
+            hot_y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            rgba,
+        })
+    }
+
+    /// Reads one Tight rectangle (no JPEG: the client never asks for a quality level, so servers send none).
+    /// Pixels are 3 bytes, `[red, green, blue]`, for our 32-bit depth-24 format.
+    fn read_tight(&mut self, rect: Rect) -> Result<()> {
+        let [control] = self.read_exact::<1>()?;
+        for (i, stream) in self.tight.iter_mut().enumerate() {
+            if control & (1 << i) != 0 {
+                *stream = None;
+            }
+        }
+        let kind = control >> 4;
+        let (x, y, w, h) = (
+            usize::from(rect.x),
+            usize::from(rect.y),
+            usize::from(rect.w),
+            usize::from(rect.h),
+        );
+        let fb_w = usize::from(self.framebuffer.width);
+        let put = |fb: &mut Framebuffer, px: usize, py: usize, rgb: [u8; 3]| {
+            let i = ((y + py) * fb_w + x + px) * 4;
+            fb.pixels[i..i + 3].copy_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+        };
+        if kind == 8 {
+            let rgb: [u8; 3] = self.read_exact()?;
+            for py in 0..h {
+                for px in 0..w {
+                    put(&mut self.framebuffer, px, py, rgb);
+                }
+            }
+            return Ok(());
+        }
+        if kind > 7 {
+            return Err(rfb_err(format!("Tight compression type {kind} (JPEG)")));
+        }
+        let stream = usize::from(kind & 3);
+        let filter = if kind & 4 != 0 {
+            self.read_exact::<1>()?[0]
+        } else {
+            0
+        };
+        let mut palette: Vec<[u8; 3]> = Vec::new();
+        let row_bytes = match filter {
+            0 | 2 => w * 3,
+            1 => {
+                let n = usize::from(self.read_exact::<1>()?[0]) + 1;
+                for _ in 0..n {
+                    palette.push(self.read_exact()?);
+                }
+                if n <= 2 {
+                    w.div_ceil(8)
+                } else {
+                    w
+                }
+            }
+            other => return Err(rfb_err(format!("Tight filter {other}"))),
+        };
+        let size = row_bytes * h;
+        let data = if size < 12 {
+            self.read_vec(size)?
+        } else {
+            let mut len = usize::from(self.read_exact::<1>()?[0]);
+            if len & 0x80 != 0 {
+                let b = usize::from(self.read_exact::<1>()?[0]);
+                len = (len & 0x7f) | ((b & 0x7f) << 7);
+                if b & 0x80 != 0 {
+                    len |= usize::from(self.read_exact::<1>()?[0]) << 14;
+                }
+            }
+            if len > MAX_PIXELS * 4 {
+                return Err(rfb_err(format!("Tight data of {len} bytes")));
+            }
+            let compressed = self.read_vec(len)?;
+            let inflater = self.tight[stream].get_or_insert_with(|| Decompress::new(true));
+            let out = inflate(inflater, &compressed, size)?;
+            if out.len() < size {
+                return Err(rfb_err("Tight data is short"));
+            }
+            out
+        };
+        match filter {
+            0 => {
+                for py in 0..h {
+                    for px in 0..w {
+                        let i = (py * w + px) * 3;
+                        put(
+                            &mut self.framebuffer,
+                            px,
+                            py,
+                            [data[i], data[i + 1], data[i + 2]],
+                        );
+                    }
+                }
+            }
+            1 => {
+                for py in 0..h {
+                    for px in 0..w {
+                        let idx = if palette.len() <= 2 {
+                            usize::from((data[py * row_bytes + px / 8] >> (7 - px % 8)) & 1)
+                        } else {
+                            usize::from(data[py * row_bytes + px])
+                        };
+                        let rgb = *palette
+                            .get(idx)
+                            .ok_or_else(|| rfb_err("Tight palette index out of range"))?;
+                        put(&mut self.framebuffer, px, py, rgb);
+                    }
+                }
+            }
+            _ => {
+                // Gradient: each byte is the difference from left + above - above-left, per channel.
+                let mut prev = vec![[0u8; 3]; w];
+                for py in 0..h {
+                    let mut left = [0u8; 3];
+                    let mut up_left = [0u8; 3];
+                    for px in 0..w {
+                        let mut rgb = [0u8; 3];
+                        for (c, out) in rgb.iter_mut().enumerate() {
+                            let pred = (i32::from(left[c]) + i32::from(prev[px][c])
+                                - i32::from(up_left[c]))
+                            .clamp(0, 255);
+                            *out = data[(py * w + px) * 3 + c].wrapping_add(pred as u8);
+                        }
+                        up_left = prev[px];
+                        prev[px] = rgb;
+                        left = rgb;
+                        put(&mut self.framebuffer, px, py, rgb);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn check_inside(&self, r: Rect) -> Result<()> {
@@ -619,7 +945,16 @@ impl RfbClient {
     }
 }
 
-/// Inflates one ZRLE rectangle's zlib data on the connection's running stream. Each rectangle ends on a sync
+/// What one rectangle of an update was.
+enum RectKind {
+    /// Pixels changed here.
+    Dirty(Rect),
+    /// A DesktopSize pseudo-rectangle: the framebuffer was reallocated.
+    Resized,
+    Cursor(Cursor),
+}
+
+/// Inflates one ZRLE or Tight rectangle's zlib data on the connection's running stream. Each rectangle ends on a sync
 /// flush, so everything it holds comes out; `limit` bounds the output.
 fn inflate(d: &mut Decompress, input: &[u8], limit: usize) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(limit.min(1 << 20));
@@ -630,10 +965,10 @@ fn inflate(d: &mut Decompress, input: &[u8], limit: usize) -> Result<Vec<u8>> {
         }
         let (in0, out0) = (d.total_in(), d.total_out());
         d.decompress_vec(&input[consumed..], &mut out, FlushDecompress::Sync)
-            .map_err(|e| rfb_err(format!("ZRLE: {e}")))?;
+            .map_err(|e| rfb_err(format!("zlib: {e}")))?;
         consumed += (d.total_in() - in0) as usize;
         if out.len() > limit {
-            return Err(rfb_err("ZRLE data inflates past its rectangle"));
+            return Err(rfb_err("compressed data inflates past its rectangle"));
         }
         let progressed = d.total_in() != in0 || d.total_out() != out0;
         if (consumed >= input.len() && out.len() < out.capacity()) || !progressed {
@@ -1015,7 +1350,7 @@ mod tests {
         assert_eq!(c.name, "mock");
         assert_eq!(c.next_event().unwrap(), ServerEvent::Bell);
         match c.next_event().unwrap() {
-            ServerEvent::Update { dirty, resized } => {
+            ServerEvent::Update { dirty, resized, .. } => {
                 assert!(!resized);
                 assert_eq!(dirty.len(), 2);
             }
@@ -1029,7 +1364,7 @@ mod tests {
             ServerEvent::CutText("hi\u{e9}".into())
         );
         match c.next_event().unwrap() {
-            ServerEvent::Update { dirty, resized } => {
+            ServerEvent::Update { dirty, resized, .. } => {
                 assert!(resized);
                 assert_eq!(
                     dirty,
@@ -1158,6 +1493,283 @@ mod tests {
             let _ = s.read(&mut hold);
         });
         assert!(connect(port).next_event().is_err());
+    }
+
+    /// Compresses `plain` on a running zlib stream and ends it on a sync flush, as Tight and ZRLE servers do.
+    fn deflate(z: &mut Compress, plain: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(plain.len() + 64);
+        z.compress_vec(plain, &mut out, FlushCompress::Sync)
+            .unwrap();
+        out
+    }
+
+    /// A Tight rectangle: control byte, optional filter and palette, then the pixel data (compressed with the
+    /// compact length when it is 12 bytes or more).
+    fn tight_rect(
+        r: (u16, u16, u16, u16),
+        control: u8,
+        head: &[u8],
+        data: &[u8],
+        z: Option<&mut Compress>,
+    ) -> Vec<u8> {
+        let mut v = rect_header(r.0, r.1, r.2, r.3, ENCODING_TIGHT);
+        v.push(control);
+        v.extend_from_slice(head);
+        match z {
+            Some(z) if data.len() >= 12 => {
+                let c = deflate(z, data);
+                let n = c.len();
+                assert!(n < 1 << 14);
+                if n < 0x80 {
+                    v.push(n as u8);
+                } else {
+                    v.extend_from_slice(&[(n & 0x7f) as u8 | 0x80, (n >> 7) as u8]);
+                }
+                v.extend_from_slice(&c);
+            }
+            _ => v.extend_from_slice(data),
+        }
+        v
+    }
+
+    #[test]
+    fn tight_decodes_fill_copy_palette_and_gradient_on_shared_streams() {
+        let mut z0 = Compress::new(Compression::default(), true);
+        let mut z1 = Compress::new(Compression::default(), true);
+        // Fill the 8x4 screen with RGB (1, 2, 3).
+        let fill = tight_rect((0, 0, 8, 4), 0x80, &[1, 2, 3], &[], None);
+        // Copy filter (explicit, filter 0) on stream 0, 2x2 = 12 bytes, compressed.
+        let copy_data = [10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42];
+        let copy = tight_rect((0, 0, 2, 2), 0x40, &[0], &copy_data, Some(&mut z0));
+        // Implicit copy, 1x1 = 3 bytes, sent as is.
+        let tiny = tight_rect((7, 3, 1, 1), 0x00, &[], &[7, 8, 9], None);
+        // Two-colour palette over 8x1, one bit per pixel, stream 1: bits 10100000.
+        let mut pal2 = rect_header(0, 3, 8, 1, ENCODING_TIGHT);
+        pal2.extend_from_slice(&[0x50, 1, 1, 100, 101, 102, 200, 201, 202, 0b1010_0000]);
+        // 256-colour style palette (3 entries): 4x3 indices, stream 1, compressed (12 bytes).
+        let idx = [0u8, 1, 2, 0, 1, 2, 0, 1, 2, 2, 1, 0];
+        let pal3 = tight_rect(
+            (2, 0, 4, 3),
+            0x50,
+            &[1, 2, 50, 51, 52, 60, 61, 62, 70, 71, 72],
+            &idx,
+            Some(&mut z1),
+        );
+        // Gradient 3x2 on stream 0: first pixel absolute, the rest relative to the prediction.
+        let grad_data = [
+            10, 20, 30, 1, 1, 1, 1, 1, 1, // row 0
+            2, 2, 2, 0, 0, 0, 0, 0, 0, // row 1
+        ];
+        let mut grad = rect_header(5, 0, 3, 2, ENCODING_TIGHT);
+        grad.extend_from_slice(&[0x40, 2]);
+        let c = deflate(&mut z0, &grad_data);
+        grad.push(c.len() as u8);
+        grad.extend_from_slice(&c);
+        // The server resets nothing here; a final rectangle resets stream 0 and starts a new one.
+        let mut z0b = Compress::new(Compression::default(), true);
+        let reset = tight_rect((0, 2, 2, 2), 0x01 | 0x40, &[0], &copy_data, Some(&mut z0b));
+        let port = serve(8, 4, move |mut s| {
+            for r in [fill, copy, tiny, pal2, pal3, grad, reset] {
+                s.write_all(&update_msg(&[r])).unwrap();
+            }
+            let mut hold = [0u8; 1];
+            let _ = s.read(&mut hold);
+        });
+        let mut c = connect(port);
+        // Tight pixels are RGB on the wire; the framebuffer holds blue, green, red.
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 6, 3), [3, 2, 1]);
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 0, 0), [12, 11, 10]);
+        assert_eq!(px(&c.framebuffer, 1, 1), [42, 41, 40]);
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 7, 3), [9, 8, 7]);
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 0, 3), [202, 201, 200]);
+        assert_eq!(px(&c.framebuffer, 1, 3), [102, 101, 100]);
+        assert_eq!(px(&c.framebuffer, 2, 3), [202, 201, 200]);
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 2, 0), [52, 51, 50]);
+        assert_eq!(px(&c.framebuffer, 3, 0), [62, 61, 60]);
+        assert_eq!(px(&c.framebuffer, 2, 2), [72, 71, 70]);
+        c.next_event().unwrap();
+        // (5,0) is absolute; (6,0) = left + 1; (5,1) = up + 2; (6,1) = left + up - upleft + 0.
+        assert_eq!(px(&c.framebuffer, 5, 0), [30, 20, 10]);
+        assert_eq!(px(&c.framebuffer, 6, 0), [31, 21, 11]);
+        assert_eq!(px(&c.framebuffer, 7, 0), [32, 22, 12]);
+        assert_eq!(px(&c.framebuffer, 5, 1), [32, 22, 12]);
+        assert_eq!(px(&c.framebuffer, 6, 1), [33, 23, 13]);
+        c.next_event().unwrap();
+        assert_eq!(px(&c.framebuffer, 1, 3), [42, 41, 40]);
+    }
+
+    #[test]
+    fn tight_jpeg_and_bad_palette_indices_are_errors_not_panics() {
+        let mut jpeg = rect_header(0, 0, 1, 1, ENCODING_TIGHT);
+        jpeg.push(0x90);
+        let mut bad = rect_header(0, 0, 4, 1, ENCODING_TIGHT);
+        bad.extend_from_slice(&[0x40, 1, 2, 0, 0, 0, 1, 1, 1, 2, 2, 2]);
+        bad.extend_from_slice(&[0, 1, 9, 0]); // index 9 of 3
+        for rect in [jpeg, bad] {
+            let port = serve(4, 4, move |mut s| {
+                s.write_all(&update_msg(&[rect])).unwrap();
+                let mut hold = [0u8; 1];
+                let _ = s.read(&mut hold);
+            });
+            assert!(connect(port).next_event().is_err());
+        }
+    }
+
+    #[test]
+    fn the_cursor_pseudo_encoding_gives_the_pointer_shape() {
+        // A 3x2 cursor with hot spot (1, 0): pixels `[blue, green, red, unused]`, then a 1-byte-per-row mask.
+        let mut cur = rect_header(1, 0, 3, 2, ENCODING_CURSOR);
+        for i in 0..6u8 {
+            cur.extend_from_slice(&[i, i + 10, i + 20, 0]);
+        }
+        cur.extend_from_slice(&[0b1010_0000, 0b0100_0000]);
+        let hide = rect_header(0, 0, 0, 0, ENCODING_CURSOR);
+        let mut raw = rect_header(0, 0, 1, 1, ENCODING_RAW);
+        raw.extend_from_slice(&[1, 2, 3, 0]);
+        let port = serve(4, 2, move |mut s| {
+            s.write_all(&update_msg(&[raw, cur])).unwrap();
+            s.write_all(&update_msg(&[hide])).unwrap();
+            let mut hold = [0u8; 1];
+            let _ = s.read(&mut hold);
+        });
+        let mut c = connect(port);
+        match c.next_event().unwrap() {
+            ServerEvent::Update { dirty, cursor, .. } => {
+                assert_eq!(dirty.len(), 1, "the cursor is not a changed region");
+                let cursor = cursor.unwrap();
+                assert_eq!(
+                    (cursor.hot_x, cursor.hot_y, cursor.w, cursor.h),
+                    (1, 0, 3, 2)
+                );
+                assert_eq!(&cursor.rgba[..4], &[20, 10, 0, 255]);
+                assert_eq!(cursor.rgba[7], 0, "a clear mask bit is transparent");
+                assert_eq!(&cursor.rgba[8..12], &[22, 12, 2, 255]);
+                assert_eq!(&cursor.rgba[12..16], &[23, 13, 3, 0]);
+                assert_eq!(cursor.rgba[19], 255);
+                assert_eq!(cursor.rgba[23], 0);
+            }
+            other => panic!("{other:?}"),
+        }
+        match c.next_event().unwrap() {
+            ServerEvent::Update { cursor, dirty, .. } => {
+                assert!(dirty.is_empty());
+                assert_eq!(cursor.unwrap().w, 0);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A cursor over the size limit is refused, not allocated.
+        let huge = rect_header(0, 0, 600, 600, ENCODING_CURSOR);
+        let port = serve(4, 2, move |mut s| {
+            s.write_all(&update_msg(&[huge])).unwrap();
+            let mut hold = [0u8; 1];
+            let _ = s.read(&mut hold);
+        });
+        assert!(connect(port).next_event().is_err());
+    }
+
+    fn ext_server_message(flags: u32, payload: &[u8]) -> Vec<u8> {
+        let mut body = flags.to_be_bytes().to_vec();
+        body.extend_from_slice(payload);
+        let mut v = vec![3, 0, 0, 0];
+        v.extend_from_slice(&(-(body.len() as i32)).to_be_bytes());
+        v.extend_from_slice(&body);
+        v
+    }
+
+    fn zlib(plain: &[u8]) -> Vec<u8> {
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+        z.write_all(plain).unwrap();
+        z.finish().unwrap()
+    }
+
+    /// Reads one client cut-text message, returning its (signed) length and body.
+    fn read_cut_text(s: &mut TcpStream) -> (i32, Vec<u8>) {
+        let mut head = [0u8; 8];
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(head[0], 6);
+        let n = i32::from_be_bytes(head[4..].try_into().unwrap());
+        let mut body = vec![0u8; n.unsigned_abs() as usize];
+        s.read_exact(&mut body).unwrap();
+        (n, body)
+    }
+
+    #[test]
+    fn the_extended_clipboard_carries_utf8_both_ways() {
+        let (tx, rx) = std::sync::mpsc::channel::<(i32, Vec<u8>)>();
+        let port = serve(2, 2, move |mut s| {
+            // The server's capabilities: text, all actions but peek, 1 MiB.
+            let caps = CLIP_CAPS | CLIP_TEXT | CLIP_REQUEST | CLIP_NOTIFY | CLIP_PROVIDE;
+            s.write_all(&ext_server_message(caps, &(1u32 << 20).to_be_bytes()))
+                .unwrap();
+            // The client answers with its own capabilities.
+            tx.send(read_cut_text(&mut s)).unwrap();
+            // The guest announces text; the client requests it; the server provides it (CRLF, NUL).
+            s.write_all(&ext_server_message(CLIP_NOTIFY | CLIP_TEXT, &[]))
+                .unwrap();
+            tx.send(read_cut_text(&mut s)).unwrap();
+            let text = "caf\u{e9} \u{1f600}\r\nline 2\0".as_bytes();
+            let mut plain = (text.len() as u32).to_be_bytes().to_vec();
+            plain.extend_from_slice(text);
+            s.write_all(&ext_server_message(CLIP_PROVIDE | CLIP_TEXT, &zlib(&plain)))
+                .unwrap();
+            // The client provides text of its own.
+            tx.send(read_cut_text(&mut s)).unwrap();
+            let mut hold = [0u8; 1];
+            let _ = s.read(&mut hold);
+        });
+        let mut c = connect(port);
+        let mut w = c.writer().unwrap();
+        assert!(!c.utf8_clipboard() && !w.utf8_clipboard());
+        assert_eq!(
+            c.next_event().unwrap(),
+            ServerEvent::CutText("caf\u{e9} \u{1f600}\nline 2".into())
+        );
+        assert!(c.utf8_clipboard() && w.utf8_clipboard());
+        let (n, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            &ext_clipboard_caps_bytes()[4..],
+            &[&n.to_be_bytes()[..], &body].concat()[..]
+        );
+        let (_, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(body, (CLIP_REQUEST | CLIP_TEXT).to_be_bytes());
+
+        w.cut_text("na\u{ef}ve \u{20ac}\nz").unwrap();
+        let (n, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(n < 0);
+        assert_eq!(&body[..4], (CLIP_PROVIDE | CLIP_TEXT).to_be_bytes());
+        let mut plain = Vec::new();
+        flate2::read::ZlibDecoder::new(&body[4..])
+            .read_to_end(&mut plain)
+            .unwrap();
+        let len = u32::from_be_bytes(plain[..4].try_into().unwrap()) as usize;
+        assert_eq!(&plain[4..4 + len], "na\u{ef}ve \u{20ac}\r\nz\0".as_bytes());
+    }
+
+    #[test]
+    fn without_the_extended_clipboard_text_stays_latin1() {
+        let (tx, rx) = std::sync::mpsc::channel::<(i32, Vec<u8>)>();
+        let port = serve(2, 2, move |mut s| {
+            tx.send(read_cut_text(&mut s)).unwrap();
+        });
+        let c = connect(port);
+        let mut w = c.writer().unwrap();
+        assert!(!w.utf8_clipboard());
+        w.cut_text("a\u{e9}\u{20ac}").unwrap();
+        let (n, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((n, body), (3, vec![b'a', 0xe9, b'?']));
+    }
+
+    #[test]
+    fn the_window_asks_for_the_new_encodings() {
+        let bytes = set_encodings_bytes(&WINDOW_ENCODINGS);
+        let has = |e: i32| bytes.windows(4).any(|w| w == e.to_be_bytes());
+        assert!(has(ENCODING_CURSOR) && has(ENCODING_TIGHT));
+        assert!(bytes.windows(4).any(|w| w == [0xc0, 0xa1, 0xe5, 0xce]));
     }
 
     #[test]

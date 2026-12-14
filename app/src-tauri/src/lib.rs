@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use macos_emulator_core::spec::limits;
 use macos_emulator_core::{
-    Device, DeviceId, DeviceSpec, DeviceStore, DisplaySession, Emulator, RuntimeInfo, SnapshotInfo,
-    VERSION,
+    Device, DeviceId, DeviceSpec, DeviceStore, DisplaySession, Emulator, MacModel, MacosRelease,
+    RuntimeInfo, SnapshotInfo, VERSION,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -65,6 +65,10 @@ struct AppInfo {
     host_cpus: u32,
     /// The newest macOS major version this backend runs.
     max_macos_major: Option<u32>,
+    /// The macOS releases this backend installs, newest first.
+    macos_versions: Vec<MacosRelease>,
+    /// The Mac models this backend can present, the default first.
+    models: Vec<MacModel>,
     /// Why this host's backend cannot run, if it cannot.
     unavailable_reason: Option<&'static str>,
     default_spec: DeviceSpec,
@@ -84,6 +88,8 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> 
             .map(|n| n.get() as u32)
             .unwrap_or(1),
         max_macos_major: kind.max_macos_major(),
+        macos_versions: kind.macos_versions(),
+        models: kind.models(),
         unavailable_reason: kind.unavailable_reason(),
         default_spec: DeviceSpec::new("macOS", kind),
         limits: Limits {

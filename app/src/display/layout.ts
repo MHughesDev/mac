@@ -43,6 +43,29 @@ export function computeLayout(i: LayoutInput): Layout {
   };
 }
 
+export interface CursorPlacement {
+  /** The pointer's guest position, and the hot spot inside its image (guest pixels). */
+  x: number;
+  y: number;
+  hotX: number;
+  hotY: number;
+  w: number;
+  h: number;
+  /** CSS pixels per guest pixel. */
+  scale: number;
+}
+
+/** Where the guest's pointer image goes over the canvas, in CSS pixels from the canvas's top-left corner: the
+ * hot spot lands on the pointer. */
+export function cursorBox(c: CursorPlacement): { left: number; top: number; width: number; height: number } {
+  return {
+    left: (c.x - c.hotX) * c.scale,
+    top: (c.y - c.hotY) * c.scale,
+    width: c.w * c.scale,
+    height: c.h * c.scale,
+  };
+}
+
 export interface PointerInput {
   clientX: number;
   clientY: number;

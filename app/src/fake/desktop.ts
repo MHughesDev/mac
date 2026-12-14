@@ -1,3 +1,5 @@
+import { encodeCursor } from "../display/protocol";
+
 // A made-up macOS desktop, drawn on a canvas, for the fake core's screen. Not Apple artwork: gradients, rounded
 // rectangles and text, enough to see scaling, input and updates working.
 
@@ -106,20 +108,32 @@ export function drawDesktop(ctx: CanvasRenderingContext2D, s: GuestScreenState):
     ctx.fill();
   }
 
-  // The pointer.
-  const { x, y, buttons } = s.pointer;
-  ctx.fillStyle = buttons ? "#fde047" : "#fff";
+  // The pointer is not part of the picture: the guest sends its shape separately (the cursor pseudo-encoding),
+  // and the window draws it (`arrowCursor`).
+}
+
+/** The pointer's image as the cursor message carries it: a white arrow with a black edge, hot spot at its tip. */
+export function arrowCursor(): Uint8Array {
+  const w = 16;
+  const h = 24;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) return encodeCursor(0, 0, 0, 0, new Uint8ClampedArray(0));
+  ctx.fillStyle = "#fff";
   ctx.strokeStyle = "#000";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y + 18);
-  ctx.lineTo(x + 5, y + 14);
-  ctx.lineTo(x + 9, y + 22);
-  ctx.lineTo(x + 12, y + 20);
-  ctx.lineTo(x + 8, y + 13);
-  ctx.lineTo(x + 14, y + 13);
+  ctx.moveTo(1, 1);
+  ctx.lineTo(1, 19);
+  ctx.lineTo(6, 15);
+  ctx.lineTo(10, 23);
+  ctx.lineTo(13, 21);
+  ctx.lineTo(9, 14);
+  ctx.lineTo(15, 14);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  return encodeCursor(0, 0, w, h, ctx.getImageData(0, 0, w, h).data);
 }

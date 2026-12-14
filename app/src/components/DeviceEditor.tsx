@@ -1,15 +1,15 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { AppInfo, Device, DeviceSpec } from "../core";
 import {
   type DeviceForm,
   formFromSpec,
+  modelLabel,
   RESOLUTIONS,
   resolutionKey,
   setResolution,
   specFromForm,
   validateForm,
-  versionsUpTo,
 } from "../deviceForm";
 import { Badge, Button, Field, inputClass, Modal } from "./ui";
 
@@ -28,7 +28,7 @@ export function DeviceEditor({ info, device, onSubmit, onClose }: DeviceEditorPr
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
-  const versions = useMemo(() => versionsUpTo(info.max_macos_major), [info.max_macos_major]);
+  const versions = info.macos_versions;
   const errors = validateForm(form, { limits: info.limits, minDiskGiB: editing ? base.disk_gib : undefined });
   const invalid = Object.keys(errors).length > 0;
   const show = (k: keyof typeof errors) => (touched ? errors[k] : undefined);
@@ -86,6 +86,23 @@ export function DeviceEditor({ info, device, onSubmit, onClose }: DeviceEditorPr
             {(id) => <input id={id} className={inputClass} value={form.name} maxLength={l.name_max_chars * 2} onChange={(e) => set("name", e.target.value)} />}
           </Field>
         </div>
+
+        {info.models.length > 1 ? (
+          <div className="col-span-2">
+          <Field label="Mac model" hint="The Mac the guest believes it is running on.">
+            {(id) => (
+              <select id={id} className={inputClass} value={form.model} onChange={(e) => set("model", e.target.value)}>
+                {!info.models.some((m) => m.id === form.model) ? <option value={form.model}>{form.model}</option> : null}
+                {info.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {modelLabel(m.id, info.models)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          </div>
+        ) : null}
 
         {editing ? (
           <div className="col-span-2 text-sm text-zinc-400">
