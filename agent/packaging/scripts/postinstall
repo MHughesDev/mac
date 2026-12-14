@@ -1,0 +1,22 @@
+#!/bin/sh
+# Prepare the token directory and log directory, then load the daemon.
+# The token itself is provisioned by DeviceLab, not by this package.
+set -e
+LABEL=dev.devicelab.guest-agent
+PLIST="/Library/LaunchDaemons/$LABEL.plist"
+TOKEN_DIR="/Library/Application Support/DeviceLab"
+
+/bin/mkdir -p "$TOKEN_DIR" /Library/Logs/DeviceLab
+/usr/sbin/chown root:wheel "$TOKEN_DIR"
+/bin/chmod 0700 "$TOKEN_DIR"
+if [ -f "$TOKEN_DIR/guest-token" ]; then
+	/usr/sbin/chown root:wheel "$TOKEN_DIR/guest-token"
+	/bin/chmod 0600 "$TOKEN_DIR/guest-token"
+fi
+/usr/sbin/chown root:wheel "$PLIST"
+/bin/chmod 0644 "$PLIST"
+
+/bin/launchctl bootout "system/$LABEL" 2>/dev/null || true
+/bin/launchctl enable "system/$LABEL"
+/bin/launchctl bootstrap system "$PLIST"
+exit 0

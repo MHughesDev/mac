@@ -48,3 +48,13 @@ Run `python windows_smoke.py` after packaging for desktop window arrangement, te
 
 - For browser zoom, use a temporary profile at 1280 × 720. Select 200% under Chromium’s Appearance settings. At device scale 1 the page should now see a 640 × 360 CSS viewport and device pixel ratio 2. Try all five dock actions in light, dark and forced-color modes and use Escape after each. [Recorded results](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) cover Chromium on Linux.
 - For [recovery and downgrade](https://github.com/MHughesDev/mac/issues/3#issuecomment-7682636963), serve the legacy build from 16c1562 and the new build on distinct paths under one disposable origin. Restart the browser with the same temporary profile between builds. Verify the old build sees its original note, and the new build still has the recovered draft and both open tools.
+
+## macOS guest agent
+
+The guest agent in `agent/` has its own Swift tests (framing, `hello` and authentication, unknown and unserved methods, `health`, over a fake host on a Unix socket and loopback TCP). They need a Swift 5.9+ toolchain, not a Mac:
+
+```sh
+cd agent && swift build && swift test
+```
+
+The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener and the `.pkg` (`agent/packaging/build-pkg.sh`) need macOS; check them inside a DeviceLab macOS VM.

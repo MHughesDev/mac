@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stop a running agent before its files are replaced (upgrade).
+LABEL=dev.devicelab.guest-agent
+/bin/launchctl bootout "system/$LABEL" 2>/dev/null || true
+exit 0

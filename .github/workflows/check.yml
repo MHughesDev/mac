@@ -44,6 +44,18 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
           path: dist
+  agent:
+    # The macOS guest agent's library and tests build on Linux; only the vsock
+    # listener is macOS-only (see agent/README.md).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: swift:6.0-noble
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: swift build --package-path agent
+      - run: swift test --package-path agent
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: browser
