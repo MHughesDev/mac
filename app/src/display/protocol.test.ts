@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decode, encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED, toBytes } from "./protocol";
+import { decode, encodeCursor, encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED, toBytes } from "./protocol";
 
 describe("display protocol", () => {
   it("decodes the layout the Rust side writes", () => {
@@ -10,6 +10,16 @@ describe("display protocol", () => {
     expect(m?.kind === "frame" && [...m.rgba]).toEqual(Array(8).fill(9));
     expect(decode(new Uint8Array([3, 0xc3, 0xa9]))).toEqual({ kind: "clipboard", text: "é" });
     expect(decode(new Uint8Array([4, 98, 121, 101]))).toEqual({ kind: "closed", reason: "bye" });
+  });
+
+  it("decodes the cursor message the Rust side writes", () => {
+    // The same bytes src-tauri/src/display.rs asserts in its tests.
+    const m = decode(new Uint8Array([5, 0, 1, 0, 2, 0, 1, 0, 1, 9, 8, 7, 255]));
+    expect(m).toMatchObject({ kind: "cursor", hotX: 1, hotY: 2, w: 1, h: 1 });
+    expect(m?.kind === "cursor" && [...m.rgba]).toEqual([9, 8, 7, 255]);
+    // 0x0 hides the pointer.
+    expect(decode(encodeCursor(0, 0, 0, 0, new Uint8ClampedArray(0)))).toMatchObject({ kind: "cursor", w: 0, h: 0 });
+    expect(decode(new Uint8Array([5, 0, 0, 0, 0, 0, 2, 0, 2, 1, 2, 3]))).toBeNull(); // 2x2 needs 16 bytes
   });
 
   it("round-trips through the encoders", () => {

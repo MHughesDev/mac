@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeLayout, pointerToGuest, rfbButtons, wheelButton } from "./layout";
+import { computeLayout, cursorBox, pointerToGuest, rfbButtons, wheelButton } from "./layout";
 
 const base = { fbW: 1920, fbH: 1080, boxW: 960, boxH: 800, dpr: 1 };
 
@@ -68,5 +68,12 @@ describe("buttons", () => {
     expect(wheelButton(-120)).toBe(8);
     expect(wheelButton(120)).toBe(16);
     expect(wheelButton(0)).toBe(0);
+  });
+});
+
+describe("cursorBox", () => {
+  it("puts the hot spot on the pointer and scales with the screen", () => {
+    expect(cursorBox({ x: 100, y: 50, hotX: 4, hotY: 2, w: 16, h: 24, scale: 1 })).toEqual({ left: 96, top: 48, width: 16, height: 24 });
+    expect(cursorBox({ x: 100, y: 50, hotX: 4, hotY: 2, w: 16, h: 24, scale: 0.5 })).toEqual({ left: 48, top: 24, width: 8, height: 12 });
   });
 });

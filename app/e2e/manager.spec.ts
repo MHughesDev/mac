@@ -65,6 +65,40 @@ test.describe("the device manager", () => {
     expect(options.at(-1)).toBe("Use an existing disk image...");
   });
 
+  test("the version list and the Mac model come from the core", async ({ page }) => {
+    await manager(page);
+    await page.getByRole("button", { name: "Create device" }).click();
+    let dialog = page.getByRole("dialog", { name: "Create a device" });
+    expect(await dialog.getByLabel("Operating system").locator("option").allTextContents()).toEqual([
+      "macOS 26 Tahoe",
+      "macOS 15 Sequoia",
+      "macOS 14 Sonoma",
+      "macOS 13 Ventura",
+      "macOS 12 Monterey",
+      "Use an existing disk image...",
+    ]);
+    const model = dialog.getByLabel("Mac model");
+    await expect(model).toHaveValue("iMacPro1,1");
+    expect(await model.locator("option").count()).toBe(4);
+    await dialog.getByLabel("Name").fill("Pro box");
+    await model.selectOption("MacPro7,1");
+    await shot(page, "22-create-device-model");
+    await dialog.getByRole("button", { name: "Create device" }).click();
+    await expect(page.getByTestId("device-row-Pro box")).toBeVisible();
+    // The choice stuck: editing the device shows it.
+    await page.getByRole("button", { name: "Edit Pro box" }).click();
+    dialog = page.getByRole("dialog", { name: "Edit Pro box" });
+    await expect(dialog.getByLabel("Mac model")).toHaveValue("MacPro7,1");
+  });
+
+  test("a backend with one model and fewer releases offers no model choice", async ({ page }) => {
+    await manager(page, "scenario=one-model");
+    await page.getByRole("button", { name: "Create device" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create a device" });
+    await expect(dialog.getByLabel("Mac model")).toHaveCount(0);
+    expect((await dialog.getByLabel("Operating system").locator("option").allTextContents()).length).toBe(4);
+  });
+
   test("edits a stopped device but not a running one, and the disk never shrinks", async ({ page }) => {
     await manager(page);
     await expect(page.getByRole("button", { name: "Edit Sequoia dev" })).toBeDisabled();

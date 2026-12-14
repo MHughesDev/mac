@@ -1955,6 +1955,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "ctrlc",
+ "flate2",
  "jpeg-encoder",
  "jsonschema",
  "macos-emulator-core",

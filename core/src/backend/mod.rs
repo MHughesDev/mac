@@ -176,6 +176,33 @@ pub enum VmExit {
     Unknown,
 }
 
+/// A macOS release the install flow can offer.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MacosRelease {
+    /// The major version, as the spec's recovery image names it (`"15"`).
+    pub version: String,
+    /// The release's name (`"Sequoia"`).
+    pub name: String,
+}
+
+/// A Mac model a device can present to the guest.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MacModel {
+    /// The model identifier (`"iMacPro1,1"`).
+    pub id: String,
+    /// What the person sees.
+    pub name: String,
+}
+
+/// Every macOS release the product knows, newest first (major version, name).
+const MACOS_RELEASES: [(u32, &str); 5] = [
+    (26, "Tahoe"),
+    (15, "Sequoia"),
+    (14, "Sonoma"),
+    (13, "Ventura"),
+    (12, "Monterey"),
+];
+
 /// Which backend a device runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,6 +235,40 @@ impl BackendKind {
             BackendKind::Qemu => Some(26),
             BackendKind::Vz => None,
         }
+    }
+
+    /// The macOS releases this backend can install, newest first. QEMU stops at the Intel ceiling
+    /// ([`max_macos_major`](Self::max_macos_major)); the Virtualization framework runs every release listed.
+    pub fn macos_versions(self) -> Vec<MacosRelease> {
+        let max = self.max_macos_major();
+        MACOS_RELEASES
+            .iter()
+            .filter(|(major, _)| max.is_none_or(|m| *major <= m))
+            .map(|(major, name)| MacosRelease {
+                version: major.to_string(),
+                name: (*name).to_string(),
+            })
+            .collect()
+    }
+
+    /// The Mac models a device on this backend can present, the default first. A backend with one model has
+    /// nothing to choose.
+    pub fn models(self) -> Vec<MacModel> {
+        let list: &[(&str, &str)] = match self {
+            BackendKind::Qemu => &[
+                ("iMacPro1,1", "iMac Pro (2017)"),
+                ("MacPro7,1", "Mac Pro (2019)"),
+                ("iMac20,1", "iMac 27-inch (2020)"),
+                ("MacBookPro16,1", "MacBook Pro 16-inch (2019)"),
+            ],
+            BackendKind::Vz => &[("VirtualMac2,1", "Virtual Mac")],
+        };
+        list.iter()
+            .map(|(id, name)| MacModel {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+            })
+            .collect()
     }
 
     /// Why the backend cannot run on this host, or `None` when it can.
@@ -356,5 +417,22 @@ mod tests {
     fn qemu_stops_at_macos_26() {
         assert_eq!(BackendKind::Qemu.max_macos_major(), Some(26));
         assert_eq!(BackendKind::Vz.max_macos_major(), None);
+        let q: Vec<_> = BackendKind::Qemu
+            .macos_versions()
+            .into_iter()
+            .map(|v| v.version)
+            .collect();
+        assert_eq!(q, ["26", "15", "14", "13", "12"]);
+        assert_eq!(BackendKind::Vz.macos_versions().len(), 5);
+        let models = BackendKind::Qemu.models();
+        assert!(models.len() > 1);
+        assert_eq!(
+            models[0].id,
+            crate::DeviceModel::default_for(BackendKind::Qemu).0
+        );
+        assert_eq!(
+            BackendKind::Vz.models()[0].id,
+            crate::DeviceModel::default_for(BackendKind::Vz).0
+        );
     }
 }

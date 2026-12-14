@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DeviceSpec, Limits } from "./core";
-import { copyName, formFromSpec, formatMemory, setResolution, specFromForm, validateForm, versionLabel, versionsUpTo } from "./deviceForm";
+import type { DeviceSpec, Limits, MacModel, MacosRelease } from "./core";
+import { copyName, formFromSpec, formatMemory, setResolution, specFromForm, validateForm, modelLabel, versionLabel } from "./deviceForm";
 
 const limits: Limits = {
   name_max_chars: 64,
@@ -75,12 +75,22 @@ describe("the device form", () => {
     expect(validateForm({ ...f, diskGiB: 8 }, { limits, minDiskGiB: 32 }).disk).toContain("32");
   });
 
-  it("offers only the macOS versions the backend runs", () => {
-    expect(versionsUpTo(26).map((v) => v.version)).toEqual(["26", "15", "14", "13", "12"]);
-    expect(versionsUpTo(15).map((v) => v.version)).toEqual(["15", "14", "13", "12"]);
-    expect(versionsUpTo(null)).toHaveLength(5);
-    expect(versionLabel("15")).toBe("macOS 15 Sequoia");
-    expect(versionLabel("99")).toBe("macOS 99");
+  it("labels versions and models from the core's lists, and shows unlisted ones bare", () => {
+    const releases: MacosRelease[] = [
+      { version: "26", name: "Tahoe" },
+      { version: "15", name: "Sequoia" },
+    ];
+    const models: MacModel[] = [{ id: "iMacPro1,1", name: "iMac Pro (2017)" }];
+    expect(versionLabel("15", releases)).toBe("macOS 15 Sequoia");
+    expect(versionLabel("14", releases)).toBe("macOS 14");
+    expect(modelLabel("iMacPro1,1", models)).toBe("iMac Pro (2017) (iMacPro1,1)");
+    expect(modelLabel("Mac99,9", models)).toBe("Mac99,9");
+  });
+
+  it("carries the Mac model through the form", () => {
+    const f = formFromSpec(spec);
+    expect(f.model).toBe("iMacPro1,1");
+    expect(specFromForm({ ...f, model: "MacPro7,1" }, spec).model).toBe("MacPro7,1");
   });
 
   it("names copies and formats memory", () => {
