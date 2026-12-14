@@ -123,8 +123,9 @@ public final class AgentServer: @unchecked Sendable {
                     session.handle(line: line, respond: respond)
                 }
             } catch {
-                let tooLong = ProtocolError(.badParams, "request line exceeds \(framer.maxLineBytes) bytes")
-                _ = connection.sendAll(LineFramer.frame(Response.error(id: nil, tooLong)))
+                // Over 4 MiB: the guest cannot trust the framing after that, so it closes the connection without
+                // answering (guest-protocol.md, "Messages").
+                log("closing a connection: a request line exceeds \(framer.maxLineBytes) bytes")
                 return
             }
         }

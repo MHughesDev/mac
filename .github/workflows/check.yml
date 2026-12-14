@@ -79,5 +79,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # The vendored conformance vectors match their SHA256SUMS (offline; CI never fetches them).
+      - run: agent/scripts/fetch-conformance.sh --verify
       - run: swift build --package-path agent
       - run: swift test --package-path agent

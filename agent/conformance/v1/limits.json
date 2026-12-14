@@ -1,0 +1,324 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "limits",
+  "description": "Size limits: a message of 4 MiB is served; file chunks are at most 1 MiB of raw data.",
+  "vectors": [
+    {
+      "name": "message-of-4-mib-served",
+      "description": "A request of exactly 4 MiB (4,194,304 bytes, framing excluded) is read and served; the padding is a parameter the guest ignores.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{\"pad\":\""
+              },
+              {
+                "repeat": "a",
+                "count": 4194258
+              },
+              {
+                "text": "\"}}"
+              }
+            ],
+            "expect_size": 4194304
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "message-over-4-mib-closes",
+      "description": "Over vsock a request of 4 MiB and one byte gets no answer: the guest closes the connection.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{\"pad\":\""
+              },
+              {
+                "repeat": "a",
+                "count": 4194259
+              },
+              {
+                "text": "\"}}"
+              }
+            ],
+            "expect_size": 4194305
+          },
+          "expect": [],
+          "then_closed": true
+        }
+      ]
+    },
+    {
+      "name": "message-over-4-mib-413",
+      "description": "Over HTTP a body of 4 MiB and one byte gets status 413 (the body is not specified).",
+      "spec": "#ios-http-on-loopback",
+      "transport": "http",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{\"pad\":\""
+              },
+              {
+                "repeat": "a",
+                "count": 4194259
+              },
+              {
+                "text": "\"}}"
+              }
+            ],
+            "expect_size": 4194305
+          },
+          "expect": [
+            {
+              "status": 413
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-chunk-of-1-mib",
+      "description": "A push_file chunk of exactly 1 MiB of raw data is accepted.",
+      "spec": "#push_file-macos",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-1mib.bin",
+                "offset": 0,
+                "data_b64": {
+                  "$base64": {
+                    "byte": 0,
+                    "count": 1048576
+                  }
+                },
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 1048576
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-chunk-over-1-mib",
+      "description": "A push_file chunk of 1 MiB and one byte is refused with bad_params.",
+      "spec": "#push_file-macos",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-big.bin",
+                "offset": 0,
+                "data_b64": {
+                  "$base64": {
+                    "byte": 0,
+                    "count": 1048577
+                  }
+                },
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull-file-chunk-capped-at-1-mib",
+      "description": "pull_file caps a read at 1 MiB: asked for 2 MiB of a larger file it sends exactly 1 MiB, not an error.",
+      "spec": "#pull_file-macos",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file",
+          "pull_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull-big.bin",
+                "offset": 0,
+                "data_b64": {
+                  "$base64": {
+                    "byte": 0,
+                    "count": 1048576
+                  }
+                },
+                "final": false
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 1048576
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull-big.bin",
+                "offset": 1048576,
+                "data_b64": "AA==",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "size": 1048577
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "pull_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull-big.bin",
+                "offset": 0,
+                "length": 2097152
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "data_b64": {
+                    "$base64_len": {
+                      "min": 1048576,
+                      "max": 1048576
+                    }
+                  },
+                  "size": 1048577,
+                  "eof": false
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull-file-missing-file",
+      "description": "pull_file of a file that does not exist fails with failed.",
+      "spec": "#pull_file-macos",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "pull_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "pull_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-does-not-exist.bin",
+                "offset": 0,
+                "length": 16
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "failed",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

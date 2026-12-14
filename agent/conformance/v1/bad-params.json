@@ -1,0 +1,1387 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "bad-params",
+  "description": "bad_params for missing, mistyped or out-of-range parameters, per method family. Runs only where the guest lists the method.",
+  "vectors": [
+    {
+      "name": "exec-argv-missing",
+      "description": "exec without argv.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exec-argv-empty",
+      "description": "exec with an empty argv (at least one is required).",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {
+                "argv": []
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exec-argv-not-a-list",
+      "description": "exec with argv as a string, not a list.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {
+                "argv": "true"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exec-argv-not-strings",
+      "description": "exec with argv items that are not strings.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {
+                "argv": [
+                  1,
+                  2
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exec-env-not-object",
+      "description": "exec with env as a list, not an object of strings.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {
+                "argv": [
+                  "true"
+                ],
+                "env": [
+                  "A=1"
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exec-timeout-not-number",
+      "description": "exec with a timeout_s that is not a number.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "exec",
+              "params": {
+                "argv": [
+                  "true"
+                ],
+                "timeout_s": "soon"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-path-missing",
+      "description": "push_file without path.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "offset": 0,
+                "data_b64": "",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-offset-missing",
+      "description": "push_file without offset.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-bp.bin",
+                "data_b64": "",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-offset-not-integer",
+      "description": "push_file with a string offset.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-bp.bin",
+                "offset": "0",
+                "data_b64": "",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-offset-gap",
+      "description": "push_file at an offset where no previous chunk ended (none was sent).",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-gap.bin",
+                "offset": 5,
+                "data_b64": "aGk=",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-offset-mismatch",
+      "description": "push_file at an offset that is not where the previous chunk ended (it ended at 2).",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-mismatch.bin",
+                "offset": 0,
+                "data_b64": "aGk=",
+                "final": false
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 2
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-mismatch.bin",
+                "offset": 3,
+                "data_b64": "aGk=",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-file-data-not-base64",
+      "description": "push_file with data_b64 that is not base64.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-bp.bin",
+                "offset": 0,
+                "data_b64": "not base64!",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull-file-path-missing",
+      "description": "pull_file without path.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "pull_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "pull_file",
+              "params": {
+                "offset": 0,
+                "length": 16
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull-file-offset-negative",
+      "description": "pull_file with a negative offset.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "pull_file",
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull.bin",
+                "offset": 0,
+                "data_b64": "aGk=",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 2
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "pull_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull.bin",
+                "offset": -1,
+                "length": 16
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pull-file-length-not-integer",
+      "description": "pull_file with a string length.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "pull_file",
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull.bin",
+                "offset": 0,
+                "data_b64": "aGk=",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 2
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "pull_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-pull.bin",
+                "offset": 0,
+                "length": "all"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "install-app-path-missing",
+      "description": "install_app without path.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "install_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "install_app",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "install-app-wrong-file-type",
+      "description": "install_app of a file that is not a .app, .pkg or .dmg.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "install_app",
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-notes.txt",
+                "offset": 0,
+                "data_b64": "aGk=",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "size": 2
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "install_app",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-notes.txt"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "launch-app-bundle-id-missing",
+      "description": "launch_app without bundle_id.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "launch_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "launch_app",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "launch-app-bundle-id-not-string",
+      "description": "launch_app with a bundle_id that is not a string.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "launch_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "launch_app",
+              "params": {
+                "bundle_id": 5
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "launch-app-args-not-list",
+      "description": "launch_app with args that are not a list.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "launch_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "launch_app",
+              "params": {
+                "bundle_id": "com.example.DeviceLabConformance",
+                "args": "-x"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "terminate-app-bundle-id-missing",
+      "description": "terminate_app without bundle_id.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "terminate_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "terminate_app",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ui-tree-max-nodes-not-integer",
+      "description": "ui_tree with a max_nodes that is not a number.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "ui_tree"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "ui_tree",
+              "params": {
+                "max_nodes": "ten"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-url-missing",
+      "description": "open_url without url.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "open_url",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-url-not-string",
+      "description": "open_url with a url that is not a string.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "open_url",
+              "params": {
+                "url": 5
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "clipboard-set-text-missing",
+      "description": "clipboard_set without text.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "clipboard_set"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "clipboard_set",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "clipboard-set-text-not-string",
+      "description": "clipboard_set with text that is not a string.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "clipboard_set"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "clipboard_set",
+              "params": {
+                "text": 5
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-display-size-width-missing",
+      "description": "set_display_size without width.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "set_display_size"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "set_display_size",
+              "params": {
+                "height": 800
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-display-size-height-not-number",
+      "description": "set_display_size with a height that is not a number.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "set_display_size"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "set_display_size",
+              "params": {
+                "width": 1280,
+                "height": "tall"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tap-x-missing",
+      "description": "tap without x.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "tap"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "tap",
+              "params": {
+                "y": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tap-y-not-number",
+      "description": "tap with a y that is not a number.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "tap"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "tap",
+              "params": {
+                "x": 1,
+                "y": "top"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "type-text-text-missing",
+      "description": "type_text without text.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "type_text"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "type_text",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "swipe-y2-missing",
+      "description": "swipe without y2.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "swipe"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "swipe",
+              "params": {
+                "x1": 1,
+                "y1": 1,
+                "x2": 2
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "alerts-action-missing",
+      "description": "alerts without action.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "alerts"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "alerts",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "alerts-action-unknown",
+      "description": "alerts with an action other than list, accept or dismiss.",
+      "spec": "#methods",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "alerts"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 9,
+              "method": "alerts",
+              "params": {
+                "action": "explode"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 9,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

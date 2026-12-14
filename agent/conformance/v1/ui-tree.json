@@ -1,0 +1,96 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "ui-tree",
+  "description": "ui_tree answers in the unified UI tree shape.",
+  "vectors": [
+    {
+      "name": "ui-tree-shape",
+      "description": "ui_tree with no parameters (every parameter is optional) answers a unified tree: the schema, and root and children naming nodes.",
+      "spec": "#ui_tree",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "ui_tree"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "ui_tree",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "$all_of": [
+                    {
+                      "$schema": "schemas/ui_tree.schema.json"
+                    },
+                    {
+                      "$check": "ui_tree_refs"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ui-tree-max-nodes",
+      "description": "With max_nodes 1 the guest stops early and still answers a valid tree of at most one node.",
+      "spec": "#ui_tree",
+      "transport": "both",
+      "requires": {
+        "capabilities": [
+          "ui_tree"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "ui_tree",
+              "params": {
+                "max_nodes": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "$all_of": [
+                    {
+                      "$schema": "schemas/ui_tree.schema.json"
+                    },
+                    {
+                      "$check": "ui_tree_refs"
+                    },
+                    {
+                      "nodes": {
+                        "$len": {
+                          "max": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
