@@ -1,11 +1,18 @@
 //! What this emulator can make (`hello`: images, models, limits) and the checks of a device's resources.
 //!
 //! The numbers come from the core's spec validation ([`macos_emulator_core::spec::limits`]), so the protocol and the
-//! window accept the same devices. The host's CPU count caps `cpus`: the QEMU backend never gives a VM more CPUs
+//! window accept the same devices. The host's CPU count caps `cpus`: neither backend ever gives a VM more CPUs
 //! than the host has, and "the most the emulator can give one device" must be true.
+//!
+//! Each backend has its own catalog: QEMU runs x86_64 macOS up to 26; the Virtualization framework runs arm64 macOS of
+//! any version, from the newest Apple offers (`macos-latest`) or from restore images (IPSW files) the person put in
+//! the data directory's `ipsw` folder, one image per file (`macos-15.2`).
 
+use std::path::PathBuf;
+
+use macos_emulator_core::backend::vz::ipsw;
 use macos_emulator_core::spec::limits;
-use macos_emulator_core::{DeviceModel, ImageRef};
+use macos_emulator_core::{BackendKind, DeviceModel, ImageRef};
 use serde_json::{json, Value};
 
 use super::wire::{as_int, PResult, ProtoError};
@@ -38,6 +45,10 @@ pub struct Model {
 pub struct Catalog {
     pub images: Vec<Image>,
     pub models: Vec<Model>,
+    /// The folder of restore images whose files are images too (Virtualization backend).
+    pub ipsw_dir: Option<PathBuf>,
+    /// The architecture of the guests, as `hello` says it.
+    pub arch: &'static str,
 }
 
 /// A range the spec bounds: `{min, max, default}`.
@@ -83,11 +94,81 @@ impl Catalog {
                 identifier: DeviceModel("iMacPro1,1".into()),
                 display: (1920, 1080, 1),
             }],
+            ipsw_dir: None,
+            arch: "x86_64",
         }
     }
 
-    pub fn image(&self, id: &str) -> Option<&Image> {
-        self.images.iter().find(|i| i.id == id)
+    /// What the Virtualization framework can run: the newest macOS this Mac supports, and whichever restore images
+    /// are in `ipsw_dir`.
+    pub fn macos_vz(ipsw_dir: PathBuf) -> Self {
+        Catalog {
+            images: vec![Image {
+                id: "macos-latest".into(),
+                name: "macOS (the newest this Mac supports)".into(),
+                version: ipsw::LATEST.into(),
+                source: ImageRef::Recovery {
+                    version: ipsw::LATEST.into(),
+                },
+            }],
+            models: vec![Model {
+                id: "mac-vz".into(),
+                name: "Mac (Virtualization)".into(),
+                identifier: DeviceModel("VirtualMac2,1".into()),
+                display: (1920, 1080, 1),
+            }],
+            ipsw_dir: Some(ipsw_dir),
+            arch: "arm64",
+        }
+    }
+
+    /// The catalog of `backend`; `data_dir` is where the Virtualization backend keeps restore images.
+    pub fn for_backend(backend: BackendKind, data_dir: &std::path::Path) -> Self {
+        match backend {
+            BackendKind::Qemu => Self::macos_qemu(),
+            BackendKind::Vz => Self::macos_vz(
+                std::env::var_os(macos_emulator_core::backend::vz::config::IPSW_DIR_ENV)
+                    .filter(|v| !v.is_empty())
+                    .map_or_else(|| data_dir.join("ipsw"), PathBuf::from),
+            ),
+        }
+    }
+
+    /// Every image on offer now: the fixed ones, then one per restore image on disk (a file dropped into the folder
+    /// is on offer at the next `hello`).
+    pub fn all_images(&self) -> Vec<Image> {
+        let mut out = self.images.clone();
+        if let Some(dir) = &self.ipsw_dir {
+            for f in ipsw::scan(dir) {
+                let id = ipsw::image_id(&f.version);
+                if out.iter().any(|i| i.id == id) {
+                    continue;
+                }
+                out.push(Image {
+                    id,
+                    name: format!("macOS {}", f.version),
+                    version: f.version.clone(),
+                    source: ImageRef::Recovery { version: f.version },
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether making a device from `image` needs no download: its restore image is on disk already.
+    pub fn is_ready(&self, image: &Image) -> bool {
+        let Some(dir) = &self.ipsw_dir else {
+            return false;
+        };
+        let ImageRef::Recovery { version } = &image.source else {
+            return false;
+        };
+        let local = ipsw::scan(dir);
+        version != ipsw::LATEST && ipsw::find(&local, version).is_some()
+    }
+
+    pub fn image(&self, id: &str) -> Option<Image> {
+        self.all_images().into_iter().find(|i| i.id == id)
     }
 
     pub fn model(&self, id: &str) -> Option<&Model> {
@@ -96,6 +177,20 @@ impl Catalog {
 }
 
 impl Limits {
+    /// The limits of `backend` on a host with `host_cpus` CPUs.
+    pub fn for_backend(backend: BackendKind, host_cpus: u32) -> Self {
+        let mut l = Self::for_host(host_cpus);
+        if backend == BackendKind::Vz {
+            // macOS on the Virtualization framework wants 4 GiB and a disk of 64 GiB, and its display has these bounds
+            // (the core's own are 640 to 8192 each way, so the height keeps the core's floor).
+            l.memory_mb.min = 4096;
+            l.disk_gb.min = 64;
+            l.width = (800, 6144);
+            l.height = (limits::DISPLAY_MIN, 3456);
+        }
+        l
+    }
+
     /// The limits on a host with `host_cpus` CPUs.
     pub fn for_host(host_cpus: u32) -> Self {
         let cpus_max = u64::from(host_cpus.clamp(limits::CPUS_MIN, limits::CPUS_MAX));
@@ -277,5 +372,32 @@ mod tests {
         assert_eq!(c.images[0].id, "macos-26");
         assert!(c.image("macos-15").is_some() && c.image("macos-9").is_none());
         assert_eq!(c.model("mac-q35").unwrap().identifier.0, "iMacPro1,1");
+        assert_eq!(c.arch, "x86_64");
+    }
+
+    #[test]
+    fn the_virtualization_catalog_offers_the_latest_and_every_restore_image_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Catalog::macos_vz(tmp.path().to_path_buf());
+        assert_eq!(c.arch, "arm64");
+        assert_eq!(
+            c.all_images().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["macos-latest"]
+        );
+        assert!(c.image("macos-15.2").is_none());
+        std::fs::write(tmp.path().join("UniversalMac_15.2_24C101_Restore.ipsw"), b"x").unwrap();
+        std::fs::write(tmp.path().join("UniversalMac_26.1_25B78_Restore.ipsw"), b"x").unwrap();
+        let ids: Vec<String> = c.all_images().into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, ["macos-latest", "macos-26.1", "macos-15.2"]);
+        let img = c.image("macos-15.2").unwrap();
+        assert_eq!(
+            img.source,
+            ImageRef::Recovery {
+                version: "15.2".into()
+            }
+        );
+        assert!(c.is_ready(&img) && !c.is_ready(&c.image("macos-latest").unwrap()));
+        let l = Limits::for_backend(BackendKind::Vz, 8);
+        assert_eq!((l.memory_mb.min, l.disk_gb.min, l.width.0), (4096, 64, 800));
     }
 }

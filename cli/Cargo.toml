@@ -28,6 +28,8 @@ ctrlc = { version = "3", features = ["termination"] }
 tempfile.workspace = true
 base64 = "0.22"
 jsonschema = { version = "0.30", default-features = false }
+tungstenite = "0.30.0"
+jpeg-encoder = "0.6.1"
 
 [[test]]
 name = "conformance"
