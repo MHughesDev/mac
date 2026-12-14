@@ -415,6 +415,36 @@
       ]
     },
     {
+      "name": "params-null",
+      "description": "params: null is present and not an object: bad_params with the request's id (null is not the same as absent).",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": null
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "method-missing",
       "description": "A request with an integer id but no method gets unknown_method with that id (never id null).",
       "spec": "#messages",
