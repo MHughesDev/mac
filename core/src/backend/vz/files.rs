@@ -167,8 +167,11 @@ pub fn save_snapshot(
             run,
         };
         let path = tmp.join(META);
-        fs::write(&path, serde_json::to_vec_pretty(&meta).expect("meta serializes"))
-            .map_err(|e| Error::io(&path, e))?;
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&meta).expect("meta serializes"),
+        )
+        .map_err(|e| Error::io(&path, e))?;
         let target = root.join(name);
         remove_dir(&target)?;
         fs::rename(&tmp, &target).map_err(|e| Error::io(&target, e))

@@ -59,28 +59,26 @@ pub fn scan(dir: &Path) -> Vec<Ipsw> {
             })
         })
         .collect();
-    out.sort_by(|a, b| key(&b.version).cmp(&key(&a.version)).then(a.path.cmp(&b.path)));
+    out.sort_by(|a, b| {
+        key(&b.version)
+            .cmp(&key(&a.version))
+            .then(a.path.cmp(&b.path))
+    });
     out.dedup_by(|a, b| a.version == b.version);
     out
 }
 
 fn key(version: &str) -> Vec<u32> {
-    version
-        .split('.')
-        .map(|p| p.parse().unwrap_or(0))
-        .collect()
+    version.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
 /// The image for `version` (`15.2`; or `15`, which matches the newest 15.x).
 pub fn find<'a>(images: &'a [Ipsw], version: &str) -> Option<&'a Ipsw> {
-    images
-        .iter()
-        .find(|i| i.version == version)
-        .or_else(|| {
-            images
-                .iter()
-                .find(|i| i.version.split('.').next() == Some(version))
-        })
+    images.iter().find(|i| i.version == version).or_else(|| {
+        images
+            .iter()
+            .find(|i| i.version.split('.').next() == Some(version))
+    })
 }
 
 /// The protocol image id of a version: `macos-15.2`.
@@ -138,7 +136,9 @@ mod tests {
     #[test]
     fn a_download_keeps_the_name_in_its_url() {
         assert_eq!(
-            name_from_url("https://updates.cdn-apple.com/x/UniversalMac_15.2_24C101_Restore.ipsw?a=b"),
+            name_from_url(
+                "https://updates.cdn-apple.com/x/UniversalMac_15.2_24C101_Restore.ipsw?a=b"
+            ),
             Some("UniversalMac_15.2_24C101_Restore.ipsw".into())
         );
         assert_eq!(name_from_url("https://example.com/download"), None);

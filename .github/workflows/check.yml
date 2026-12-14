@@ -112,3 +112,25 @@ jobs:
       - run: agent/scripts/fetch-conformance.sh --verify
       - run: swift build --package-path agent
       - run: swift test --package-path agent
+  vz-helper:
+    # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS: compile it
+    # with the real SDK, sign it ad hoc with the virtualization entitlement and run its offline commands. The VM
+    # itself needs an Apple-silicon host with a restore image, which hosted runners cannot give.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build -c release --package-path vz-helper
+      - name: Sign with the virtualization entitlement (ad hoc)
+        run: |
+          bin="$(swift build -c release --package-path vz-helper --show-bin-path)/vz-helper"
+          codesign --force -s - --entitlements vz-helper/vz-helper.entitlements "$bin"
+          codesign -d --entitlements - "$bin"
+      - name: Offline commands answer
+        run: |
+          bin="$(swift build -c release --package-path vz-helper --show-bin-path)/vz-helper"
+          "$bin" --version
+          "$bin" probe

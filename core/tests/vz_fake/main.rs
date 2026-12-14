@@ -36,13 +36,31 @@ fn main() {
     type Test = (&'static str, fn());
     let tests: &[Test] = &[
         ("install_and_full_lifecycle", install_and_full_lifecycle),
-        ("the_latest_macos_is_downloaded_once", the_latest_macos_is_downloaded_once),
-        ("input_reaches_the_helper_as_key_codes", input_reaches_the_helper_as_key_codes),
+        (
+            "the_latest_macos_is_downloaded_once",
+            the_latest_macos_is_downloaded_once,
+        ),
+        (
+            "input_reaches_the_helper_as_key_codes",
+            input_reaches_the_helper_as_key_codes,
+        ),
         ("snapshots_live_and_stopped", snapshots_live_and_stopped),
-        ("reset_returns_to_the_baseline", reset_returns_to_the_baseline),
-        ("without_memory_saving_a_running_snapshot_is_refused", without_memory_saving_a_running_snapshot_is_refused),
-        ("a_graceful_stop_escalates_to_a_force_stop", a_graceful_stop_escalates_to_a_force_stop),
-        ("a_guest_that_shuts_down_is_noticed", a_guest_that_shuts_down_is_noticed),
+        (
+            "reset_returns_to_the_baseline",
+            reset_returns_to_the_baseline,
+        ),
+        (
+            "without_memory_saving_a_running_snapshot_is_refused",
+            without_memory_saving_a_running_snapshot_is_refused,
+        ),
+        (
+            "a_graceful_stop_escalates_to_a_force_stop",
+            a_graceful_stop_escalates_to_a_force_stop,
+        ),
+        (
+            "a_guest_that_shuts_down_is_noticed",
+            a_guest_that_shuts_down_is_noticed,
+        ),
         ("failures_name_the_helper", failures_name_the_helper),
         ("check_says_what_is_missing", check_says_what_is_missing),
     ];
@@ -89,7 +107,11 @@ fn fake_helper_path() -> &'static Path {
     static DIR: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
     &DIR.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
-        let name = if cfg!(windows) { "vz-helper.exe" } else { "vz-helper" };
+        let name = if cfg!(windows) {
+            "vz-helper.exe"
+        } else {
+            "vz-helper"
+        };
         let path = dir.path().join(name);
         std::fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
         (dir, path)
@@ -162,12 +184,18 @@ impl Harness {
     fn installed(&self) -> Device {
         std::fs::create_dir_all(self.tmp.path().join("ipsw")).unwrap();
         std::fs::write(
-            self.tmp.path().join("ipsw/UniversalMac_15.2_24C101_Restore.ipsw"),
+            self.tmp
+                .path()
+                .join("ipsw/UniversalMac_15.2_24C101_Restore.ipsw"),
             b"ipsw",
         )
         .unwrap();
         let d = self.emu.create(spec("15.2")).unwrap();
-        std::fs::write(self.dir(&d).join("guest-token"), "test-guest-token-0123456789").unwrap();
+        std::fs::write(
+            self.dir(&d).join("guest-token"),
+            "test-guest-token-0123456789",
+        )
+        .unwrap();
         self.emu.install(&d.id, &|_, _| {}).unwrap();
         d
     }
@@ -214,14 +242,30 @@ fn install_and_full_lifecycle() {
     let d = tmp.installed();
     let dir = tmp.dir(&d);
     assert!(dir.join("Disk.img").is_file() && dir.join("HardwareModel").is_file());
-    let names: Vec<_> = tmp.emu.snapshots(&d.id).unwrap().into_iter().map(|s| s.name).collect();
+    let names: Vec<_> = tmp
+        .emu
+        .snapshots(&d.id)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
     assert_eq!(names, [INSTALLED_SNAPSHOT]);
 
     assert_eq!(tmp.emu.start(&d.id).unwrap().state, DeviceState::Running);
-    let rt = tmp.emu.runtime(&d.id).unwrap().expect("a running device has a runtime");
+    let rt = tmp
+        .emu
+        .runtime(&d.id)
+        .unwrap()
+        .expect("a running device has a runtime");
     assert_eq!(rt.accelerator, "vz");
-    assert!(rt.vnc.is_none(), "the Virtualization framework has no RFB screen");
-    assert_eq!((rt.applied.cpus, rt.applied.memory_mib, rt.applied.disk_gib), (1, 8192, 80));
+    assert!(
+        rt.vnc.is_none(),
+        "the Virtualization framework has no RFB screen"
+    );
+    assert_eq!(
+        (rt.applied.cpus, rt.applied.memory_mib, rt.applied.disk_gib),
+        (1, 8192, 80)
+    );
     assert!(rt.pid.is_some());
     // The guest channel is the helper's loopback port, with the agent behind it.
     let channel = rt.guest_channel.expect("a guest channel");
@@ -229,7 +273,9 @@ fn install_and_full_lifecycle() {
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     writeln!(c, r#"{{"id":1,"method":"hello","params":{{"protocol":"devicelab-guest/1","token":"test-guest-token-0123456789"}}}}"#).unwrap();
     let mut line = String::new();
-    BufReader::new(c.try_clone().unwrap()).read_line(&mut line).unwrap();
+    BufReader::new(c.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
     assert!(line.contains("devicelab-guest/1"), "{line}");
 
     // The screen: pictures over a loopback WebSocket with its own token.
@@ -247,23 +293,39 @@ fn install_and_full_lifecycle() {
         }
         let s = TcpStream::connect(("127.0.0.1", ep.port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        tungstenite::client(req, s).map(|(w, _)| w)
+        tungstenite::client(req, s)
+            .map(|(w, _)| w)
+            .map_err(|e| e.to_string())
     };
     assert!(ws_connect(None).is_err());
     let mut ws = ws_connect(Some(&ep.token)).unwrap_or_else(|e| panic!("{e}"));
-    let Message::Text(head) = ws.read().unwrap() else { panic!("header first") };
+    let Message::Text(head) = ws.read().unwrap() else {
+        panic!("header first")
+    };
     let head: Value = serde_json::from_str(head.as_str()).unwrap();
-    assert_eq!((head["width"].clone(), head["height"].clone()), (800.into(), 640.into()));
-    let Message::Binary(pic) = ws.read().unwrap() else { panic!("a picture") };
+    assert_eq!(
+        (head["width"].clone(), head["height"].clone()),
+        (800.into(), 640.into())
+    );
+    let Message::Binary(pic) = ws.read().unwrap() else {
+        panic!("a picture")
+    };
     assert_eq!(jpeg_size(&pic), (800, 640));
     // The window's seam gets the same pictures.
-    let sub = tmp.emu.subscribe_frames(&d.id).unwrap().expect("a subscription");
+    let sub = tmp
+        .emu
+        .subscribe_frames(&d.id)
+        .unwrap()
+        .expect("a subscription");
     let f = sub.frames.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!((f.width, f.height), (800, 640));
     assert_eq!(tmp.emu.screen_size(&d.id).unwrap(), Some((800, 640)));
 
     // Live display change: the next pictures have the new size, and a size message announces it.
-    assert_eq!(tmp.emu.set_display_live(&d.id, 1024, 768).unwrap(), (1024, 768));
+    assert_eq!(
+        tmp.emu.set_display_live(&d.id, 1024, 768).unwrap(),
+        (1024, 768)
+    );
     let mut saw = false;
     for _ in 0..200 {
         match ws.read().unwrap() {
@@ -282,11 +344,14 @@ fn install_and_full_lifecycle() {
     assert_eq!(tmp.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
     assert_eq!(tmp.emu.runtime(&d.id).unwrap(), None);
     assert!(tmp.emu.frames(&d.id).unwrap().is_none());
-    assert!(TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], ep.port)),
-        Duration::from_millis(300)
-    )
-    .is_err(), "the frames socket closed with the device");
+    assert!(
+        TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], ep.port)),
+            Duration::from_millis(300)
+        )
+        .is_err(),
+        "the frames socket closed with the device"
+    );
 
     tmp.emu.delete(&d.id).unwrap();
     assert!(!dir.join("Disk.img").exists());
@@ -298,29 +363,55 @@ fn the_latest_macos_is_downloaded_once() {
     let d = h.emu.create(spec("latest")).unwrap();
     let seen = Mutex::new(Vec::<(String, Option<f64>)>::new());
     h.emu
-        .install(&d.id, &|stage, f| seen.lock().unwrap().push((stage.to_string(), f)))
+        .install(&d.id, &|stage, f| {
+            seen.lock().unwrap().push((stage.to_string(), f))
+        })
         .unwrap();
     let seen = seen.into_inner().unwrap();
     let stages: Vec<&str> = seen.iter().map(|s| s.0.as_str()).collect();
-    for want in ["finding the newest macOS", "downloading macOS", "installing macOS"] {
+    for want in [
+        "finding the newest macOS",
+        "downloading macOS",
+        "installing macOS",
+    ] {
         assert!(stages.contains(&want), "{want} in {stages:?}");
     }
-    assert!(seen.iter().any(|(s, f)| s == "installing macOS" && *f == Some(0.5)), "{seen:?}");
-    let file = h.tmp.path().join("ipsw/UniversalMac_99.0_99A1_Restore.ipsw");
+    assert!(
+        seen.iter()
+            .any(|(s, f)| s == "installing macOS" && *f == Some(0.5)),
+        "{seen:?}"
+    );
+    let file = h
+        .tmp
+        .path()
+        .join("ipsw/UniversalMac_99.0_99A1_Restore.ipsw");
     assert!(file.is_file(), "the image is kept for the next device");
-    assert!(!h.tmp.path().join("ipsw/UniversalMac_99.0_99A1_Restore.ipsw.part").exists());
+    assert!(!h
+        .tmp
+        .path()
+        .join("ipsw/UniversalMac_99.0_99A1_Restore.ipsw.part")
+        .exists());
 
     // A second device finds it and downloads nothing.
     let d2 = h.emu.create(spec("latest")).unwrap();
     let seen2 = Mutex::new(Vec::<String>::new());
     h.emu
-        .install(&d2.id, &|stage, _| seen2.lock().unwrap().push(stage.to_string()))
+        .install(&d2.id, &|stage, _| {
+            seen2.lock().unwrap().push(stage.to_string())
+        })
         .unwrap();
-    assert!(!seen2.into_inner().unwrap().iter().any(|s| s == "downloading macOS"));
+    assert!(!seen2
+        .into_inner()
+        .unwrap()
+        .iter()
+        .any(|s| s == "downloading macOS"));
     // An image nobody has is refused with a sentence that names the folder.
     let d3 = h.emu.create(spec("13.6")).unwrap();
     let err = h.emu.install(&d3.id, &|_, _| {}).unwrap_err().to_string();
-    assert!(err.contains("no restore image for macOS 13.6") && err.contains("ipsw"), "{err}");
+    assert!(
+        err.contains("no restore image for macOS 13.6") && err.contains("ipsw"),
+        "{err}"
+    );
 }
 
 fn input_reaches_the_helper_as_key_codes() {
@@ -336,8 +427,12 @@ fn input_reaches_the_helper_as_key_codes() {
         dy: 0,
         modifiers: vec![],
     };
-    h.emu.send_input(&d.id, &ptr(PointerAction::Click, 10, 20)).unwrap();
-    h.emu.send_input(&d.id, &ptr(PointerAction::DoubleClick, 5, 6)).unwrap();
+    h.emu
+        .send_input(&d.id, &ptr(PointerAction::Click, 10, 20))
+        .unwrap();
+    h.emu
+        .send_input(&d.id, &ptr(PointerAction::DoubleClick, 5, 6))
+        .unwrap();
     h.emu
         .send_input(
             &d.id,
@@ -352,7 +447,9 @@ fn input_reaches_the_helper_as_key_codes() {
             },
         )
         .unwrap();
-    h.emu.send_input(&d.id, &InputEvent::Text("Hi!".into())).unwrap();
+    h.emu
+        .send_input(&d.id, &InputEvent::Text("Hi!".into()))
+        .unwrap();
     h.emu
         .send_input(
             &d.id,
@@ -364,18 +461,31 @@ fn input_reaches_the_helper_as_key_codes() {
         )
         .unwrap();
     let log = h.helper_log(&d).join("\n");
-    assert!(log.contains(r#""action":"down""#) && log.contains(r#""clicks":2"#), "{log}");
-    assert!(log.contains(r#""cmd":"scroll""#) && log.contains(r#""dy":3"#), "{log}");
+    assert!(
+        log.contains(r#""action":"down""#) && log.contains(r#""clicks":2"#),
+        "{log}"
+    );
+    assert!(
+        log.contains(r#""cmd":"scroll""#) && log.contains(r#""dy":3"#),
+        "{log}"
+    );
     // "Hi!" = shift+h, i, shift+1 (key codes 4, 34, 18), then Command+C = 55 down, 8 down, 8 up, 55 up.
-    assert!(log.contains("[56,true,\"\"],[4,true,\"H\"],[4,false,\"H\"],[56,false,\"\"],[34,true,\"i\"]"), "{log}");
-    assert!(log.contains("[55,true,\"\"],[8,true,\"c\"],[8,false,\"c\"],[55,false,\"\"]"), "{log}");
-    // A character with no key on a US keyboard is refused, not mistyped.
-    let err = h
-        .emu
-        .send_input(&d.id, &InputEvent::Text("é".into()))
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("cannot be typed"), "{err}");
+    assert!(
+        log.contains(
+            "[56,true,\"\"],[4,true,\"H\"],[4,false,\"H\"],[56,false,\"\"],[34,true,\"i\"]"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("[55,true,\"\"],[8,true,\"c\"],[8,false,\"c\"],[55,false,\"\"]"),
+        "{log}"
+    );
+    // A character with no key on a US keyboard goes as a characters-only stroke (code 65535).
+    h.emu
+        .send_input(&d.id, &InputEvent::Text("\u{e9}".into()))
+        .unwrap();
+    let log = std::fs::read_to_string(h.dir(&d).join("fake-vz.log")).unwrap();
+    assert!(log.contains("[65535,true,\"\u{e9}\"]"), "{log}");
 }
 
 fn snapshots_live_and_stopped() {
@@ -391,22 +501,45 @@ fn snapshots_live_and_stopped() {
     std::fs::write(dir.join("Disk.img"), b"after boot").unwrap();
     h.emu.snapshot(&d.id, "live").unwrap();
     let log = h.helper_log(&d);
-    let at = |w: &str| log.iter().position(|l| l == w).unwrap_or_else(|| panic!("{w} in {log:?}"));
-    assert!(at("pause") < at("save_state") && at("save_state") < at("resume"), "{log:?}");
-    let live = h.emu.snapshots(&d.id).unwrap().into_iter().find(|s| s.name == "live").unwrap();
+    let at = |w: &str| {
+        log.iter()
+            .position(|l| l == w)
+            .unwrap_or_else(|| panic!("{w} in {log:?}"))
+    };
+    assert!(
+        at("pause") < at("save_state") && at("save_state") < at("resume"),
+        "{log:?}"
+    );
+    let live = h
+        .emu
+        .snapshots(&d.id)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.name == "live")
+        .unwrap();
     assert!(live.includes_memory);
     assert_eq!(h.emu.get(&d.id).unwrap().state, DeviceState::Running);
 
     // A snapshot made while stopped cannot be restored into a running VM; a live one can, and keeps the process.
-    let err = h.emu.restore_snapshot(&d.id, "off").unwrap_err().to_string();
+    let err = h
+        .emu
+        .restore_snapshot(&d.id, "off")
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("taken while stopped"), "{err}");
     let rt = h.emu.runtime(&d.id).unwrap().unwrap();
     std::fs::write(dir.join("Disk.img"), b"scribbled").unwrap();
     h.emu.restore_snapshot(&d.id, "live").unwrap();
     assert_eq!(std::fs::read(dir.join("Disk.img")).unwrap(), b"after boot");
     assert_eq!(h.emu.runtime(&d.id).unwrap().unwrap().pid, rt.pid);
-    assert_eq!(h.emu.runtime(&d.id).unwrap().unwrap().guest_channel, rt.guest_channel);
-    assert!(h.helper_log(&d).iter().any(|l| l.starts_with("boot restore state of")));
+    assert_eq!(
+        h.emu.runtime(&d.id).unwrap().unwrap().guest_channel,
+        rt.guest_channel
+    );
+    assert!(h
+        .helper_log(&d)
+        .iter()
+        .any(|l| l.starts_with("boot restore state of")));
 
     h.emu.stop(&d.id).unwrap();
     h.emu.restore_snapshot(&d.id, "off").unwrap();
@@ -441,7 +574,11 @@ fn reset_returns_to_the_baseline() {
     std::fs::write(dir.join("Disk.img"), b"messed up again").unwrap();
     h.emu.reset(&d.id).unwrap();
     assert_eq!(std::fs::read(dir.join("Disk.img")).unwrap(), b"set up");
-    assert_eq!(h.emu.runtime(&d.id).unwrap().unwrap().pid, before.pid, "the same helper");
+    assert_eq!(
+        h.emu.runtime(&d.id).unwrap().unwrap().pid,
+        before.pid,
+        "the same helper"
+    );
 }
 
 fn without_memory_saving_a_running_snapshot_is_refused() {
@@ -454,7 +591,10 @@ fn without_memory_saving_a_running_snapshot_is_refused() {
     assert!(err.contains("cannot save a running VM's memory"), "{err}");
     assert_eq!(h.emu.get(&d.id).unwrap().state, DeviceState::Running);
     let rt = h.emu.runtime(&d.id).unwrap().unwrap();
-    assert!(rt.notes.iter().any(|n| n.contains("snapshots need the device stopped")));
+    assert!(rt
+        .notes
+        .iter()
+        .any(|n| n.contains("snapshots need the device stopped")));
     h.emu.stop(&d.id).unwrap();
     h.emu.snapshot(&d.id, "x").unwrap();
 }
@@ -474,7 +614,10 @@ fn a_graceful_stop_escalates_to_a_force_stop() {
             },
         )
         .unwrap();
-    assert!(t.elapsed() >= Duration::from_millis(400), "it waited for the guest first");
+    assert!(
+        t.elapsed() >= Duration::from_millis(400),
+        "it waited for the guest first"
+    );
     assert!(h.emu.runtime(&d.id).unwrap().is_none());
 
     // A helper that ignores even a forced stop is killed.
@@ -504,11 +647,16 @@ fn a_guest_that_shuts_down_is_noticed() {
 
 #[cfg(unix)]
 fn kill_process(pid: u32) {
-    let _ = std::process::Command::new("kill").arg("-9").arg(pid.to_string()).status();
+    let _ = std::process::Command::new("kill")
+        .arg("-9")
+        .arg(pid.to_string())
+        .status();
 }
 #[cfg(not(unix))]
 fn kill_process(pid: u32) {
-    let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status();
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .status();
 }
 
 fn failures_name_the_helper() {
@@ -517,7 +665,10 @@ fn failures_name_the_helper() {
     let d = h.installed();
     std::env::set_var("FAKE_VZ_SCENARIO", "exit_at_start");
     let err = h.emu.start(&d.id).unwrap_err().to_string();
-    assert!(err.contains("vz-helper") && err.contains("cannot set up the VM"), "{err}");
+    assert!(
+        err.contains("vz-helper") && err.contains("cannot set up the VM"),
+        "{err}"
+    );
     assert_eq!(h.emu.get(&d.id).unwrap().state, DeviceState::Error);
     assert!(h.emu.runtime(&d.id).unwrap().is_none());
 
@@ -538,17 +689,31 @@ fn failures_name_the_helper() {
     // The install fails: the device is not marked installed.
     std::env::set_var("FAKE_VZ_SCENARIO", "install_fails");
     let d3 = slow.emu.create(spec("15.2")).unwrap();
-    let err = slow.emu.install(&d3.id, &|_, _| {}).unwrap_err().to_string();
+    let err = slow
+        .emu
+        .install(&d3.id, &|_, _| {})
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("restore image is damaged"), "{err}");
     std::env::remove_var("FAKE_VZ_SCENARIO");
-    assert!(slow.emu.start(&d3.id).unwrap_err().to_string().contains("not installed"));
+    assert!(slow
+        .emu
+        .start(&d3.id)
+        .unwrap_err()
+        .to_string()
+        .contains("not installed"));
 
     // A disk image cannot be booted: it has no hardware model.
     let mut s = spec("15.2");
     s.image = ImageRef::Disk {
         path: "x.img".into(),
     };
-    assert!(slow.emu.create(s).unwrap_err().to_string().contains("restore image"));
+    assert!(slow
+        .emu
+        .create(s)
+        .unwrap_err()
+        .to_string()
+        .contains("restore image"));
 }
 
 fn check_says_what_is_missing() {
@@ -557,7 +722,10 @@ fn check_says_what_is_missing() {
         ..Default::default()
     });
     let c = nothing.check();
-    assert!(c.problem.unwrap().contains("vz-helper"), "a missing helper is named");
+    assert!(
+        c.problem.unwrap().contains("vz-helper"),
+        "a missing helper is named"
+    );
     let fine = VzBackend::with_config(config(Path::new("/tmp")));
     let c = fine.check();
     assert_eq!(c.problem, None);

@@ -121,7 +121,11 @@ impl Inner {
     // ----- screen and guest bridge ----------------------------------------------------------------------------
 
     pub(super) fn m_screen(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
-        let served = if self.frames_screen() { "frames" } else { "rfb" };
+        let served = if self.frames_screen() {
+            "frames"
+        } else {
+            "rfb"
+        };
         match rq.p.get("kind") {
             None => {}
             Some(Value::String(k)) if k == served => {}

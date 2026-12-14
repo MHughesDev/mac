@@ -120,7 +120,14 @@ impl SetupFlow for VzSetup {
         let Some(port) = guest_channel else {
             return false;
         };
-        guest::call(port, guest_token, "health", serde_json::json!({}), Duration::from_secs(3)).is_ok()
+        guest::call(
+            port,
+            guest_token,
+            "health",
+            serde_json::json!({}),
+            Duration::from_secs(3),
+        )
+        .is_ok()
     }
 
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {

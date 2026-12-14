@@ -2,7 +2,11 @@
 //! virtual key codes that `vz-helper` hands to the guest's USB keyboard, on a US layout.
 //!
 //! The guest sees key codes, not characters, so a character with no key on a US keyboard (an accent, a symbol outside
-//! ASCII) cannot be typed: [`for_keysym`] says `None` and the backend answers `failed` with a sentence about it.
+//! ASCII) has no key: [`for_keysym`] says `None`. Typed text sends such a character as a [`CHARS_ONLY`] stroke, which
+//! the helper posts as characters (best effort); a single key press with no key is refused.
+
+/// The key code that means "no key, only these characters" in a helper `keys` stroke.
+pub const CHARS_ONLY: u16 = 0xFFFF;
 
 /// What to press for one key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,9 +181,9 @@ pub fn for_keysym(sym: u32) -> Option<Stroke> {
         0xff53 => named(124),
         0xff54 => named(125),
         0xffe5 => named(57),
-        0xffbe..=0xffc9 => named(
-            [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111][(sym - 0xffbe) as usize],
-        ),
+        0xffbe..=0xffc9 => {
+            named([122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111][(sym - 0xffbe) as usize])
+        }
         _ => None,
     }
 }

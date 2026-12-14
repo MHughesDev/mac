@@ -141,8 +141,13 @@ impl VzBackend {
         self.probe
             .get_or_init(|| {
                 let helper = self.config.helper().map_err(|e| e.to_string())?;
-                let m = run_oneshot(&helper, &["probe".into()], Some(Duration::from_secs(20)), |_| {})
-                    .map_err(|e| e.to_string())?;
+                let m = run_oneshot(
+                    &helper,
+                    &["probe".into()],
+                    Some(Duration::from_secs(20)),
+                    |_| {},
+                )
+                .map_err(|e| e.to_string())?;
                 if m.get("virtualization").and_then(Value::as_bool) == Some(false) {
                     return Err(m
                         .get("reason")
@@ -524,13 +529,15 @@ impl Backend for VzBackend {
         let mut notes = Vec::new();
         if !save_restore {
             notes.push(
-                "this Mac cannot save a running VM's memory: snapshots need the device stopped".to_string(),
+                "this Mac cannot save a running VM's memory: snapshots need the device stopped"
+                    .to_string(),
             );
         }
         let info = RuntimeInfo {
             accelerator: "vz".into(),
             slow: false,
-            accelerator_reason: "Apple's Virtualization framework runs the guest natively on Apple silicon".into(),
+            accelerator_reason:
+                "Apple's Virtualization framework runs the guest natively on Apple silicon".into(),
             applied: Applied {
                 cpus: cfg.cpus,
                 memory_mib: cfg.memory_mib,
@@ -587,7 +594,8 @@ impl Backend for VzBackend {
     fn check(&self) -> HostCheck {
         let mut check = HostCheck::default();
         if !Self::on_apple_silicon() && !self.config.helper_is_explicit() {
-            check.problem = Some("Apple's Virtualization framework needs an Apple-silicon Mac".into());
+            check.problem =
+                Some("Apple's Virtualization framework needs an Apple-silicon Mac".into());
             return check;
         }
         match self.probe() {
@@ -623,7 +631,9 @@ impl Backend for VzBackend {
             ));
         };
         if running {
-            if let (Some(run), Some(snap)) = (self.live_run(device), files::read_snapshot(dir, baseline)) {
+            if let (Some(run), Some(snap)) =
+                (self.live_run(device), files::read_snapshot(dir, baseline))
+            {
                 // The running VM goes straight back to the saved memory state.
                 if snap.includes_memory {
                     return self.live_restore(&run, dir, baseline);
@@ -779,11 +789,7 @@ fn with_log_tail(e: Error, dir: &Path) -> Error {
     }
 }
 
-fn keys_call(
-    helper: &HelperProcess,
-    strokes: &[(u16, bool, String)],
-    delay_ms: u32,
-) -> Result<()> {
+fn keys_call(helper: &HelperProcess, strokes: &[(u16, bool, String)], delay_ms: u32) -> Result<()> {
     let list: Vec<Value> = strokes
         .iter()
         .map(|(code, down, chars)| json!([code, down, chars]))
@@ -806,12 +812,13 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
         InputEvent::Text(text) => {
             let mut strokes = Vec::new();
             for c in text.chars() {
-                let s = keys::for_char(c).ok_or_else(|| {
-                    Error::backend(
-                        BACKEND,
-                        format!("{c:?} cannot be typed: the virtual keyboard has the US layout"),
-                    )
-                })?;
+                // DRIFT: a character with no key on the US layout goes to the helper as a characters-only
+                // stroke (key code CHARS_ONLY); the helper posts it as text, which only some guests take.
+                let s = keys::for_char(c).unwrap_or_else(|| keys::Stroke {
+                    keycode: keys::CHARS_ONLY,
+                    shift: false,
+                    chars: c.to_string(),
+                });
                 if s.shift {
                     strokes.push((keys::KEY_SHIFT, true, String::new()));
                 }
@@ -899,7 +906,11 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
                         at("up", 1)?;
                     }
                     PointerAction::Click | PointerAction::DoubleClick => {
-                        let times = if *action == PointerAction::Click { 1 } else { 2 };
+                        let times = if *action == PointerAction::Click {
+                            1
+                        } else {
+                            2
+                        };
                         at("move", 0)?;
                         for n in 1..=times {
                             at("down", n)?;
@@ -909,11 +920,7 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
                         }
                     }
                     PointerAction::Scroll => {
-                        helper.call(
-                            "scroll",
-                            json!({"x": x, "y": y, "dx": dx, "dy": dy}),
-                            CALL,
-                        )?;
+                        helper.call("scroll", json!({"x": x, "y": y, "dx": dx, "dy": dy}), CALL)?;
                     }
                 }
                 Ok(())

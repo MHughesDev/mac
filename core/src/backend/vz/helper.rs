@@ -81,9 +81,9 @@ impl HelperProcess {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        let mut child = cmd.spawn().map_err(|e| {
-            Error::backend(BACKEND, format!("starting {}: {e}", program.display()))
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Error::backend(BACKEND, format!("starting {}: {e}", program.display())))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("piped");
         let pid = child.id();
@@ -108,21 +108,34 @@ impl HelperProcess {
     /// Whether the process is still running.
     pub fn alive(&self) -> bool {
         matches!(
-            self.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait(),
+            self.child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_wait(),
             Ok(None)
         )
     }
 
     /// How the process ended, once it has: `Some(success)`.
     pub fn exit_success(&self) -> Option<bool> {
-        match self.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+        match self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_wait()
+        {
             Ok(Some(status)) => Some(status.success()),
             _ => None,
         }
     }
 
     pub fn exit_text(&self) -> String {
-        match self.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+        match self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_wait()
+        {
             Ok(Some(status)) => format!("it exited ({status})"),
             Ok(None) => "it is still running".into(),
             Err(e) => format!("its status is unknown ({e})"),
@@ -213,7 +226,10 @@ impl HelperProcess {
                     if self.gone.load(Ordering::Relaxed) {
                         format!("vz-helper ended while {cmd} was pending")
                     } else {
-                        format!("vz-helper did not answer {cmd} within {} s", timeout.as_secs())
+                        format!(
+                            "vz-helper did not answer {cmd} within {} s",
+                            timeout.as_secs()
+                        )
                     },
                 ))
             }
@@ -297,7 +313,10 @@ fn read_loop(
                 break;
             }
         }
-        let ok = fields.remove("ok").and_then(|v| v.as_bool()).unwrap_or(true);
+        let ok = fields
+            .remove("ok")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         fields.remove("id");
         let result = if ok {
             Ok(Reply { fields, payload })
@@ -370,7 +389,10 @@ pub fn run_oneshot(
                     let _ = child.wait();
                     return Err(Error::backend(
                         BACKEND,
-                        format!("{} did not finish in time", args.first().map_or("vz-helper", |s| s.as_str())),
+                        format!(
+                            "{} did not finish in time",
+                            args.first().map_or("vz-helper", |s| s.as_str())
+                        ),
                     ));
                 }
             }

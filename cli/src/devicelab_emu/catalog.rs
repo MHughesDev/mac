@@ -381,12 +381,23 @@ mod tests {
         let c = Catalog::macos_vz(tmp.path().to_path_buf());
         assert_eq!(c.arch, "arm64");
         assert_eq!(
-            c.all_images().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            c.all_images()
+                .iter()
+                .map(|i| i.id.as_str())
+                .collect::<Vec<_>>(),
             ["macos-latest"]
         );
         assert!(c.image("macos-15.2").is_none());
-        std::fs::write(tmp.path().join("UniversalMac_15.2_24C101_Restore.ipsw"), b"x").unwrap();
-        std::fs::write(tmp.path().join("UniversalMac_26.1_25B78_Restore.ipsw"), b"x").unwrap();
+        std::fs::write(
+            tmp.path().join("UniversalMac_15.2_24C101_Restore.ipsw"),
+            b"x",
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("UniversalMac_26.1_25B78_Restore.ipsw"),
+            b"x",
+        )
+        .unwrap();
         let ids: Vec<String> = c.all_images().into_iter().map(|i| i.id).collect();
         assert_eq!(ids, ["macos-latest", "macos-26.1", "macos-15.2"]);
         let img = c.image("macos-15.2").unwrap();

@@ -35,7 +35,9 @@ fn opt<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 }
 
 fn num(args: &[String], flag: &str, default: u64) -> u64 {
-    opt(args, flag).and_then(|v| v.parse().ok()).unwrap_or(default)
+    opt(args, flag)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn say(v: Value) {
@@ -161,7 +163,11 @@ fn run(args: &[String]) {
             continue;
         };
         let id = req.get("id").cloned().unwrap_or(Value::Null);
-        let cmd = req.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
+        let cmd = req
+            .get("cmd")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let mut st = state.lock().unwrap();
         let ok = |extra: Value| {
             let mut m: Map<String, Value> = extra.as_object().cloned().unwrap_or_default();
@@ -183,12 +189,17 @@ fn run(args: &[String]) {
                         fail("failed", "the saved state is missing");
                         continue;
                     }
-                    log(&format!("boot restore {}", fs::read_to_string(path).unwrap_or_default()));
+                    log(&format!(
+                        "boot restore {}",
+                        fs::read_to_string(path).unwrap_or_default()
+                    ));
                 } else {
                     log("boot");
                 }
                 st.vm = Vm::Running;
-                ok(json!({"cpus": st.cpus, "memory_mib": st.memory_mib, "width": st.width, "height": st.height}));
+                ok(
+                    json!({"cpus": st.cpus, "memory_mib": st.memory_mib, "width": st.width, "height": st.height}),
+                );
             }
             "halt" => {
                 st.vm = Vm::Off;
@@ -226,7 +237,10 @@ fn run(args: &[String]) {
                 let full = (st.width, st.height);
                 let max = req.get("max_width").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let (w, h) = if max > 0 && max < full.0 {
-                    (max, ((u64::from(full.1) * u64::from(max)) / u64::from(full.0)).max(1) as u32)
+                    (
+                        max,
+                        ((u64::from(full.1) * u64::from(max)) / u64::from(full.0)).max(1) as u32,
+                    )
                 } else {
                     full
                 };
@@ -251,7 +265,10 @@ fn run(args: &[String]) {
                 ok(json!({}));
             }
             "display" => {
-                let (w, h) = (req["width"].as_u64().unwrap_or(0), req["height"].as_u64().unwrap_or(0));
+                let (w, h) = (
+                    req["width"].as_u64().unwrap_or(0),
+                    req["height"].as_u64().unwrap_or(0),
+                );
                 if !(640..=8192).contains(&w) || !(480..=8192).contains(&h) {
                     fail("bad_request", "unsupported display size");
                 } else {
@@ -322,7 +339,8 @@ fn serve_guest(conn: TcpStream) -> std::io::Result<()> {
         let id = req.get("id").cloned().unwrap_or(Value::Null);
         let method = req["method"].as_str().unwrap_or("");
         let params = req.get("params").cloned().unwrap_or(json!({}));
-        let err = |code: &str, msg: &str| json!({"id": id, "error": {"code": code, "message": msg}});
+        let err =
+            |code: &str, msg: &str| json!({"id": id, "error": {"code": code, "message": msg}});
         let reply = match (method, authed) {
             ("hello", false) => {
                 if params["token"].as_str() != Some(token.as_str()) || token.is_empty() {

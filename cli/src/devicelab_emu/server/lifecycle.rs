@@ -687,7 +687,11 @@ impl Inner {
                         continue;
                     }
                     if g.meta.setup == Setup::InProgress {
-                        self.probe_setup(&dev, g.guest_token.clone(), g.rt.as_ref().and_then(|r| r.guest_channel));
+                        self.probe_setup(
+                            &dev,
+                            g.guest_token.clone(),
+                            g.rt.as_ref().and_then(|r| r.guest_channel),
+                        );
                     }
                 }
                 let Ok(Some(exit)) = self.emu.reconcile(&Self::core_id(&dev.id)) else {
@@ -699,7 +703,9 @@ impl Inner {
                 }
                 g.teardown();
                 match exit {
-                    VmExit::Crashed(why) => self.fail(&dev.id, &mut g, &why, Some("The VM exited.")),
+                    VmExit::Crashed(why) => {
+                        self.fail(&dev.id, &mut g, &why, Some("The VM exited."))
+                    }
                     VmExit::Clean => self.set_state(
                         &dev.id,
                         &mut g,
@@ -730,7 +736,11 @@ impl Inner {
             let mut pause = Duration::from_secs(3);
             if inner.setup_flow.finished(&inner.emu, &cid, &token, channel) {
                 if let Err(e) = inner.finish_setup(&dev.id) {
-                    inner.log(Some(&dev.id), "warning", &format!("Setup finished, but: {e}"));
+                    inner.log(
+                        Some(&dev.id),
+                        "warning",
+                        &format!("Setup finished, but: {e}"),
+                    );
                     pause = Duration::from_secs(15);
                 }
             }

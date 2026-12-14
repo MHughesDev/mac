@@ -399,7 +399,10 @@ fn serve_viewer(
             Ok(Message::Text(t)) => {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str()) {
                     if v["type"] == "view" {
-                        let m = v["max_width"].as_u64().unwrap_or(0).min(u64::from(u32::MAX));
+                        let m = v["max_width"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            .min(u64::from(u32::MAX));
                         max_width.store(m as u32, Ordering::Relaxed);
                     }
                 }
@@ -515,7 +518,10 @@ mod tests {
         };
         let h: serde_json::Value = serde_json::from_str(h.as_str()).unwrap();
         assert_eq!(h["type"], "header");
-        assert_eq!((h["width"].clone(), h["height"].clone()), (8.into(), 6.into()));
+        assert_eq!(
+            (h["width"].clone(), h["height"].clone()),
+            (8.into(), 6.into())
+        );
         let Message::Binary(b) = ws.read().unwrap() else {
             panic!("a picture next")
         };
@@ -598,6 +604,8 @@ mod tests {
     fn tokens_are_long_and_fresh() {
         let (a, b) = (new_token(), new_token());
         assert!(a.len() >= 32 && a != b);
-        assert!(tokens_equal("abc", "abc") && !tokens_equal("abc", "abd") && !tokens_equal("a", "ab"));
+        assert!(
+            tokens_equal("abc", "abc") && !tokens_equal("abc", "abd") && !tokens_equal("a", "ab")
+        );
     }
 }
