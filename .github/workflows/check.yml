@@ -112,11 +112,12 @@ jobs:
         env:
           MACOS_EMULATOR_REAL_QEMU: "1"
   rust-check:
-    # The whole workspace, window included, compiles on Windows and macOS too.
+    # The whole workspace, window included, compiles on Windows and macOS too. macOS runs on an Intel runner:
+    # Apple-silicon runner capacity is scarce, and `cargo check` compiles the same macOS code either way.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -145,24 +146,29 @@ jobs:
       - run: swift build --package-path agent
       - run: swift test --package-path agent
   vz-helper:
-    # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS: compile it
-    # with the real SDK, sign it ad hoc with the virtualization entitlement and run its offline commands. The VM
-    # itself needs an Apple-silicon host with a restore image, which hosted runners cannot give.
-    runs-on: macos-latest
-    timeout-minutes: 20
+    # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS. It runs on an
+    # Intel runner because Apple-silicon runner capacity is scarce; the Virtualization headers exist there, so both
+    # the native (x86_64) and the arm64 cross build compile the real code. A hosted runner cannot boot a VM, and on
+    # Intel `probe` reports that virtualization is unsupported; the job only asserts that it runs and reports.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: swift --version
-      - run: swift build -c release --package-path vz-helper
-      - name: Sign with the virtualization entitlement (ad hoc)
+      - name: Build for arm64 (what ships), cross-compiled
+        run: swift build -c release --arch arm64 --package-path vz-helper
+      - name: Sign the arm64 build with the virtualization entitlement (ad hoc)
         run: |
-          bin="$(swift build -c release --package-path vz-helper --show-bin-path)/vz-helper"
+          bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
           codesign --force -s - --entitlements vz-helper/vz-helper.entitlements "$bin"
           codesign -d --entitlements - "$bin"
-      - name: Offline commands answer
+      - name: Build natively and run the offline commands
         run: |
+          swift build -c release --package-path vz-helper
           bin="$(swift build -c release --package-path vz-helper --show-bin-path)/vz-helper"
           "$bin" --version
-          "$bin" probe
+          out="$("$bin" probe)"
+          echo "$out"
+          echo "$out" | grep -q '"save_restore"'
