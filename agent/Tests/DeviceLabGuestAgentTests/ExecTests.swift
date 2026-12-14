@@ -1,0 +1,171 @@
+import DeviceLabGuestAgent
+import Foundation
+import XCTest
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+private func runExec(_ params: [String: JSONValue]) throws -> JSONValue {
+    ExecRunner.result(try ExecRunner.run(try ExecRequest.parse(params), defaultCwd: NSTemporaryDirectory()))
+}
+
+private func argv(_ items: String...) -> JSONValue { .array(items.map { .string($0) }) }
+
+private func code(of body: () throws -> Any) -> String? {
+    do {
+        _ = try body()
+        return nil
+    } catch let error as ProtocolError {
+        return error.code.rawValue
+    } catch {
+        return "other: \(error)"
+    }
+}
+
+final class ExecTests: XCTestCase {
+    func testSuccessReturnsExitCodeAndText() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "printf 'hello'; printf 'warn' >&2")])
+        XCTAssertEqual(r["exit_code"], .int(0))
+        XCTAssertEqual(r["stdout"], .string("hello"))
+        XCTAssertEqual(r["stderr"], .string("warn"))
+        XCTAssertNil(r["truncated"])
+        XCTAssertNil(r["stdout_b64"])
+    }
+
+    func testNonzeroExit() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "echo oops >&2; exit 3")])
+        XCTAssertEqual(r["exit_code"], .int(3))
+        XCTAssertEqual(r["stderr"], .string("oops\n"))
+    }
+
+    func testSignalExitIs128PlusN() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "kill -TERM $$")])
+        XCTAssertEqual(r["exit_code"], .int(128 + Int(SIGTERM)))
+    }
+
+    func testBinaryOutputIsBase64() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "printf '\\377\\376\\000A'")])
+        XCTAssertNil(r["stdout"])
+        XCTAssertEqual(r["stdout_b64"], .string(Data([0xFF, 0xFE, 0x00, 0x41]).base64EncodedString()))
+        XCTAssertEqual(r["stderr"], .string(""))
+    }
+
+    func testStdinIsWrittenThenClosed() throws {
+        let input = Data("line one\nline two\n".utf8).base64EncodedString()
+        let r = try runExec(["argv": argv("cat"), "stdin_b64": .string(input)])
+        XCTAssertEqual(r["stdout"], .string("line one\nline two\n"))
+    }
+
+    func testLargeStdinAndOutputDoNotDeadlock() throws {
+        let big = Data(repeating: 0x61, count: 3 * 1024 * 1024)
+        let r = try runExec(["argv": argv("cat"), "stdin_b64": .string(big.base64EncodedString()), "max_output": .int(10)])
+        XCTAssertEqual(r["stdout"], .string("aaaaaaaaaa"))
+        XCTAssertEqual(r["truncated"], .bool(true))
+    }
+
+    func testEmptyStdinByDefault() throws {
+        let r = try runExec(["argv": argv("cat")])
+        XCTAssertEqual(r["exit_code"], .int(0))
+        XCTAssertEqual(r["stdout"], .string(""))
+    }
+
+    func testCwdAndEnv() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dlexec-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let r = try runExec([
+            "argv": argv("sh", "-c", "pwd -P; printf '%s' \"$DL_TEST\""),
+            "cwd": .string(dir.path),
+            "env": .object(["DL_TEST": .string("merged")]),
+        ])
+        let real = dir.resolvingSymlinksInPath().path
+        XCTAssertEqual(r["stdout"], .string("\(real)\nmerged"))
+    }
+
+    func testEnvIsMergedOverTheHelpersEnvironment() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "printf '%s' \"$PATH\""), "env": .object(["OTHER": .string("x")])])
+        XCTAssertEqual(r["stdout"], .string(ProcessInfo.processInfo.environment["PATH"] ?? ""))
+    }
+
+    func testMaxOutputTruncates() throws {
+        let r = try runExec(["argv": argv("sh", "-c", "printf '0123456789'"), "max_output": .int(4)])
+        XCTAssertEqual(r["stdout"], .string("0123"))
+        XCTAssertEqual(r["truncated"], .bool(true))
+    }
+
+    func testTruncationKeepsTextWhenItSplitsACharacter() throws {
+        // "é" is two bytes; cutting after 3 bytes splits the second one.
+        let r = try runExec(["argv": argv("sh", "-c", "printf 'aéé'"), "max_output": .int(4)])
+        XCTAssertEqual(r["stdout"], .string("aé"))
+        XCTAssertEqual(r["truncated"], .bool(true))
+    }
+
+    func testTimeoutKillsTheProcessGroup() throws {
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("dlexec-\(UUID().uuidString.prefix(8)).pid")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        let started = Date()
+        let error = code {
+            try runExec([
+                "argv": argv("sh", "-c", "sleep 30 & echo $! > '\(pidFile.path)'; sleep 30"),
+                "timeout_s": .double(0.5),
+            ])
+        }
+        XCTAssertEqual(error, "timeout")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        // The background child was in the same group and was killed too.
+        let pid = try XCTUnwrap(Int32(String(decoding: try Data(contentsOf: pidFile), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        var gone = false
+        for _ in 0..<50 {
+            if kill(pid, 0) != 0 && errno == ESRCH { gone = true; break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertTrue(gone, "background child \(pid) survived the timeout")
+    }
+
+    func testBackgroundChildHoldingStdoutDoesNotHangTheCall() throws {
+        let started = Date()
+        let r = try runExec(["argv": argv("sh", "-c", "sleep 5 & echo done")])
+        XCTAssertEqual(r["stdout"], .string("done\n"))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    }
+
+    func testProgramNotFoundIsFailed() {
+        XCTAssertEqual(code { try runExec(["argv": argv("no-such-program-devicelab")]) }, "failed")
+    }
+
+    func testMissingCwdIsFailed() {
+        XCTAssertEqual(code { try runExec(["argv": argv("true"), "cwd": .string("/no/such/dir/devicelab")]) }, "failed")
+    }
+
+    func testBadParams() {
+        let cases: [[String: JSONValue]] = [
+            [:],
+            ["argv": .array([])],
+            ["argv": .string("ls")],
+            ["argv": .array([.int(1)])],
+            ["argv": argv("")],
+            ["argv": argv("true"), "timeout_s": .int(0)],
+            ["argv": argv("true"), "timeout_s": .string("5")],
+            ["argv": argv("true"), "max_output": .int(-1)],
+            ["argv": argv("true"), "env": .object(["A": .int(1)])],
+            ["argv": argv("true"), "stdin_b64": .string("***")],
+            ["argv": argv("true"), "cwd": .int(3)],
+        ]
+        for params in cases {
+            XCTAssertEqual(code { try ExecRequest.parse(params) }, "bad_params", "\(params)")
+        }
+    }
+
+    func testResultIsShrunkToFitOneMessage() {
+        let outcome = ExecOutcome(exitCode: 0, stdout: [UInt8](repeating: 0x41, count: 4000),
+                                  stderr: [UInt8](repeating: 0xFF, count: 4000), truncated: false)
+        let value = ExecRunner.result(outcome, maxMessageBytes: 2000)
+        XCTAssertLessThanOrEqual(value.serialized().count + 64, 2000)
+        XCTAssertEqual(value["truncated"], .bool(true))
+        XCTAssertNotNil(value["stdout"]?.stringValue)
+        XCTAssertNotNil(value["stderr_b64"]?.stringValue)
+    }
+}

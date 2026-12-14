@@ -26,7 +26,10 @@ public final class GuestSession {
     private enum State { case awaitingHello, authenticated }
 
     private var state = State.awaitingHello
+    private let lock = NSLock()
     private let registry: CapabilityRegistry
+    /// Names this connection to the session helper (uploads are tied to it).
+    public let connectionID: Int
     private let tokens: TokenSource
     private let info: AgentInfo
     private let log: LogSink
@@ -36,19 +39,55 @@ public final class GuestSession {
         self.tokens = tokens
         self.info = info
         self.log = log
+        connectionID = GuestSession.nextConnectionID()
     }
 
-    public var isAuthenticated: Bool { state == .authenticated }
+    private static let idLock = NSLock()
+    private static var lastID = 0
+
+    private static func nextConnectionID() -> Int {
+        idLock.lock()
+        defer { idLock.unlock() }
+        lastID += 1
+        return lastID
+    }
+
+    public var isAuthenticated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state == .authenticated
+    }
+
+    /// Handles one framed line and answers through `respond`: at once for
+    /// most requests, from another thread later for a `concurrentMethods`
+    /// call (such as `exec`), so a long command does not hold up the
+    /// connection. `respond` may therefore be called from any thread.
+    public func handle(line: Data, respond: @escaping @Sendable (SessionReply) -> Void) {
+        guard case .success(let request) = parse(line), isAuthenticated,
+              CapabilityRegistry.concurrentMethods.contains(request.method)
+        else {
+            respond(handle(line: line))
+            return
+        }
+        Thread { [self] in respond(self.handle(request)) }.start()
+    }
+
+    /// The connection has ended: tell the session helper, so it drops this
+    /// connection's unfinished uploads.
+    public func close() {
+        registry.sessionRelay?.sessionClosed(connectionID)
+    }
+
+    private func parse(_ line: Data) -> Result<Request, RequestError> {
+        guard let value = try? JSONValue.parse(line) else {
+            return .failure(RequestError(id: nil, error: ProtocolError(.badParams, "request is not valid JSON")))
+        }
+        return Request.validate(value)
+    }
 
     /// Handles one framed request line.
     public func handle(line: Data) -> SessionReply {
-        let value: JSONValue
-        do {
-            value = try JSONValue.parse(line)
-        } catch {
-            return SessionReply(Response.error(id: nil, ProtocolError(.badParams, "request is not valid JSON")))
-        }
-        switch Request.validate(value) {
+        switch parse(line) {
         case .failure(let bad):
             return SessionReply(Response.error(id: bad.id, bad.error))
         case .success(let request):
@@ -60,7 +99,7 @@ public final class GuestSession {
         if request.method == "hello" {
             return hello(request)
         }
-        guard state == .authenticated else {
+        guard isAuthenticated else {
             log("rejected \(request.method): no hello yet")
             return SessionReply(Response.error(id: request.id, ProtocolError(.unauthorized, "call hello first")))
         }
@@ -73,6 +112,18 @@ public final class GuestSession {
             } catch {
                 return SessionReply(Response.error(id: request.id, ProtocolError(.failed, String(describing: error))))
             }
+        case .relayed(let relay):
+            do {
+                let timeout = SessionHelperProtocol.relayTimeout(method: request.method, params: request.params)
+                let result = try relay.call(method: request.method, params: request.params, session: connectionID, timeout: timeout)
+                return SessionReply(Response.result(id: request.id, result))
+            } catch let error as ProtocolError {
+                return SessionReply(Response.error(id: request.id, error))
+            } catch {
+                return SessionReply(Response.error(id: request.id, ProtocolError(.failed, String(describing: error))))
+            }
+        case .unavailable(let message):
+            return SessionReply(Response.error(id: request.id, ProtocolError(.unsupported, message)))
         case .notServed:
             return SessionReply(Response.error(id: request.id, ProtocolError(.unsupported, "this agent does not serve \(request.method)")))
         case .unknown:
@@ -81,7 +132,7 @@ public final class GuestSession {
     }
 
     private func hello(_ request: Request) -> SessionReply {
-        if state == .authenticated {
+        if isAuthenticated {
             return SessionReply(Response.error(id: request.id, ProtocolError(.badParams, "already authenticated")))
         }
         func reject(_ error: ProtocolError) -> SessionReply {
@@ -105,7 +156,9 @@ public final class GuestSession {
                 return reject(ProtocolError(.unauthorized, "invalid token"))
             }
         }
+        lock.lock()
         state = .authenticated
+        lock.unlock()
         log("hello accepted")
         return SessionReply(Response.result(id: request.id, .object([
             "protocol": .string(GuestProtocol.identifier),

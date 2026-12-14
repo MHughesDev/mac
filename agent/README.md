@@ -1,8 +1,8 @@
 # DeviceLab macOS guest agent
 
-`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: today only a health check, later exec and files, apps, the accessibility tree, URLs, the clipboard and the display. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
+`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, running commands as the logged-in user, and copying files in and out; later apps, the accessibility tree, URLs, the clipboard and the display. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
 
-Status: skeleton (plan item MAC-4). It serves `hello` and `health` and advertises one capability, `health`. It has not yet run inside a real macOS VM.
+Status: plan items MAC-4 (skeleton) and MAC-5 (exec and files). It serves `hello`, `health`, `exec`, `push_file` and `pull_file`. It has not yet run inside a real macOS VM.
 
 ## Protocol
 
@@ -15,14 +15,49 @@ How this agent applies it:
 - **Handshake.** The first request on a connection must be `hello` with `{"protocol": "devicelab-guest/1", "token": "..."}`. It returns `{"protocol", "guest": {"name", "version"}, "os": {"family": "macos", "version"}, "capabilities": [...]}`. Authentication is per connection.
 - **Fail closed.** Until `hello` succeeds, every other request gets `unauthorized`. A `hello` refused as `unauthorized` (wrong token, or no token provisioned) is answered and then the connection is closed. A `hello` for another protocol version gets `unsupported` (naming the version the agent speaks) and the connection stays open.
 - **Capabilities gate methods**, never the macOS version. Each capability name is a method name; `hello` lists the methods this agent serves. A method the protocol defines but this agent does not serve gets `unsupported`; a name the protocol does not define gets `unknown_method`.
-- Requests are answered in order, one at a time per connection (the protocol allows that; MAC-5 may answer long `exec` calls out of order).
+- Requests are answered in order, except `exec`: it runs on its own thread and is answered when it finishes, so a long command holds up nothing (the protocol lets the guest answer out of order; the host matches by `id`). Everything else stays in order, which keeps pipelined `push_file` chunks in sequence.
 - A line that is not JSON, or has no integer `id`, gets `bad_params` with `"id": null`. Lines longer than 4 MiB get `bad_params` and the connection is closed.
 - A second `hello` on an authenticated connection gets `bad_params`.
 
 | Method | Capability | Result |
 |---|---|---|
 | `hello` | (always served) | the handshake above |
-| `health` | `health` | `{"ok": true, "uptime_s": int}` (`uptime_s` is an extra field hosts may ignore) |
+| `health` | `health` | `{"ok": true, "uptime_s": int, "session_helper": bool, "message"?: str}` (`uptime_s` and `session_helper` are extra fields hosts may ignore; `message` says which methods wait for the helper when it is not connected) |
+| `exec` | `exec`, while the session helper is connected | see [exec](#exec) |
+| `push_file`, `pull_file` | the same, while the session helper is connected | see [Files](#files) |
+
+## Two processes: the daemon and the session helper
+
+A root LaunchDaemon has no GUI session, and commands should run as the person using the Mac, not as root. So the agent is two processes:
+
+| Process | Runs as | launchd job | Talks to |
+|---|---|---|---|
+| `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070; the helper over a Unix socket |
+| `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only |
+
+- **The daemon is the only endpoint the host sees** and owns authentication: the token, `hello` and capabilities. The helper never listens on a port, never talks to the host and never sees the token.
+- **The relay.** The daemon listens on `/var/run/devicelab/session.sock`. The helper connects to it (and reconnects every 2 s when the daemon is not there), sends `register` with the methods it serves, and then answers the calls the daemon forwards. The daemon relays `exec`, `push_file` and `pull_file` today; MAC-6 to MAC-8 add `launch_app` / `terminate_app`, `ui_tree`, `open_url` and the clipboard the same way. The internal framing reuses the protocol's JSON-lines codec, with the relay's own request ids and the host connection's id (`session`) so that uploads stay tied to the connection that started them; when a host connection ends, the daemon tells the helper (`session_closed`) and the helper deletes that connection's unfinished uploads.
+- **Only the console user.** The socket's directory is created by the daemon, owned by root, mode `0755`; the socket is `0666`, and access control is the peer's uid, read from the kernel (`getpeereid`, `SO_PEERCRED` on Linux): the daemon accepts a helper only if its uid owns `/dev/console` (the user logged in at the screen) and is not root, and drops a connected helper on the next call once its user is no longer at the console (fast user switching). Other users' helpers are refused and retry every 10 s. If two helpers of the console user connect, the newer one replaces the older.
+- **Capabilities follow the helper.** `hello` lists the relayed methods only while a helper that serves them is connected. At the login window, or before the helper starts, they are left out, and calling one gets `unsupported` with a message saying the session helper is not connected. Capabilities are read at `hello`: a host that connected before the user logged in sees the relayed methods after it reconnects (DeviceLab can also watch `health`'s `session_helper`). A helper that dies mid-call fails that call with `failed`.
+
+## exec
+
+`exec` follows the protocol: `argv` (no shell; `argv[0]` looked up on the helper's `PATH`), `cwd` (default: the user's home), `env` (merged over the helper's environment), `stdin_b64` (written, then stdin is closed; empty by default), `timeout_s` (default 60) and `max_output` (default 1 MiB, per stream). The result has `exit_code` (128 + n after signal n), `stdout` / `stderr` as text when they are valid UTF-8, else `stdout_b64` / `stderr_b64`, and `truncated` when output was cut.
+
+- Commands run **as the console user** (the helper's user), in that user's GUI session, never as root. Something that needs root has to ask for it the way that user would (for example `sudo -n` with a sudoers rule set up in the image).
+- The helper's `PATH` comes from its LaunchAgent: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
+- Each program gets its own process group. On a timeout the whole group gets `SIGKILL` and the answer is `timeout` (the partial output is dropped, as the protocol says). A program that exits while a child it left running still holds stdout open is answered 1 s after it exits, with the output so far.
+- A program that cannot start (not found, not executable, `cwd` missing) is `failed`.
+- The whole answer must fit in one 4 MiB message. If a large `max_output` (or output that JSON escapes heavily) would not fit, both streams are cut further and `truncated` is set. When a cut splits a UTF-8 character, the partial character is dropped so text stays text.
+
+## Files
+
+`push_file` and `pull_file` are served by the helper too, so files are read and written **as the console user**, with that user's permissions, and pushed files belong to that user.
+
+- `path` must be absolute (otherwise `bad_params`). The protocol does not confine paths to a directory; the user's file permissions are the limit. Parent directories must exist.
+- `push_file` writes each upload to a hidden temporary file next to `path` (`.<name>.devicelab-upload-<random>`, created exclusively, mode `0600`) and on the final chunk sets `mode` (default `0644`), syncs it and renames it over `path`. A failed or abandoned upload never leaves anything at `path`. `offset` `0` starts the file and discards an unfinished upload to the same path; any other `offset` must be where the previous chunk of that upload ended, on the same host connection, or it is `bad_params`. A chunk over 1 MiB is `bad_params`.
+- An unfinished upload is deleted when its host connection ends, or when the helper loses the daemon.
+- `pull_file` reads regular files only and sends at most 1 MiB per call (fewer when `length` is smaller or the file ends), with the file's `size` and `eof`.
 
 ## Transport
 
@@ -47,14 +82,20 @@ The `.pkg` installs:
 | Path | What |
 |---|---|
 | `/usr/local/libexec/devicelab/devicelab-guest-agent` | the daemon |
+| `/usr/local/libexec/devicelab/devicelab-guest-session` | the session helper |
 | `/Library/LaunchDaemons/dev.devicelab.guest-agent.plist` | launchd job `dev.devicelab.guest-agent` (runs as root, `RunAtLoad`, `KeepAlive`) |
-| `/Library/Logs/DeviceLab/guest-agent.log` | stdout and stderr |
+| `/Library/LaunchAgents/dev.devicelab.guest-session.plist` | launchd job `dev.devicelab.guest-session` in each user's Aqua session (`RunAtLoad`, `KeepAlive`) |
+| `/var/run/devicelab/session.sock` | the relay socket (created by the daemon at start; `/var/run` is cleared at boot) |
+| `/Library/Logs/DeviceLab/guest-agent.log` | the daemon's stdout and stderr |
+| `~/Library/Logs/DeviceLab/guest-session.log` | the helper's log, per user |
 
-`preinstall` boots out a running agent; `postinstall` creates the token and log directories and bootstraps the daemon. To remove it by hand:
+`preinstall` boots out a running daemon and the console user's helper; `postinstall` creates the token and log directories, bootstraps the daemon and, when a user is logged in at the console, bootstraps the helper in their GUI session (`launchctl bootstrap gui/<uid>`). Otherwise the helper starts at the next login. To remove it by hand:
 
 ```sh
+launchctl bootout gui/$(id -u)/dev.devicelab.guest-session
 sudo launchctl bootout system/dev.devicelab.guest-agent
-sudo rm /Library/LaunchDaemons/dev.devicelab.guest-agent.plist /usr/local/libexec/devicelab/devicelab-guest-agent
+sudo rm /Library/LaunchAgents/dev.devicelab.guest-session.plist /Library/LaunchDaemons/dev.devicelab.guest-agent.plist \
+  /usr/local/libexec/devicelab/devicelab-guest-agent /usr/local/libexec/devicelab/devicelab-guest-session
 sudo pkgutil --forget dev.devicelab.guest-agent
 ```
 
@@ -66,12 +107,12 @@ On a Mac with Xcode or a Swift toolchain:
 VERSION=0.1.0 agent/packaging/build-pkg.sh
 ```
 
-It builds a release arm64 binary (DeviceLab macOS VMs run on Apple silicon only) and writes to `agent/out/`:
+It builds release arm64 binaries of the daemon and the helper (DeviceLab macOS VMs run on Apple silicon only) and writes to `agent/out/`:
 
 - `devicelab-guest-agent-<version>-macos-arm64.pkg`
 - `devicelab-guest-agent-<version>-macos-arm64.pkg.sha256`
 
-`VERSION` must match `AgentInfo.version` in `Sources/DeviceLabGuestAgent/Health.swift`. Signing is optional and comes from the build machine's keychain, never from this repository: `CODESIGN_IDENTITY` (Developer ID Application, signs the binary with the hardened runtime), `INSTALLER_IDENTITY` (Developer ID Installer, signs the package) and `NOTARY_PROFILE` (a `notarytool` keychain profile; notarizes and staples). Unset, the package is unsigned, which is fine for testing in a VM.
+`VERSION` must match `AgentInfo.version` in `Sources/DeviceLabGuestAgent/Health.swift`. Signing is optional and comes from the build machine's keychain, never from this repository: `CODESIGN_IDENTITY` (Developer ID Application, signs both binaries with the hardened runtime), `INSTALLER_IDENTITY` (Developer ID Installer, signs the package) and `NOTARY_PROFILE` (a `notarytool` keychain profile; notarizes and staples). Unset, the package is unsigned, which is fine for testing in a VM.
 
 A release is a GitHub release tagged `agent-v<version>` with both files attached. DeviceLab pins the `.pkg` by URL and **sha256** in `apps/api/app/engines/apple_vz/components.json` (ADR-0029 decision 5); a new agent version reaches users only when DeviceLab bumps that pin.
 
@@ -83,18 +124,21 @@ swift build
 swift test
 ```
 
-The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener is macOS-only and is not exercised by tests; checking it needs a DeviceLab macOS VM.
+The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. The relay tests run the real daemon (server and hub) and a real session helper over Unix sockets: capabilities with and without the helper, a helper of another uid refused, a helper dropped when its user leaves the console, a helper dying mid-call, `exec` through the relay (success, non-zero exit, timeout, binary output) answered out of order, pipelined `push_file` chunks, and an abandoned upload cleaned up when its host connection ends. `exec` and file transfer also have their own tests (process-group kill on timeout, stdin, truncation, chunk and size limits, atomic rename). They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener is macOS-only and is not exercised by tests; checking it needs a DeviceLab macOS VM.
 
-Run locally against a token file:
+Run locally against a token file, with the helper running as you (`--session-allow-uid` replaces the console-user check; for development only):
 
 ```sh
 printf 'dev-token' > /tmp/guest-token && chmod 600 /tmp/guest-token
-swift run devicelab-guest-agent --listen tcp:7070 --token-file /tmp/guest-token
-printf '%s\n' '{"id":1,"method":"hello","params":{"protocol":"devicelab-guest/1","token":"dev-token"}}' '{"id":2,"method":"health"}' | nc 127.0.0.1 7070
+swift run devicelab-guest-agent --listen tcp:7070 --token-file /tmp/guest-token \
+  --session-socket /tmp/dl-session.sock --session-allow-uid "$(id -u)" &
+swift run devicelab-guest-session --connect /tmp/dl-session.sock &
+printf '%s\n' '{"id":1,"method":"hello","params":{"protocol":"devicelab-guest/1","token":"dev-token"}}' \
+  '{"id":2,"method":"exec","params":{"argv":["sw_vers"]}}' | nc 127.0.0.1 7070
 ```
 
 ## Adding a capability
 
-Later plan items each add one capability: MAC-5 (exec and files), MAC-6 (apps), MAC-7 (the accessibility tree), MAC-8 (URL, clipboard, display). Implement `Capability` (a name plus its methods) and register it in `AgentServer.defaultRegistry()`. Advertise it only when the agent can really serve it (for example, `ui_tree` only with the Accessibility permission granted), and take the method names from the protocol document. `ProtocolMethods.all` in `Capabilities.swift` lists every method the protocol defines; extend it when DeviceLab adds one.
+Later plan items each add one capability: MAC-6 (apps), MAC-7 (the accessibility tree), MAC-8 (URL, clipboard, display). A method the root daemon can serve itself implements `Capability` (a name plus its methods) and is registered in `AgentServer.defaultRegistry()`. A method that needs the user's GUI session goes to the helper: add it to `SessionHelperProtocol.relayedMethods` (`Relay.swift`) and to `SessionHelper.methods` and its dispatch (`Helper.swift`); long-running ones also go in `CapabilityRegistry.concurrentMethods`. Advertise it only when the agent can really serve it (for example, `ui_tree` only with the Accessibility permission granted), and take the method names from the protocol document. `ProtocolMethods.all` in `Capabilities.swift` lists every method the protocol defines; extend it when DeviceLab adds one.
 
-Methods such as `ui_tree`, `open_url` and the clipboard need the logged-in user's GUI session, which a root launchd daemon does not have. How the agent reaches it (a per-user LaunchAgent helper, for instance) is a decision for MAC-7 and MAC-8; `exec` runs commands as the macOS user the agent was installed for (MAC-5).
+Methods such as `ui_tree`, `open_url` and the clipboard need the logged-in user's GUI session, which a root launchd daemon does not have; they go through the session helper like `exec`. The Accessibility permission for `ui_tree` (MAC-7) then belongs to the helper binary.

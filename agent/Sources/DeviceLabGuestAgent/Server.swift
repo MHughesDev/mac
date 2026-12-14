@@ -19,10 +19,13 @@ public final class AgentServer: @unchecked Sendable {
         self.log = log
     }
 
-    /// The capabilities this build serves. MAC-5..MAC-8 add theirs here.
-    public static func defaultRegistry() -> CapabilityRegistry {
+    /// The capabilities this build serves. MAC-6..MAC-8 add theirs here.
+    /// With a `relay`, the session-helper methods (`exec`, `push_file`,
+    /// `pull_file`) are relayed to the helper while it is connected.
+    public static func defaultRegistry(relay: SessionRelay? = nil) -> CapabilityRegistry {
         let registry = CapabilityRegistry()
-        registry.register(HealthCapability())
+        registry.register(HealthCapability(relay: relay))
+        if let relay { registry.attachRelay(relay) }
         return registry
     }
 
@@ -70,8 +73,18 @@ public final class AgentServer: @unchecked Sendable {
     /// Serves one connection until the peer hangs up or the session asks to
     /// close it.
     func run(_ connection: Connection) {
-        defer { connection.closeConnection() }
         let session = GuestSession(registry: registry, tokens: tokens, info: info, log: log)
+        defer {
+            connection.closeConnection()
+            session.close()
+        }
+        // Replies may come from other threads (a long `exec`); the
+        // connection serializes whole messages and drops any sent after it
+        // closes.
+        let respond: @Sendable (SessionReply) -> Void = { reply in
+            guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
+            if reply.closeAfter { connection.closeConnection() }
+        }
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
@@ -80,9 +93,7 @@ public final class AgentServer: @unchecked Sendable {
             framer.append(buffer[0..<n])
             do {
                 while let line = try framer.nextLine() {
-                    let reply = session.handle(line: line)
-                    guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
-                    if reply.closeAfter { return }
+                    session.handle(line: line, respond: respond)
                 }
             } catch {
                 let tooLong = ProtocolError(.badParams, "request line exceeds \(framer.maxLineBytes) bytes")

@@ -28,24 +28,42 @@ public struct AgentInfo: Sendable, Equatable {
 }
 
 /// The `health` method: `{"ok": true, "uptime_s": n}` while the agent is
-/// serving. DeviceLab's health check for the device calls it. (`uptime_s` is an
-/// extra result field; the protocol lets hosts ignore fields they do not know.)
+/// serving. DeviceLab's health check for the device calls it. (`uptime_s` and
+/// `session_helper` are extra result fields; the protocol lets hosts ignore
+/// fields they do not know.)
+///
+/// With a session-helper relay, `session_helper` says whether the helper is
+/// connected and, when it is not, `message` says which methods wait for it.
+/// `ok` stays true: the agent itself works; the relayed methods are simply
+/// not advertised until a user logs in.
 public struct HealthCapability: Capability {
     public let name = "health"
     private let started: Date
+    private let relay: SessionRelay?
 
-    public init(started: Date = Date()) {
+    public init(started: Date = Date(), relay: SessionRelay? = nil) {
         self.started = started
+        self.relay = relay
     }
 
     public var methods: [String: MethodHandler] {
         let started = self.started
+        let relay = self.relay
         return [
             "health": { _ in
-                .object([
+                var result: [String: JSONValue] = [
                     "ok": .bool(true),
                     "uptime_s": .int(max(0, Int(Date().timeIntervalSince(started)))),
-                ])
+                ]
+                if let relay {
+                    let connected = !relay.availableMethods.isEmpty
+                    result["session_helper"] = .bool(connected)
+                    if !connected {
+                        let names = SessionHelperProtocol.relayedMethods.joined(separator: ", ")
+                        result["message"] = .string("session helper not connected (no user logged in to the GUI session); \(names) unavailable")
+                    }
+                }
+                return .object(result)
             },
         ]
     }
