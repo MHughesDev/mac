@@ -54,8 +54,9 @@ extension Capability {
 ///
 /// Two kinds of method: those the daemon serves itself (registered
 /// capabilities, such as `health`), and those it relays to the session helper
-/// in the logged-in user's GUI session (`exec`, `launch_app`,
-/// `terminate_app`; later `ui_tree`, `open_url`, the clipboard; see `Relay.swift`). A relayed method is advertised, and served, only while a
+/// in the logged-in user's GUI session (`exec`, `launch_app` /
+/// `terminate_app`, `open_url`, the clipboard, `set_display_size`; later
+/// `ui_tree`; see `Relay.swift`). A relayed method is advertised, and served, only while a
 /// helper that serves it is connected; otherwise a call gets `unsupported`
 /// with a message saying the helper is not connected.
 public final class CapabilityRegistry: @unchecked Sendable {

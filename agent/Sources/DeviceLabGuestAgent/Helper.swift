@@ -23,26 +23,42 @@ public final class SessionHelper: @unchecked Sendable {
     private let connect: () throws -> Connection
     private let execCwd: String
     private let apps: AppController?
+    private let desktop: DesktopServices?
+    private let desktopOnMainQueue: Bool
     private let log: LogSink
     private let lock = NSLock()
     private var connection: Connection?
     private var stopped = false
 
+    /// `desktop` serves `open_url`, the clipboard and `set_display_size`
+    /// (AppKit and CoreGraphics on macOS; nil on Linux, where the helper
+    /// serves only `exec`; tests pass a double).
     public init(connect: @escaping () throws -> Connection,
                 execCwd: String = ExecRunner.userHome(),
                 apps: AppController? = AppControllers.platformDefault(),
+                desktop: DesktopServices? = Desktop.platformDefault(),
+                desktopOnMainQueue: Bool = false,
                 log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
         self.apps = apps
+        self.desktop = desktop
+        self.desktopOnMainQueue = desktopOnMainQueue
         self.log = log
     }
 
-    /// The methods this helper serves; the daemon relays only those. The app
-    /// methods (and the internal `running_apps`) need an `AppController`,
-    /// which exists on macOS only.
+    /// The methods this helper serves; the daemon relays only those.
+    public static let baseMethods = ["exec"]
+
+    /// What this helper registers with the daemon: `exec`, plus the app
+    /// methods (and the internal `running_apps`) when it has an
+    /// `AppController`, plus the desktop methods its `DesktopServices` can
+    /// serve. Both exist on macOS only.
     public var methods: [String] {
-        ["exec"] + (apps == nil ? [] : AppMethods.helperMethods)
+        let desktopMethods = desktop?.methods ?? []
+        return Self.baseMethods
+            + (apps == nil ? [] : AppMethods.helperMethods)
+            + Desktop.allMethods.filter { desktopMethods.contains($0) }
     }
 
     private var isStopped: Bool {
@@ -112,7 +128,7 @@ public final class SessionHelper: @unchecked Sendable {
             "id": .int(0), "method": .string("register"),
             "params": .object([
                 "version": .string(AgentInfo.version),
-                "methods": .array(self.methods.map { .string($0) }),
+                "methods": .array(methods.map { .string($0) }),
             ]),
         ])
         guard connection.sendAll(LineFramer.frame(register)) else { return .disconnected }
@@ -138,7 +154,7 @@ public final class SessionHelper: @unchecked Sendable {
                         return .refused(error["message"]?.stringValue ?? "refused")
                     }
                     registered = message["result"]?["ok"] == .bool(true)
-                    if registered { log("registered with the daemon: \(self.methods.joined(separator: ","))") }
+                    if registered { log("registered with the daemon: \(methods.joined(separator: ","))") }
                     continue
                 }
                 dispatch(message, on: connection)
@@ -147,7 +163,10 @@ public final class SessionHelper: @unchecked Sendable {
     }
 
     /// `exec` and the app methods run on their own threads, so a long command
-    /// or a slow quit holds up nothing.
+    /// or a slow quit holds up nothing. The desktop methods are quick and
+    /// answered in order: on this thread, or on the main queue when
+    /// `desktopOnMainQueue` is set (`devicelab-guest-session` on macOS, whose
+    /// main thread runs the main run loop; AppKit prefers the main thread).
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -174,6 +193,15 @@ public final class SessionHelper: @unchecked Sendable {
             }
             // terminate_app waits for the app to quit; launch_app for LaunchServices.
             Thread { respond(Self.run { try AppMethods.handle(method, params, controller: apps) }) }.start()
+        case _ where Desktop.allMethods.contains(method):
+            guard let desktop, desktop.methods.contains(method) else {
+                return respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
+            }
+            if desktopOnMainQueue && !Thread.isMainThread {
+                respond(DispatchQueue.main.sync { Self.run { try Desktop.handle(method, params, with: desktop) } })
+            } else {
+                respond(Self.run { try Desktop.handle(method, params, with: desktop) })
+            }
         default:
             respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
         }

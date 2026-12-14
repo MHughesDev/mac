@@ -475,9 +475,10 @@ final class AppRelayTests: XCTestCase {
         return try h.hello(token: token)["result"]?["capabilities"]
     }
 
-    private func startHelper(apps: AppController?) throws {
+    private func startHelper(apps: AppController?, desktop: DesktopServices? = nil) throws {
         let path = hubPath
-        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: mac.root, apps: apps)
+        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: mac.root,
+                                   apps: apps, desktop: desktop)
         helper.start(retry: 0.05, refusedRetry: 0.05)
         self.helper = helper
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5), "helper did not connect")
@@ -512,6 +513,15 @@ final class AppRelayTests: XCTestCase {
         helper?.stop()
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(connected: false, timeout: 5))
         XCTAssertEqual(try capabilities(), ids(daemonMethods))
+    }
+
+    func testAHelperWithAppsAndDesktopOffersBoth() throws {
+        try startHelper(apps: controller, desktop: FakeDesktop())
+        XCTAssertEqual(try capabilities(), ids(daemonMethods + ["exec", "launch_app", "terminate_app"] + Desktop.allMethods))
+        let h = try host()
+        XCTAssertNotNil(try h.call("launch_app", ["bundle_id": .string("com.example.editor")])["result"]?["pid"])
+        XCTAssertEqual(try h.call("clipboard_set", ["text": .string("hi")])["result"], .object([:]))
+        XCTAssertEqual(try h.call("clipboard_get")["result"], .object(["text": .string("hi")]))
     }
 
     func testLaunchListAndTerminate() throws {
