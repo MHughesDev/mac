@@ -1,0 +1,607 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "capabilities",
+  "description": "Capability gating: a method hello did not list is refused. Runs only where the guest leaves the method out.",
+  "vectors": [
+    {
+      "name": "absent-exec",
+      "description": "exec, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "exec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "exec",
+              "params": {
+                "argv": [
+                  "true"
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-push-file",
+      "description": "push_file, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "push_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-cap.bin",
+                "offset": 0,
+                "data_b64": "",
+                "final": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-pull-file",
+      "description": "pull_file, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "pull_file"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "pull_file",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-cap.bin",
+                "offset": 0,
+                "length": 16
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-install-app",
+      "description": "install_app, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "install_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "install_app",
+              "params": {
+                "path": "{{tmp}}/devicelab-conformance-cap.pkg"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-list-apps",
+      "description": "list_apps, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "list_apps"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "list_apps",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-launch-app",
+      "description": "launch_app, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "launch_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "launch_app",
+              "params": {
+                "bundle_id": "com.example.DeviceLabConformance"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-terminate-app",
+      "description": "terminate_app, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "terminate_app"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "terminate_app",
+              "params": {
+                "bundle_id": "com.example.DeviceLabConformance"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-ui-tree",
+      "description": "ui_tree, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "ui_tree"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "ui_tree",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-open-url",
+      "description": "open_url, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": "https://example.com/"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-clipboard-get",
+      "description": "clipboard_get, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "clipboard_get"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "clipboard_get",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-clipboard-set",
+      "description": "clipboard_set, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "clipboard_set"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "clipboard_set",
+              "params": {
+                "text": "devicelab"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-set-display-size",
+      "description": "set_display_size, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "set_display_size"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_display_size",
+              "params": {
+                "width": 1280,
+                "height": 800
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-tap",
+      "description": "tap, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "tap"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "tap",
+              "params": {
+                "x": 1,
+                "y": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-type-text",
+      "description": "type_text, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "type_text"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "type_text",
+              "params": {
+                "text": "devicelab"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-swipe",
+      "description": "swipe, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "swipe"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "swipe",
+              "params": {
+                "x1": 1,
+                "y1": 1,
+                "x2": 2,
+                "y2": 2
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absent-alerts",
+      "description": "alerts, a /1 method, when hello did not list it gets unsupported (whether or not the guest implements it).",
+      "spec": "#capabilities",
+      "transport": "both",
+      "requires": {
+        "capabilities_absent": [
+          "alerts"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "alerts",
+              "params": {
+                "action": "list"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
