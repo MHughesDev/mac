@@ -391,7 +391,18 @@ fn full_lifecycle() {
     let argv = h.argv(&d);
     assert_eq!(arg_after(&argv, "-machine"), ["q35"]);
     assert_eq!(arg_after(&argv, "-accel"), ["tcg,thread=multi"]);
-    assert_eq!(arg_after(&argv, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+    assert_eq!(
+        arg_after(&argv, "-vnc"),
+        ["127.0.0.1:0,to=99,password=on,share=ignore"]
+    );
+    // The guest channel: the port the runtime info names is the one QEMU listens on, on loopback.
+    let channel = rt.guest_channel.expect("a guest channel");
+    assert!(
+        argv.iter().any(|a| a.contains(&format!(
+            "socket,id=devicelab-guest,host=127.0.0.1,port={channel},server=on"
+        ))),
+        "{argv:?}"
+    );
     assert_eq!(
         arg_after(&argv, "-smp"),
         ["cpus=1,sockets=1,cores=1,threads=1"]
@@ -411,9 +422,10 @@ fn full_lifecycle() {
     let t = Duration::from_secs(5);
     let mut c = RfbClient::connect(&vnc.host, vnc.port, Some(&vnc.password), t).unwrap();
     let fb = c.update(false).unwrap();
+    // The fake's screen has the size the VGA device was asked for: the device's display.
     assert_eq!(
-        (fb.width, fb.height),
-        (fake_system::FB_W, fake_system::FB_H)
+        (u32::from(fb.width), u32::from(fb.height)),
+        (d.spec.display.width, d.spec.display.height)
     );
     assert!(!fb.is_blank());
     drop(c);

@@ -8,6 +8,11 @@
 //!   initialise its accelerator), `no_qmp` (never open QMP), `ignore_powerdown` (the guest ignores the power
 //!   button), `ignore_quit` (only a kill ends it).
 //! - `savevm`, `loadvm` and `delvm` change the snapshots in the fake disk (see `fake_img`).
+//! - The RFB framebuffer has the size the VGA device asks for (`xres`, `yres`; 64x48 without them), and follows a
+//!   `set_display_size` the fake guest agent receives.
+//! - A `-chardev socket,id=devicelab-guest,...,server=on` is the guest channel: the fake listens on its port and
+//!   answers `devicelab-guest/1` as a minimal agent holding the token in `guest-token` (`hello`, `health`,
+//!   `set_display_size`; scenario `no_guest` leaves the channel with nobody behind it).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +26,7 @@ use serde_json::{json, Value};
 
 use crate::fake_img::{now, FakeImage, FakeSnapshot};
 
+/// The framebuffer of a VGA device that names no size.
 pub const FB_W: u16 = 64;
 pub const FB_H: u16 = 48;
 
@@ -33,6 +39,8 @@ struct State {
     password: Mutex<Option<String>>,
     log: Mutex<fs::File>,
     unix_socket: Option<PathBuf>,
+    /// The framebuffer's size now.
+    fb: Mutex<(u16, u16)>,
 }
 
 impl State {
@@ -104,6 +112,24 @@ pub fn main(args: Vec<String>) {
         .and_then(|d| key(d, "file"))
         .map(PathBuf::from)
         .expect("a disk0 drive");
+    let vga = args
+        .iter()
+        .find(|a| a.starts_with("VGA,"))
+        .map(String::as_str)
+        .unwrap_or("");
+    let fb = (
+        key(vga, "xres")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(FB_W),
+        key(vga, "yres")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(FB_H),
+    );
+    let guest_port: Option<u16> = args
+        .iter()
+        .find(|a| a.contains("id=devicelab-guest"))
+        .and_then(|a| key(a, "port"))
+        .and_then(|p| p.parse().ok());
     let vnc = opt(&args, "-vnc").expect("-vnc");
     assert!(
         vnc.starts_with("127.0.0.1:"),
@@ -129,7 +155,21 @@ pub fn main(args: Vec<String>) {
         password: Mutex::new(None),
         log: Mutex::new(log),
         unix_socket: unix_socket.clone(),
+        fb: Mutex::new(fb),
     });
+
+    if let Some(port) = guest_port {
+        let l = TcpListener::bind(("127.0.0.1", port)).expect("the guest channel port");
+        let st = state.clone();
+        std::thread::spawn(move || {
+            for conn in l.incoming().flatten() {
+                let st = st.clone();
+                std::thread::spawn(move || {
+                    let _ = serve_guest(&st, conn);
+                });
+            }
+        });
+    }
 
     let st = state.clone();
     std::thread::spawn(move || {
@@ -307,9 +347,10 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
     s.write_all(&0u32.to_be_bytes())?;
     let mut shared = [0u8; 1];
     s.read_exact(&mut shared)?;
+    let (fb_w, fb_h) = *st.fb.lock().unwrap();
     let mut init = Vec::new();
-    init.extend_from_slice(&FB_W.to_be_bytes());
-    init.extend_from_slice(&FB_H.to_be_bytes());
+    init.extend_from_slice(&fb_w.to_be_bytes());
+    init.extend_from_slice(&fb_h.to_be_bytes());
     init.extend_from_slice(&[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
     let name = b"fake";
     init.extend_from_slice(&(name.len() as u32).to_be_bytes());
@@ -336,18 +377,103 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                 let mut rest = [0u8; 9];
                 s.read_exact(&mut rest)?;
                 let mut msg = vec![0u8, 0, 0, 1];
-                for v in [0u16, 0, FB_W, FB_H] {
+                let (w, h) = (fb_w, fb_h);
+                for v in [0u16, 0, w, h] {
                     msg.extend_from_slice(&v.to_be_bytes());
                 }
                 msg.extend_from_slice(&0i32.to_be_bytes());
-                for i in 0..(usize::from(FB_W) * usize::from(FB_H)) {
+                msg.reserve(usize::from(w) * usize::from(h) * 4);
+                for i in 0..(usize::from(w) * usize::from(h)) {
                     msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
                 }
                 // A bell first: the client must skip it.
                 s.write_all(&[2])?;
                 s.write_all(&msg)?;
             }
+            // SetEncodings is 2 above; KeyEvent, PointerEvent and ClientCutText, which a client may send too.
+            4 => {
+                let mut rest = [0u8; 7];
+                s.read_exact(&mut rest)?;
+                st.log(&format!(
+                    "rfb key down={} sym={:#x}",
+                    rest[0],
+                    u32::from_be_bytes([rest[3], rest[4], rest[5], rest[6]])
+                ));
+            }
+            5 => {
+                let mut rest = [0u8; 5];
+                s.read_exact(&mut rest)?;
+                st.log(&format!(
+                    "rfb pointer buttons={:#04x} x={} y={}",
+                    rest[0],
+                    u16::from_be_bytes([rest[1], rest[2]]),
+                    u16::from_be_bytes([rest[3], rest[4]])
+                ));
+            }
             _ => return Ok(()),
         }
+    }
+}
+
+/// The fake guest agent behind the guest channel: `devicelab-guest/1`, JSON lines, a token in `guest-token`.
+fn serve_guest(st: &State, conn: TcpStream) -> std::io::Result<()> {
+    let mut w = conn.try_clone()?;
+    let mut r = BufReader::new(conn);
+    if st.has("no_guest") {
+        // Nobody answers: read until the host goes away.
+        let mut sink = Vec::new();
+        r.read_to_end(&mut sink)?;
+        return Ok(());
+    }
+    let token = fs::read_to_string("guest-token")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let mut authed = false;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if r.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let req: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
+        let id = req.get("id").cloned().unwrap_or(Value::Null);
+        let method = req["method"].as_str().unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or(json!({}));
+        let err =
+            |code: &str, msg: &str| json!({"id": id, "error": {"code": code, "message": msg}});
+        let reply = match (method, authed) {
+            ("hello", false) => {
+                if params["token"].as_str() != Some(token.as_str()) || token.is_empty() {
+                    let _ = writeln!(w, "{}", err("unauthorized", "wrong token"));
+                    return Ok(());
+                }
+                authed = true;
+                json!({"id": id, "result": {
+                    "protocol": "devicelab-guest/1",
+                    "guest": {"name": "devicelab-guest-agent", "version": "fake"},
+                    "capabilities": ["set_display_size"]}})
+            }
+            ("hello", true) => err("bad_params", "already said hello"),
+            (_, false) => err("unauthorized", "say hello first"),
+            ("health", true) => json!({"id": id, "result": {"ok": true}}),
+            ("set_display_size", true) => {
+                let w16 = |k: &str| params[k].as_u64().map(|v| v.min(4096) as u16);
+                match (w16("width"), w16("height")) {
+                    (Some(width), Some(height)) if width > 0 && height > 0 => {
+                        *st.fb.lock().unwrap() = (width, height);
+                        st.log(&format!("guest set_display_size {width}x{height}"));
+                        json!({"id": id, "result": {"width": width, "height": height}})
+                    }
+                    _ => err("bad_params", "width and height"),
+                }
+            }
+            _ => err("unknown_method", "no such method"),
+        };
+        writeln!(w, "{reply}")?;
+        w.flush()?;
     }
 }

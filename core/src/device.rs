@@ -11,7 +11,9 @@ use crate::macos::setup::SetupState;
 use crate::spec::{DeviceSpec, ImageRef};
 use crate::state::DeviceState;
 
-/// A device's id: a random UUID, also the name of its directory in the store.
+/// A device's id. The emulator itself makes random UUIDs; in headless mode DeviceLab chooses the id
+/// (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, which a UUID matches). The store derives the device's directory name
+/// from it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DeviceId(pub String);
@@ -21,9 +23,14 @@ impl DeviceId {
         DeviceId(uuid::Uuid::new_v4().to_string())
     }
 
-    /// Whether this is an id the store made: a UUID, so it is always safe as a directory name.
+    /// Whether this is an id the store accepts: 1 to 64 characters of `A-Z a-z 0-9 . _ -`, the first of them a
+    /// letter or digit. Such an id is never a path (no separator, never `.` or `..`).
     pub fn is_well_formed(&self) -> bool {
-        uuid::Uuid::parse_str(&self.0).is_ok()
+        let b = self.0.as_bytes();
+        (1..=64).contains(&b.len())
+            && b[0].is_ascii_alphanumeric()
+            && b.iter()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
     }
 }
 
@@ -54,9 +61,14 @@ pub struct Device {
 }
 
 impl Device {
-    /// A new device in the `creating` state. Its setup is `required` when macOS has to be installed from a recovery
-    /// image, and `done` when the person brought a disk image.
+    /// A new device in the `creating` state, with a random id.
     pub fn new(spec: DeviceSpec, backend: BackendKind) -> Self {
+        Self::with_id(DeviceId::random(), spec, backend)
+    }
+
+    /// A new device in the `creating` state, with the id the caller chose. Its setup is `required` when macOS has to
+    /// be installed from a recovery image, and `done` when the person brought a disk image.
+    pub fn with_id(id: DeviceId, spec: DeviceSpec, backend: BackendKind) -> Self {
         let created_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -66,7 +78,7 @@ impl Device {
             ImageRef::Disk { .. } => SetupState::Done,
         };
         Device {
-            id: DeviceId::random(),
+            id,
             spec,
             state: DeviceState::Creating,
             backend,

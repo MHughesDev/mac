@@ -3,12 +3,14 @@
 
 use std::sync::Arc;
 
-use crate::backend::{Backend, BackendKind, RuntimeInfo, SnapshotInfo};
+use crate::backend::{
+    Backend, BackendKind, HostCheck, RuntimeInfo, SnapshotInfo, StopOptions, VmExit,
+};
 use crate::device::{Device, DeviceId};
 use crate::error::{Error, Result};
 use crate::macos::osk;
 use crate::macos::setup::{self, Assessment, GuestProbe, NoGuestProbe, SetupSignals, SetupState};
-use crate::spec::DeviceSpec;
+use crate::spec::{DeviceSpec, DisplaySpec};
 use crate::state::{DeviceState, Event};
 use crate::store::DeviceStore;
 
@@ -69,6 +71,20 @@ impl Emulator {
     /// Creates a device: validates the spec, records it as `creating`, has the backend make its files, and leaves
     /// it `stopped`. When the backend fails, nothing is kept.
     pub fn create(&self, spec: DeviceSpec) -> Result<Device> {
+        self.create_with_id(DeviceId::random(), spec)
+    }
+
+    /// [`create`](Self::create) with the id the caller chose (headless mode: DeviceLab chooses every id). An id
+    /// that is not well formed is [`Error::NotFound`] (as everywhere), one that is taken [`Error::AlreadyExists`].
+    pub fn create_with_id(&self, id: DeviceId, spec: DeviceSpec) -> Result<Device> {
+        if !id.is_well_formed() {
+            return Err(Error::InvalidSpec(format!("{:?} is not a device id", id.0)));
+        }
+        match self.store.get(&id) {
+            Ok(_) => return Err(Error::AlreadyExists(id.0)),
+            Err(Error::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
         spec.validate()?;
         let kind = self.backend.kind();
         if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
@@ -84,7 +100,7 @@ impl Emulator {
                 )));
             }
         }
-        let mut device = Device::new(spec, kind);
+        let mut device = Device::with_id(id, spec, kind);
         self.store.save(&device)?;
         let dir = self.store.device_dir(&device.id)?;
         if let Err(e) = self.backend.create(&device, &dir) {
@@ -199,6 +215,78 @@ impl Emulator {
     /// Shuts a device down; it ends `stopped`.
     pub fn stop(&self, id: &DeviceId) -> Result<Device> {
         self.run(id, Event::Stop, Event::Stopped, |b, d, dir| b.stop(d, dir))
+    }
+
+    /// Shuts a device down as asked: at once with `opts.force`, else gracefully for at most `opts.timeout`; it ends
+    /// `stopped`.
+    pub fn stop_with(&self, id: &DeviceId, opts: StopOptions) -> Result<Device> {
+        self.run(id, Event::Stop, Event::Stopped, |b, d, dir| {
+            b.stop_with(d, dir, opts)
+        })
+    }
+
+    /// Powers the device's VM off at once without touching the device's recorded state: the way to cut short a
+    /// stop or a start that another thread is running through [`stop_with`](Self::stop_with) or
+    /// [`start`](Self::start), which then end as usual.
+    pub fn power_off(&self, id: &DeviceId) -> Result<()> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.stop_with(&device, &dir, StopOptions::FORCE)
+    }
+
+    /// Whether the backend can run devices on this host, and its accelerator.
+    pub fn check(&self) -> HostCheck {
+        self.backend.check()
+    }
+
+    /// Whether a running device works: `None` when it does, else what is wrong.
+    pub fn device_health(&self, id: &DeviceId) -> Result<Option<String>> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.health(&device, &dir)
+    }
+
+    /// Notices a VM that ended on its own: when the device is recorded `running` but its VM is gone, records the
+    /// device `stopped` (the guest shut itself down, or the backend does not know how it ended) or `error` (the VM
+    /// crashed), and says which. `None` when nothing changed.
+    pub fn reconcile(&self, id: &DeviceId) -> Result<Option<VmExit>> {
+        let mut device = self.store.get(id)?;
+        if device.state != DeviceState::Running {
+            return Ok(None);
+        }
+        let dir = self.store.device_dir(id)?;
+        if self.backend.runtime(&device, &dir)?.is_some() {
+            return Ok(None);
+        }
+        let exit = self.backend.take_exit(&device).unwrap_or(VmExit::Unknown);
+        let event = match exit {
+            VmExit::Crashed(_) => Event::Fail,
+            VmExit::Clean | VmExit::Unknown => Event::ObservedStopped,
+        };
+        device.state = device.state.apply(event)?;
+        self.store.save(&device)?;
+        Ok(Some(exit))
+    }
+
+    /// Records the display a device has from its next start on. Allowed while it is `stopped`, `error` or
+    /// `running` (a running device is resized live by its guest agent; this keeps the size for the next boot).
+    pub fn set_display(&self, id: &DeviceId, display: DisplaySpec) -> Result<Device> {
+        let mut device = self.store.get(id)?;
+        if !matches!(
+            device.state,
+            DeviceState::Stopped | DeviceState::Error | DeviceState::Running
+        ) {
+            return Err(Error::InvalidSpec(format!(
+                "the display of a {} device cannot be changed here",
+                device.state
+            )));
+        }
+        let mut spec = device.spec.clone();
+        spec.display = display;
+        spec.validate()?;
+        device.spec = spec;
+        self.store.save(&device)?;
+        Ok(device)
     }
 
     /// Resets a device to its clean state; a running device ends `running`, any other ends `stopped`. A failed

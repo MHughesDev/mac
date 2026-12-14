@@ -71,6 +71,12 @@ pub const PROVISION_FILE: &str = "provision.qcow2";
 pub const PID_FILE: &str = "qemu.pid";
 /// The guest's serial console.
 pub const SERIAL_FILE: &str = "serial.log";
+/// The address inside QEMU's user-mode network that the guest agent dials. Nothing is there: QEMU answers for it
+/// (`guestfwd`) and hands the connection's bytes to the guest channel's chardev. In the guest's usual `10.0.2.0/24`,
+/// above the gateway (.2), DNS (.3) and DHCP range (from .15).
+pub const GUEST_FWD_ADDR: &str = "10.0.2.100";
+/// The TCP port the guest agent dials on [`GUEST_FWD_ADDR`]. The same number the agent listens on for vsock.
+pub const GUEST_FWD_PORT: u16 = 7070;
 
 /// Everything the machine definition depends on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +101,10 @@ pub struct MachineConfig {
     pub installer: bool,
     /// Attach the provisioning disk (setup is not done, or the device runs an image the person brought).
     pub provision: bool,
+    /// A loopback TCP port QEMU listens on for the host side of the guest channel (the guest agent dials out to
+    /// [`GUEST_FWD_ADDR`]:[`GUEST_FWD_PORT`] over the guest's network; user-mode networking relays that connection
+    /// to this chardev). `None`: the device has no channel.
+    pub guest_channel: Option<u16>,
 }
 
 /// The CPU model macOS gets, the same under every accelerator. Haswell is the oldest Intel generation with AVX2,
@@ -159,7 +169,8 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
         cfg.display.width,
         cfg.display.height
     );
-    let vnc = format!("{LOOPBACK}:0,to={VNC_DISPLAY_MAX},password=on");
+    // share=ignore: every client shares the screen whatever its ClientInit asks (DeviceLab holds several).
+    let vnc = format!("{LOOPBACK}:0,to={VNC_DISPLAY_MAX},password=on,share=ignore");
     let QmpEndpoint::Unix(qmp_path) = &cfg.qmp;
     let qmp = format!(
         "unix:{},server=on,wait=off",
@@ -235,7 +246,24 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
             opt_value(&sm.mlb)
         ),
     ]);
-    push(&["-netdev", "user,id=net0"]);
+    // The guest channel: macOS has no vsock or virtio-serial driver, so the agent dials out over the guest's network
+    // (vmxnet3) to GUEST_FWD_ADDR; QEMU relays that connection to a chardev which listens on loopback only. The
+    // chardev is defined before the netdev that names it.
+    let netdev = match cfg.guest_channel {
+        Some(port) => {
+            push(&[
+                "-chardev",
+                &format!(
+                    "socket,id=devicelab-guest,host={LOOPBACK},port={port},server=on,wait=off"
+                ),
+            ]);
+            format!(
+                "user,id=net0,guestfwd=tcp:{GUEST_FWD_ADDR}:{GUEST_FWD_PORT}-chardev:devicelab-guest"
+            )
+        }
+        None => "user,id=net0".to_string(),
+    };
+    push(&["-netdev", &netdev]);
     push(&["-device", &nic]);
     push(&["-device", "qemu-xhci,id=xhci"]);
     push(&["-device", "usb-kbd,bus=xhci.0"]);
@@ -276,6 +304,7 @@ mod tests {
             osk: Secret::new(FAKE_OSK),
             installer: false,
             provision: false,
+            guest_channel: None,
         }
     }
 
@@ -415,7 +444,10 @@ mod tests {
         assert!(!joined.contains("0.0.0.0"), "{joined}");
         assert!(!joined.contains("hostfwd"), "{joined}");
         assert!(!joined.contains("tcp:"), "{joined}");
-        assert_eq!(after(&args, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+        assert_eq!(
+            after(&args, "-vnc"),
+            ["127.0.0.1:0,to=99,password=on,share=ignore"]
+        );
         assert_eq!(after(&args, "-qmp"), ["unix:qmp.sock,server=on,wait=off"]);
         assert_eq!(after(&args, "-display"), ["none"]);
         assert_eq!(after(&args, "-monitor"), ["none"]);
@@ -439,6 +471,39 @@ mod tests {
         assert_eq!(after(&args, "-qmp"), ["unix:qmp.sock,server=on,wait=off"]);
         // There is no TCP endpoint to ask for: the type has one variant.
         let QmpEndpoint::Unix(_) = unix();
+    }
+
+    #[test]
+    fn the_guest_channel_is_a_guestfwd_to_a_loopback_chardev() {
+        let mut c = cfg(unix());
+        let joined = build_args(&c).join(" ");
+        assert!(!joined.contains("guestfwd") && !joined.contains("virtio-serial"));
+        c.guest_channel = Some(5555);
+        let args = build_args(&c);
+        assert_eq!(
+            after(&args, "-chardev"),
+            ["socket,id=devicelab-guest,host=127.0.0.1,port=5555,server=on,wait=off"]
+        );
+        assert_eq!(
+            after(&args, "-netdev"),
+            ["user,id=net0,guestfwd=tcp:10.0.2.100:7070-chardev:devicelab-guest"]
+        );
+        let at = |needle: &str| args.iter().position(|a| a.starts_with(needle)).unwrap();
+        assert!(
+            at("socket,id=devicelab-guest") < at("user,id=net0"),
+            "chardev first"
+        );
+        let joined = args.join(" ");
+        assert!(
+            !joined.contains("virtio-serial")
+                && !joined.contains("0.0.0.0")
+                && !joined.contains("hostfwd"),
+            "{joined}"
+        );
+        // The NIC is the one macOS has a driver for.
+        assert!(after(&args, "-device")
+            .iter()
+            .any(|d| d.starts_with("vmxnet3,netdev=net0")));
     }
 
     #[test]

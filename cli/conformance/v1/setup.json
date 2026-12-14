@@ -1,0 +1,500 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "setup",
+  "description": "The setup phase: done after create for automatic images, required then in_progress for interactive ones, and what reset returns to.",
+  "vectors": [
+    {
+      "name": "setup-done-after-create",
+      "description": "A device made from an image whose setup is automatic is stopped with setup done after create.",
+      "spec": "#setup",
+      "requires": {
+        "variables": [
+          "automatic_image"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "setup": "done",
+                    "image": "{{automatic_image}}"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "setup": "done"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "setup-interactive",
+      "description": "From an interactive image: setup required after create; start makes it in_progress; a stop before it finishes makes it required again.",
+      "spec": "#setup",
+      "requires": {
+        "variables": [
+          "interactive_spec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "interactive_spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "setup": "required",
+                    "state": "creating"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "setup",
+                "data": {
+                  "device": "{{device}}",
+                  "setup": "in_progress",
+                  "previous": "required"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "setup": "in_progress"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "stop",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "state": "stopping"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "stopping"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "setup",
+                "data": {
+                  "device": "{{device}}",
+                  "setup": "required",
+                  "previous": "in_progress"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "setup": "required"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "setup-reset-before-done",
+      "description": "reset before setup is done returns the fresh device: setup stays required.",
+      "spec": "#reset",
+      "requires": {
+        "variables": [
+          "interactive_spec"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "interactive_spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "setup": "required"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "reset",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "resetting"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "resetting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "setup": "required"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "setup-reset-after-done",
+      "description": "reset once setup is done returns the baseline: setup stays done.",
+      "spec": "#reset",
+      "requires": {
+        "variables": [
+          "automatic_image"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "reset",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "resetting"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "resetting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "setup": "done"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -47,6 +47,8 @@ jobs:
       - name: Build the frontend the window crate embeds
         working-directory: app
         run: bun install --frozen-lockfile && bun run build
+      # The vendored conformance vectors match their SHA256SUMS (offline; CI never fetches them).
+      - run: cli/scripts/fetch-conformance.sh --verify
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

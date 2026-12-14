@@ -1,0 +1,387 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "envelope",
+  "description": "The request envelope and the check order: unreadable requests, ids, method names, params, before and after hello.",
+  "vectors": [
+    {
+      "name": "not-json",
+      "description": "A line that is not JSON gets bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "this is not json"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "not-an-object",
+      "description": "A JSON array is not a request: bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "[1,\"health\",{}]"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-missing",
+      "description": "A request without an id: bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"method\":\"health\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-boolean",
+      "description": "true is not an integer id: bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":true,\"method\":\"health\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-fraction",
+      "description": "1.5 is not an integer id: bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1.5,\"method\":\"health\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-string",
+      "description": "A string is not an integer id: bad_params with id null.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":\"1\",\"method\":\"health\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-missing",
+      "description": "A request with an id and no method: unknown_method with that id.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":4,\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-not-string",
+      "description": "A method that is not a string: unknown_method with that id.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":4,\"method\":7,\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params-not-object",
+      "description": "params that is not an object: bad_params with that id.",
+      "spec": "#check-order",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":4,\"method\":\"health\",\"params\":[1]}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method",
+      "description": "A method /1 does not define: unknown_method.",
+      "spec": "#capabilities",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":4,\"method\":\"teleport\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "envelope-before-auth-unreadable",
+      "description": "Before hello, an unreadable line still gets bad_params with id null (the envelope comes before authentication).",
+      "spec": "#check-order",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{not json"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "envelope-before-auth-no-method",
+      "description": "Before hello, a request with no method gets unknown_method, not unauthorized.",
+      "spec": "#check-order",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":3}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params-may-be-omitted",
+      "description": "A request without params is served as with {}.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"list\"}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "devices": {
+                    "$type": "array"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

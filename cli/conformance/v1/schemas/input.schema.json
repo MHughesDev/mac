@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MHughesDev/device_lab/docs/api/emulator-protocol-conformance/v1/schemas/input.schema.json",
+  "title": "devicelab-emu/1 input methods: the params of each method",
+  "description": "Normative (docs/api/emulator-protocol.md, Input). One definition per method, `device` included. A request that does not validate gets bad_params; so does a point outside the screen or a button the device's model lacks, which depend on the device and are checked after it. Parameters a definition does not name are ignored.",
+  "$defs": {
+    "device": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+    "coord": {"type": "integer", "minimum": 0},
+    "modifiers": {"type": "array", "uniqueItems": true, "items": {"enum": ["Control", "Shift", "Alt", "Meta"]}},
+    "press": {"enum": ["press", "down", "up"]},
+    "input_pointer": {
+      "type": "object",
+      "required": ["device", "action", "x", "y"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "action": {"enum": ["move", "down", "up", "click", "double_click", "scroll"]},
+        "x": {"$ref": "#/$defs/coord"},
+        "y": {"$ref": "#/$defs/coord"},
+        "button": {"enum": ["left", "right", "middle"]},
+        "dx": {"type": "integer"},
+        "dy": {"type": "integer"},
+        "modifiers": {"$ref": "#/$defs/modifiers"}
+      }
+    },
+    "input_touch": {
+      "type": "object",
+      "required": ["device", "action", "x", "y"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "action": {"enum": ["tap", "long_press", "swipe", "down", "move", "up"]},
+        "x": {"$ref": "#/$defs/coord"},
+        "y": {"$ref": "#/$defs/coord"},
+        "x2": {"$ref": "#/$defs/coord"},
+        "y2": {"$ref": "#/$defs/coord"},
+        "duration_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
+      },
+      "if": {"properties": {"action": {"const": "swipe"}}},
+      "then": {"required": ["x2", "y2"]}
+    },
+    "input_key": {
+      "type": "object",
+      "required": ["device", "key"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "key": {"type": "string", "minLength": 1, "maxLength": 32},
+        "action": {"$ref": "#/$defs/press"},
+        "modifiers": {"$ref": "#/$defs/modifiers"}
+      }
+    },
+    "input_text": {
+      "type": "object",
+      "required": ["device", "text"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4096}
+      }
+    },
+    "input_button": {
+      "type": "object",
+      "required": ["device", "name"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "name": {"enum": ["home", "power", "volume_up", "volume_down", "shake", "siri"]},
+        "action": {"$ref": "#/$defs/press"}
+      }
+    }
+  }
+}

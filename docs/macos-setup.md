@@ -146,10 +146,25 @@ device's token (from the device record; never logged), and scripts:
 - **Manual fallback.** After macOS has started, double-click `install-agent.command` on the `DEVICELAB` volume, or run
   `sudo sh /Volumes/DEVICELAB/install-agent.sh`.
 
+**How the agent reaches DeviceLab.** A macOS guest under QEMU has no vsock or virtio-serial driver, so the agent dials
+out over the guest's normal network to `10.0.2.100:7070`. QEMU's user-mode network answers for that address
+(`guestfwd`) and relays the connection to a loopback port the emulator serves. The address is on the provisioning disk
+as `guest-dialout` (one line, `ADDRESS:PORT`); both scripts copy it next to `guest-token` in
+`/Library/Application Support/DeviceLab/`. It is not a secret. Nothing is reachable from outside the computer: the
+relay port is on 127.0.0.1.
+
 The emulator takes the package from `MACOS_EMULATOR_AGENT_PKG`, else from `<data dir>/cache/agent/*.pkg`. Without
 one the disk carries the token and scripts only, and says so in its `README.txt`. **The agent's current
 `build-pkg.sh` builds arm64 only**, which an x86_64 guest under QEMU cannot run: an x86_64 (or universal) package is
 needed before this path installs anything on Windows, Linux or an Intel Mac.
+
+## Headless mode
+
+`macos-emulator --headless` cannot ask for the OSK key (`devicelab-emu/1` has no field for it). It reads the key from
+the environment variable `MACOS_EMULATOR_OSK` of its own process, keeps it in memory, and never logs or stores it.
+`MACOS_EMULATOR_ASSETS_MANIFEST` (a JSON file shaped like `core/data/assets.json`), `MACOS_EMULATOR_RECOVERY_URL` and
+`MACOS_EMULATOR_RECOVERY_KEY_N` (a hex RSA modulus that chunklists are checked against instead of Apple's) point the
+downloads at a mirror or a test server; they are for tests and mirrors, and the pinned sha256 values still apply.
 
 ## The machine
 

@@ -7,6 +7,7 @@
 //! | --- | --- |
 //! | `DeviceLabGuestAgent.pkg` | the guest agent's installer package (when the emulator has one) |
 //! | `guest-token` | the device's token, from the device record |
+//! | `guest-dialout` | `host:port` the agent dials out to (`10.0.2.100:7070`, QEMU's `guestfwd` address; see below) |
 //! | `install-agent.sh`, `install-agent.command` | the **manual fallback**: run it in the guest |
 //! | `stage-for-first-boot.sh`, `first-boot.sh`, `dev.devicelab.firstboot.plist` | the **auto-install path** |
 //! | `README.txt` | the two paths in words |
@@ -26,6 +27,13 @@
 //! After the first start, double-click `install-agent.command` on the `DEVICELAB` volume (or run
 //! `sudo sh /Volumes/DEVICELAB/install-agent.sh`). It does what the launch daemon does.
 //!
+//! ## How the agent reaches DeviceLab
+//!
+//! A macOS guest under QEMU has no vsock or virtio-serial driver, so the agent does not listen: it dials out over
+//! the guest's own network (vmxnet3) to `guest-dialout`'s address. QEMU's user-mode network answers for that address
+//! and relays the connection to the emulator (`machine::GUEST_FWD_ADDR`). The scripts put `guest-dialout` next to the
+//! token in `/Library/Application Support/DeviceLab/`. It is not a secret; the token is, and goes in its own file.
+//!
 //! The token comes from the device record. It is written only to this disk, which the emulator deletes when setup
 //! is done; it is never logged or put in an error message. The disk is the only place it exists outside the record.
 
@@ -35,12 +43,14 @@ use std::path::Path;
 use super::diskimage::{self, PartitionType};
 use super::secret::Secret;
 use crate::backend::qemu::img::QemuImg;
+use crate::backend::qemu::machine::{GUEST_FWD_ADDR, GUEST_FWD_PORT};
 use crate::error::{Error, Result};
 
 /// The volume name the guest sees.
 pub const VOLUME_LABEL: &str = "DEVICELAB";
 pub const PKG_FILE: &str = "DeviceLabGuestAgent.pkg";
 pub const TOKEN_FILE: &str = "guest-token";
+pub const DIALOUT_FILE: &str = "guest-dialout";
 
 const INSTALL_SH: &str = include_str!("../../data/guest/install-agent.sh");
 const INSTALL_COMMAND: &str = include_str!("../../data/guest/install-agent.command");
@@ -86,6 +96,10 @@ pub fn files(token: &Secret, agent_pkg: Option<&Path>) -> Result<Vec<(String, Ve
         (
             TOKEN_FILE.into(),
             format!("{}\n", token.expose()).into_bytes(),
+        ),
+        (
+            DIALOUT_FILE.into(),
+            format!("{GUEST_FWD_ADDR}:{GUEST_FWD_PORT}\n").into_bytes(),
         ),
         ("install-agent.sh".into(), INSTALL_SH.as_bytes().to_vec()),
         (
@@ -152,6 +166,7 @@ mod tests {
         let get = |n: &str| list.iter().find(|(p, _)| p == n).map(|(_, b)| b.clone());
         assert_eq!(get(PKG_FILE).unwrap(), b"PKG-BYTES");
         assert_eq!(get(TOKEN_FILE).unwrap(), b"t0ken-for-a-test\n");
+        assert_eq!(get(DIALOUT_FILE).unwrap(), b"10.0.2.100:7070\n");
         for f in [
             "install-agent.sh",
             "install-agent.command",
@@ -201,6 +216,7 @@ mod tests {
         for src in [INSTALL_SH, FIRST_BOOT_SH] {
             assert!(src.contains("/Library/Application Support/DeviceLab"));
             assert!(src.contains("0600"));
+            assert!(src.contains("guest-dialout"));
         }
         // The launch daemon runs the script the stage script copies, from where it copies it.
         assert!(FIRST_BOOT_PLIST.contains("/Library/DeviceLab/first-boot.sh"));

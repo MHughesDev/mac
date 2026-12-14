@@ -1,0 +1,670 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "health-logs",
+  "description": "health of the emulator and of a device; logs with since and limit.",
+  "vectors": [
+    {
+      "name": "health-emulator",
+      "description": "health without a device answers ok.",
+      "spec": "#health",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  },
+                  "message": {
+                    "$any_of": [
+                      {
+                        "$absent": true
+                      },
+                      {
+                        "$type": "string"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "health-running-device",
+      "description": "health of a running device answers ok true.",
+      "spec": "#health",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "health",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "health-stopped-device",
+      "description": "health of a stopped device gets invalid_state.",
+      "spec": "#health",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "health",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "health-unknown-device",
+      "description": "health of an unknown device gets not_found.",
+      "spec": "#health",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "not_found",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-shape",
+      "description": "logs answers entries with ts, level, source, device and message, and more.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "logs",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "entries": {
+                    "$each": {
+                      "ts": {
+                        "$all_of": [
+                          {
+                            "$type": "string"
+                          },
+                          {
+                            "$len": {
+                              "min": 20
+                            }
+                          },
+                          {
+                            "$includes_text": [
+                              "T",
+                              "Z"
+                            ]
+                          }
+                        ]
+                      },
+                      "level": {
+                        "$one_of": [
+                          "debug",
+                          "info",
+                          "warning",
+                          "error"
+                        ]
+                      },
+                      "source": {
+                        "$type": "string"
+                      },
+                      "message": {
+                        "$type": "string"
+                      },
+                      "device": null
+                    }
+                  },
+                  "more": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-of-a-device",
+      "description": "logs with a device answers only that device's lines.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "logs",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "entries": {
+                    "$each": {
+                      "ts": {
+                        "$all_of": [
+                          {
+                            "$type": "string"
+                          },
+                          {
+                            "$len": {
+                              "min": 20
+                            }
+                          },
+                          {
+                            "$includes_text": [
+                              "T",
+                              "Z"
+                            ]
+                          }
+                        ]
+                      },
+                      "level": {
+                        "$one_of": [
+                          "debug",
+                          "info",
+                          "warning",
+                          "error"
+                        ]
+                      },
+                      "source": {
+                        "$type": "string"
+                      },
+                      "message": {
+                        "$type": "string"
+                      },
+                      "device": "{{device}}"
+                    }
+                  },
+                  "more": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-limit",
+      "description": "logs with limit 1 answers at most one line.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "logs",
+              "params": {
+                "device": "{{device}}",
+                "limit": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "entries": {
+                    "$len": {
+                      "max": 1
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-since-the-future",
+      "description": "logs since a time in the future answers no lines and more false.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "logs",
+              "params": {
+                "since": "2999-01-01T00:00:00Z"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "entries": [],
+                  "more": false
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-bad-since",
+      "description": "A since that is not RFC 3339 gets bad_params.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "logs",
+              "params": {
+                "since": "yesterday"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-bad-limit",
+      "description": "A limit of 0 or over 1000 gets bad_params.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "logs",
+              "params": {
+                "limit": 0
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "logs",
+              "params": {
+                "limit": 1001
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logs-unknown-device",
+      "description": "logs of an unknown device gets not_found.",
+      "spec": "#logs",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "logs",
+              "params": {
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "not_found",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

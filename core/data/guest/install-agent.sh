@@ -26,4 +26,8 @@ else
 fi
 install -d -m 0700 -o root -g wheel "$DIR"
 install -m 0600 -o root -g wheel "$TOKEN" "$DIR/guest-token"
+# Where the agent dials out to (QEMU relays it to DeviceLab); not a secret.
+if [ -f "$HERE/guest-dialout" ]; then
+	install -m 0644 -o root -g wheel "$HERE/guest-dialout" "$DIR/guest-dialout"
+fi
 echo "The DeviceLab guest agent is set up."

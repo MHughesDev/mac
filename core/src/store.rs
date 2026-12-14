@@ -3,7 +3,7 @@
 //! ```text
 //! <data dir>/
 //!   devices/
-//!     <device id>/
+//!     <device id>/      (the id itself, or `<id>~` for ids Windows would misread; see `dir_name`)
 //!       device.json     the Device record
 //!       ...             the backend's files (disks, firmware variables, snapshots; MAC-E2)
 //! ```
@@ -23,6 +23,9 @@ use std::path::{Path, PathBuf};
 use crate::device::{Device, DeviceId};
 use crate::error::{Error, Result};
 
+/// The devices a data directory holds, and the directories whose record could not be read (with why).
+pub type Scan = (Vec<Device>, Vec<(String, Error)>);
+
 /// The environment variable that overrides the data directory.
 pub const DATA_DIR_ENV: &str = "MACOS_EMULATOR_DATA_DIR";
 
@@ -41,6 +44,23 @@ pub fn default_data_dir() -> Result<PathBuf> {
         "macos-emulator"
     };
     Ok(base.data_local_dir().join(name))
+}
+
+/// The directory name for a device id: the id itself, except where Windows would treat it as something else (a
+/// reserved device name such as `con` or `com1`, with or without an extension, or a name that ends in a dot): those
+/// get a `~` appended, which no id can contain, so two ids never share a directory.
+fn dir_name(id: &str) -> String {
+    let stem = id.split('.').next().unwrap_or(id).to_ascii_lowercase();
+    let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
+        });
+    if reserved || id.ends_with('.') {
+        format!("{id}~")
+    } else {
+        id.to_string()
+    }
 }
 
 /// The devices in one data directory.
@@ -73,7 +93,7 @@ impl DeviceStore {
         if !id.is_well_formed() {
             return Err(Error::NotFound(id.0.clone()));
         }
-        Ok(self.root.join(DEVICES).join(&id.0))
+        Ok(self.root.join(DEVICES).join(dir_name(&id.0)))
     }
 
     /// Writes the device's record, creating its directory if needed. The write is atomic: a crash leaves the old
@@ -104,23 +124,55 @@ impl DeviceStore {
         serde_json::from_slice(&bytes).map_err(|source| Error::Record { path, source })
     }
 
-    /// Every device, oldest first. A directory without a readable record is an error, not skipped silently.
+    /// Every device, oldest first. A directory with a record that cannot be read is an error.
     pub fn list(&self) -> Result<Vec<Device>> {
+        let (devices, damaged) = self.scan()?;
+        match damaged.into_iter().next() {
+            Some((_, e)) => Err(e),
+            None => Ok(devices),
+        }
+    }
+
+    /// Every device that can be read, oldest first, and the directories whose record cannot (with why). A
+    /// directory without a record is not a device (a stray folder) and is in neither.
+    pub fn scan(&self) -> Result<Scan> {
         let dir = self.root.join(DEVICES);
         let mut devices = Vec::new();
+        let mut damaged = Vec::new();
         for entry in fs::read_dir(&dir).map_err(|e| Error::io(&dir, e))? {
             let entry = entry.map_err(|e| Error::io(&dir, e))?;
             if !entry.path().is_dir() {
                 continue;
             }
-            let id = DeviceId(entry.file_name().to_string_lossy().into_owned());
-            if !id.is_well_formed() {
+            let record = entry.path().join(RECORD);
+            if !record.is_file() {
                 continue;
             }
-            devices.push(self.get(&id)?);
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let bytes = match fs::read(&record) {
+                Ok(b) => b,
+                Err(e) => {
+                    damaged.push((name, Error::io(&record, e)));
+                    continue;
+                }
+            };
+            match serde_json::from_slice::<Device>(&bytes) {
+                Ok(device) => {
+                    if device.id.is_well_formed() && self.device_dir(&device.id)? == entry.path() {
+                        devices.push(device);
+                    }
+                }
+                Err(source) => damaged.push((
+                    name,
+                    Error::Record {
+                        path: record.clone(),
+                        source,
+                    },
+                )),
+            }
         }
         devices.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
-        Ok(devices)
+        Ok((devices, damaged))
     }
 
     /// Removes the device's directory and everything in it.
@@ -199,6 +251,36 @@ mod tests {
         fs::create_dir_all(tmp.path().join("devices").join("not-a-device")).unwrap();
         fs::write(tmp.path().join("devices").join("notes.txt"), "x").unwrap();
         assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn devicelab_chosen_ids_are_stored_and_windows_names_are_dodged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::open(tmp.path()).unwrap();
+        for id in ["dl-3f9a", "A.b_c-1", "con", "NUL.txt", "com1", "lpt9", "a."] {
+            let mut d = device("x");
+            d.id = DeviceId(id.into());
+            store.save(&d).unwrap();
+            assert_eq!(store.get(&d.id).unwrap().id.0, id);
+        }
+        assert_eq!(store.list().unwrap().len(), 7);
+        let dirs = |id: &str| {
+            store
+                .device_dir(&DeviceId(id.into()))
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(dirs("dl-3f9a"), "dl-3f9a");
+        assert_eq!(dirs("con"), "con~");
+        assert_eq!(dirs("a."), "a.~");
+        assert_eq!(dirs("com0"), "com0");
+        assert_eq!(dirs("console"), "console");
+        for bad in ["-x", ".x", "a b", &"x".repeat(65)] {
+            assert!(!DeviceId(bad.into()).is_well_formed(), "{bad}");
+        }
     }
 
     #[test]

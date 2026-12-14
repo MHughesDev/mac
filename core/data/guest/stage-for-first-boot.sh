@@ -35,6 +35,7 @@ for vol in /Volumes/*; do
 	cp "$HERE/DeviceLabGuestAgent.pkg" "$dir/DeviceLabGuestAgent.pkg"
 	cp "$HERE/guest-token" "$dir/guest-token"
 	chmod 600 "$dir/guest-token"
+	[ -f "$HERE/guest-dialout" ] && cp "$HERE/guest-dialout" "$dir/guest-dialout"
 	cp "$HERE/first-boot.sh" "$dir/first-boot.sh"
 	chmod 700 "$dir/first-boot.sh"
 	cp "$HERE/dev.devicelab.firstboot.plist" "$vol/Library/LaunchDaemons/dev.devicelab.firstboot.plist"
