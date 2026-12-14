@@ -42,6 +42,10 @@ In **Settings**, choose **Export workspace** to save the current workspace as a 
 
 The copy includes notes, tasks, drafts, wallpaper and icon preferences. Running timers arrive paused. Window arrangements, undo history and host permissions stay behind. The separate recovery download from a storage warning is for manual recovery. See [workspace backup v2](BACKUPS.md) for compatibility and rollback.
 
+## macOS guest agent
+
+`agent/` (see `agent/README.md`) holds the **DeviceLab macOS guest agent**, the in-guest code this repository owns under [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). It is a Swift launchd daemon (`dev.devicelab.guest-agent`) that runs inside a DeviceLab macOS VM, listens on vsock port 7070 and speaks DeviceLab's guest protocol, [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). It installs to `/usr/local/libexec/devicelab/devicelab-guest-agent` from a `.pkg` and authenticates the host with the per-device token DeviceLab provisions at `/Library/Application Support/DeviceLab/guest-token` (mode 0600). It is a skeleton for now: `hello` and `health` only. Build and test with `swift build` and `swift test` in `agent/` (Linux works too); release packages are built on a Mac with `agent/packaging/build-pkg.sh`, and DeviceLab pins them by sha256. It is separate from Orbit and shares no code with it.
+
 ## Contributing
 
 Start with the [engineering handoff](START_HERE.md), [architecture decisions](DECISIONS.md) and [test commands](TESTING.md). The [roadmap](ROADMAP.md) defines the evidence required for each milestone. See the [browser API](CONTRACT_V1.md) and [compatibility policy](COMPATIBILITY.md) before proposing integrations. Host discovery and agent control belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).

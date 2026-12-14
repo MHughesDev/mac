@@ -1,0 +1,72 @@
+#!/bin/sh
+# Builds the DeviceLab macOS guest agent installer package.
+#
+#   VERSION=0.1.0 agent/packaging/build-pkg.sh
+#
+# Output (in agent/out/):
+#   devicelab-guest-agent-$VERSION-macos-arm64.pkg
+#   devicelab-guest-agent-$VERSION-macos-arm64.pkg.sha256
+#
+# DeviceLab pins the .pkg by url and sha256 in its apple_vz components.json.
+#
+# Signing is optional and parameterised; no secrets live in this repository.
+# Identities and the notary profile come from the build machine's keychain:
+#   CODESIGN_IDENTITY   "Developer ID Application: ..."  signs the binary (hardened runtime)
+#   INSTALLER_IDENTITY  "Developer ID Installer: ..."    signs the .pkg
+#   NOTARY_PROFILE      a `xcrun notarytool store-credentials` profile name; notarizes and staples
+# Unset, the package is built unsigned (fine for local testing in a VM).
+set -eu
+
+if [ "$(uname -s)" != Darwin ]; then
+	echo "build-pkg.sh needs macOS (swift, pkgbuild, productbuild)" >&2
+	exit 1
+fi
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+AGENT="$(cd "$HERE/.." && pwd)"
+IDENTIFIER=dev.devicelab.guest-agent
+SOURCE_VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' "$AGENT/Sources/DeviceLabGuestAgent/Health.swift")"
+VERSION="${VERSION:-$SOURCE_VERSION}"
+if [ "$VERSION" != "$SOURCE_VERSION" ]; then
+	echo "VERSION=$VERSION but AgentInfo.version is $SOURCE_VERSION; bump Health.swift first" >&2
+	exit 1
+fi
+
+ARCH=arm64 # DeviceLab macOS VMs run on Apple silicon only
+NAME="devicelab-guest-agent-$VERSION-macos-$ARCH"
+OUT="$AGENT/out"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+swift build --package-path "$AGENT" -c release --arch "$ARCH" --product devicelab-guest-agent
+BIN="$(swift build --package-path "$AGENT" -c release --arch "$ARCH" --show-bin-path)/devicelab-guest-agent"
+
+ROOT="$WORK/root"
+install -d -m 0755 "$ROOT/usr/local/libexec/devicelab" "$ROOT/Library/LaunchDaemons"
+install -m 0755 "$BIN" "$ROOT/usr/local/libexec/devicelab/devicelab-guest-agent"
+install -m 0644 "$HERE/dev.devicelab.guest-agent.plist" "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist"
+plutil -lint "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist"
+
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+	codesign --force --options runtime --timestamp --identifier "$IDENTIFIER" \
+		--sign "$CODESIGN_IDENTITY" "$ROOT/usr/local/libexec/devicelab/devicelab-guest-agent"
+fi
+
+pkgbuild --root "$ROOT" --scripts "$HERE/scripts" --identifier "$IDENTIFIER" \
+	--version "$VERSION" --install-location / --ownership recommended "$WORK/component.pkg"
+
+mkdir -p "$OUT"
+PKG="$OUT/$NAME.pkg"
+if [ -n "${INSTALLER_IDENTITY:-}" ]; then
+	productbuild --package "$WORK/component.pkg" --sign "$INSTALLER_IDENTITY" "$PKG"
+else
+	productbuild --package "$WORK/component.pkg" "$PKG"
+fi
+
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+	xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait
+	xcrun stapler staple "$PKG"
+fi
+
+(cd "$OUT" && shasum -a 256 "$NAME.pkg" > "$NAME.pkg.sha256")
+cat "$OUT/$NAME.pkg.sha256"
