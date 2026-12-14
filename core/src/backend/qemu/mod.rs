@@ -587,6 +587,45 @@ impl Backend for QemuBackend {
         self.make_disks(device, dir)
     }
 
+    fn duplicate(
+        &self,
+        _source: &Device,
+        source_dir: &Path,
+        _copy: &Device,
+        copy_dir: &Path,
+        progress: &dyn Fn(f64),
+    ) -> Result<()> {
+        let img = self.img()?;
+        let (disk, vars) = (source_dir.join(DISK_FILE), source_dir.join(VARS_FILE));
+        let info = img.info(&disk, Some("qcow2"))?;
+        // The copy is flat: an overlay on the person's image grows to hold what it was reading from there, so
+        // the room needed is the whole chain's bytes (an upper bound: the copy skips unallocated space).
+        let mut needed = info.actual_size;
+        let mut next = info.backing_filename;
+        for _ in 0..8 {
+            let Some(name) = next else { break };
+            let base = source_dir.join(&name);
+            let base_info = img.info(&base, None)?;
+            needed = needed.saturating_add(base_info.actual_size);
+            next = base_info.backing_filename;
+        }
+        fs::create_dir_all(copy_dir).map_err(|e| Error::io(copy_dir, e))?;
+        crate::disk::ensure_space(copy_dir, needed)?;
+        let made = [copy_dir.join(DISK_FILE), copy_dir.join(VARS_FILE)];
+        let result = (|| {
+            img.convert_qcow2_copy(&disk, &made[0], &|f| progress(f * 0.99))?;
+            img.convert_qcow2_copy(&vars, &made[1], &|_| {})?;
+            progress(1.0);
+            Ok(())
+        })();
+        if result.is_err() {
+            for f in &made {
+                let _ = fs::remove_file(f);
+            }
+        }
+        result
+    }
+
     fn start(&self, device: &Device, dir: &Path) -> Result<()> {
         // A restart (from `quarantined`, or `error` with QEMU still up) ends the old QEMU first.
         self.shut_down(device, dir, false)?;

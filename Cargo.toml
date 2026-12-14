@@ -21,6 +21,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 des = "0.8"
 flate2 = "1"
+fs4 = { version = "1", default-features = false }
 
 [profile.release]
 codegen-units = 1

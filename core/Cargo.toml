@@ -17,6 +17,7 @@ directories.workspace = true
 uuid.workspace = true
 des.workspace = true
 flate2.workspace = true
+fs4.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

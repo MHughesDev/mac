@@ -83,6 +83,22 @@ fn main() {
             a_disk_image_becomes_a_backing_file,
         ),
         (
+            "duplicate_makes_an_independent_full_copy",
+            duplicate_makes_an_independent_full_copy,
+        ),
+        (
+            "duplicate_flattens_an_overlay",
+            duplicate_flattens_an_overlay,
+        ),
+        (
+            "duplicate_needs_free_space_and_a_stopped_device",
+            duplicate_needs_free_space_and_a_stopped_device,
+        ),
+        (
+            "a_failed_duplicate_keeps_nothing",
+            a_failed_duplicate_keeps_nothing,
+        ),
+        (
             "missing_qemu_is_reported_and_nothing_is_kept",
             missing_qemu_is_reported_and_nothing_is_kept,
         ),
@@ -791,4 +807,143 @@ fn snapshot_names_and_unknown_snapshots() {
         "snapshot errors leave the state alone"
     );
     h.emu.stop(&d.id).unwrap();
+}
+
+// ----- duplicate -------------------------------------------------------------------------------------------------
+
+/// Sets an environment variable the fake `qemu-img` reads, and removes it again.
+struct EnvGuard(&'static str);
+
+impl EnvGuard {
+    fn set(name: &'static str, value: &str) -> EnvGuard {
+        std::env::set_var(name, value);
+        EnvGuard(name)
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+fn duplicate_makes_an_independent_full_copy() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.snapshot(&d.id, "before").unwrap();
+    assert_eq!(h.disk(&d).snapshots.len(), 1);
+
+    let seen = std::cell::RefCell::new(Vec::new());
+    let copy = h
+        .emu
+        .duplicate(&d.id, "Fake Mac copy", &|f| seen.borrow_mut().push(f))
+        .unwrap();
+    assert_ne!(copy.id, d.id);
+    assert_eq!(copy.spec.name, "Fake Mac copy");
+    assert_eq!(copy.state, DeviceState::Stopped);
+    assert_eq!(h.emu.list().unwrap().len(), 2);
+
+    // Its own disk file: a full qcow2, not an overlay, and without the source's snapshots.
+    assert_ne!(h.dir(&copy), h.dir(&d));
+    let disk = h.disk(&copy);
+    assert!(disk.backing.is_none(), "{disk:?}");
+    assert!(disk.snapshots.is_empty(), "{disk:?}");
+    assert_eq!(disk.virtual_size, h.disk(&d).virtual_size);
+    assert!(h.dir(&copy).join("efi-vars.qcow2").exists());
+    assert_eq!(
+        h.disk(&d).snapshots.len(),
+        1,
+        "the source keeps its snapshots"
+    );
+    assert!(h.emu.snapshots(&copy.id).unwrap().is_empty());
+
+    // Changing one does not touch the other.
+    let mut grown = h.disk(&copy);
+    grown.virtual_size *= 2;
+    grown.save(&h.dir(&copy).join("disk.qcow2"));
+    assert_ne!(h.disk(&d).virtual_size, h.disk(&copy).virtual_size);
+
+    // It ran `qemu-img convert -p` (progress) without `-l` (snapshots) or `-B` (backing).
+    let log = h.tools_log(&copy);
+    let line = log
+        .lines()
+        .find(|l| l.contains("convert") && l.contains("disk.qcow2"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(line.contains(" -p "), "{line}");
+    assert!(
+        !line.split(' ').any(|a| a == "-l" || a == "-B" || a == "-b"),
+        "{line}"
+    );
+
+    let seen = seen.into_inner();
+    assert!(seen.len() >= 4, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+    assert_eq!(seen.last(), Some(&1.0));
+    assert!(seen.iter().any(|f| *f > 0.0 && *f < 1.0), "{seen:?}");
+}
+
+fn duplicate_flattens_an_overlay() {
+    let h = harness();
+    let image = h.store.root().join("my-mac.qcow2");
+    FakeImage::new(40 << 30).save(&image);
+    let mut s = spec();
+    s.image = ImageRef::Disk { path: image };
+    let d = h.emu.create(s).unwrap();
+    assert!(h.disk(&d).backing.is_some());
+    let copy = h.emu.duplicate(&d.id, "Overlay copy", &|_| {}).unwrap();
+    let disk = h.disk(&copy);
+    assert!(
+        disk.backing.is_none(),
+        "the copy needs nothing outside itself: {disk:?}"
+    );
+    assert_eq!(disk.virtual_size, 80 << 30);
+}
+
+fn duplicate_needs_free_space_and_a_stopped_device() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    {
+        // The source's disk takes more bytes than any drive has free.
+        let _g = EnvGuard::set("FAKE_IMG_ACTUAL_SIZE", &(u64::MAX / 2).to_string());
+        let err = h.emu.duplicate(&d.id, "Too big", &|_| {}).unwrap_err();
+        assert!(matches!(err, Error::InsufficientSpace { .. }), "{err}");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not enough free disk space") && msg.contains("GiB"),
+            "{msg}"
+        );
+    }
+    assert_eq!(h.emu.list().unwrap().len(), 1, "nothing was kept");
+    assert_eq!(
+        std::fs::read_dir(h.store.root().join("devices"))
+            .unwrap()
+            .count(),
+        1
+    );
+
+    h.emu.start(&d.id).unwrap();
+    let err = h.emu.duplicate(&d.id, "Live copy", &|_| {}).unwrap_err();
+    assert!(matches!(err, Error::InvalidSpec(_)), "{err}");
+    assert!(err.to_string().contains("stop the device"), "{err}");
+    h.emu.stop(&d.id).unwrap();
+    h.emu.duplicate(&d.id, "Now fine", &|_| {}).unwrap();
+}
+
+fn a_failed_duplicate_keeps_nothing() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    {
+        let _g = EnvGuard::set("FAKE_IMG_CONVERT_FAILS", "1");
+        let err = h.emu.duplicate(&d.id, "Broken", &|_| {}).unwrap_err();
+        assert!(err.to_string().contains("qemu-img convert failed"), "{err}");
+    }
+    assert_eq!(h.emu.list().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read_dir(h.store.root().join("devices"))
+            .unwrap()
+            .count(),
+        1,
+        "no half-made directory"
+    );
+    assert_eq!(h.state(&d), DeviceState::Stopped);
 }

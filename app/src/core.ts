@@ -145,8 +145,11 @@ export const listDevices = () => invoke<Device[]>("list_devices");
 export const createDevice = (spec: DeviceSpec) => invoke<Device>("create_device", { spec });
 export const updateDevice = (id: string, spec: DeviceSpec) =>
   invoke<Device>("update_device", { id, spec });
-export const duplicateDevice = (id: string, name: string) =>
-  invoke<Device>("duplicate_device", { id, name });
+/** A copy of a stopped device with its own full copy of the disk; `onProgress` gets the fraction done (0 to 1). */
+export function duplicateDevice(id: string, name: string, onProgress: (fraction: number) => void) {
+  const channel = new Channel<{ fraction: number }>((m) => onProgress(m.fraction));
+  return invoke<Device>("duplicate_device", { id, name, onProgress: channel });
+}
 export const deleteDevice = (id: string) => invoke<void>("delete_device", { id });
 export const deviceAction = (id: string, action: DeviceAction) =>
   invoke<void>("device_action", { id, action });

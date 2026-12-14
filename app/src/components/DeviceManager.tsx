@@ -1,6 +1,13 @@
 import type { Device, MacosRelease, RuntimeView } from "../core";
 import { formatMemory, versionLabel } from "../deviceForm";
-import { Badge, Button } from "./ui";
+import { Badge, Button, ProgressBar } from "./ui";
+
+/** A duplicate in progress: `fraction` is 0 to 1, or null before the first report. */
+export interface DuplicateView {
+  source: string;
+  name: string;
+  fraction: number | null;
+}
 
 export interface DeviceManagerProps {
   devices: Device[];
@@ -10,6 +17,7 @@ export interface DeviceManagerProps {
   runtimes: Record<string, RuntimeView | null>;
   busy: boolean;
   unavailableReason: string | null;
+  duplicating?: DuplicateView | null;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onEdit: (d: Device) => void;
@@ -42,6 +50,15 @@ export function DeviceManager(p: DeviceManagerProps) {
         <p role="alert" className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
           Devices cannot run on this computer: {p.unavailableReason}.
         </p>
+      ) : null}
+      {p.duplicating ? (
+        <section aria-label="Duplicating" className="flex flex-col gap-2 rounded-lg border border-zinc-800 p-3">
+          <p className="text-sm text-zinc-200">
+            Copying {p.duplicating.source} to {p.duplicating.name}
+            {p.duplicating.fraction === null ? "" : ` (${Math.round(p.duplicating.fraction * 100)}%)`}
+          </p>
+          <ProgressBar percent={p.duplicating.fraction === null ? null : p.duplicating.fraction * 100} label="Duplicate progress" />
+        </section>
       ) : null}
       {p.devices.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-700 p-10 text-center">
@@ -101,7 +118,7 @@ export function DeviceManager(p: DeviceManagerProps) {
                       <Button variant="ghost" aria-label={`Edit ${d.spec.name}`} disabled={p.busy || !idle} title={idle ? undefined : "Stop the device to edit it"} onClick={() => p.onEdit(d)}>
                         Edit
                       </Button>
-                      <Button variant="ghost" aria-label={`Duplicate ${d.spec.name}`} disabled={p.busy} onClick={() => p.onDuplicate(d)}>
+                      <Button variant="ghost" aria-label={`Duplicate ${d.spec.name}`} disabled={p.busy || !idle} title={idle ? undefined : "Stop the device to duplicate it"} onClick={() => p.onDuplicate(d)}>
                         Duplicate
                       </Button>
                       <Button variant="ghost" aria-label={`Delete ${d.spec.name}`} disabled={p.busy || !idle} onClick={() => p.onDelete(d)}>
