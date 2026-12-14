@@ -359,6 +359,8 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
     // Input the client sent that the screen has not answered yet, and whether an incremental request waits.
     let mut dirty: Option<u8> = None;
     let mut waiting = false;
+    // What the client asked for in SetEncodings: the guest's pointer shape (scenario `cursor`).
+    let mut cursor_pending = false;
     loop {
         let mut kind = [0u8; 1];
         if s.read(&mut kind)? == 0 {
@@ -375,6 +377,18 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                 let n = u16::from_be_bytes([hdr[1], hdr[2]]) as usize;
                 let mut encs = vec![0u8; n * 4];
                 s.read_exact(&mut encs)?;
+                let offers = |e: i32| encs.chunks_exact(4).any(|c| c == e.to_be_bytes());
+                if st.has("cursor") && offers(-239) {
+                    cursor_pending = true;
+                }
+                // The Extended Clipboard (scenario `ext_clipboard`): a server that speaks it announces its
+                // capabilities (text; request, notify and provide) as soon as the client asks.
+                if st.has("ext_clipboard") && offers(0xC0A1_E5CEu32 as i32) {
+                    s.write_all(&ext_clipboard(
+                        0x0100_0000 | 0x1000_0000 | 0x0200_0000 | 0x0800_0000 | 1,
+                        &[0, 16, 0, 0],
+                    ))?;
+                }
             }
             3 => {
                 let mut rest = [0u8; 9];
@@ -383,7 +397,7 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                     // Incremental: nothing changed until the client sends input.
                     waiting = true;
                 } else {
-                    let mut msg = vec![0u8, 0, 0, 1];
+                    let mut msg = vec![0u8, 0, 0, 1 + u8::from(cursor_pending)];
                     let (w, h) = (fb_w, fb_h);
                     for v in [0u16, 0, w, h] {
                         msg.extend_from_slice(&v.to_be_bytes());
@@ -392,6 +406,14 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
                     msg.reserve(usize::from(w) * usize::from(h) * 4);
                     for i in 0..(usize::from(w) * usize::from(h)) {
                         msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
+                    }
+                    if std::mem::take(&mut cursor_pending) {
+                        // The pointer: a 2x1 image, hot spot (1, 0), the second pixel masked out.
+                        for v in [1u16, 0, 2, 1] {
+                            msg.extend_from_slice(&v.to_be_bytes());
+                        }
+                        msg.extend_from_slice(&(-239i32).to_be_bytes());
+                        msg.extend_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0, 0b1000_0000]);
                     }
                     // A bell first: the client must skip it.
                     s.write_all(&[2])?;
@@ -423,7 +445,36 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
             6 => {
                 let mut hdr = [0u8; 7];
                 s.read_exact(&mut hdr)?;
-                let n = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]) as usize;
+                let signed = i32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+                if signed < 0 {
+                    // Extended Clipboard: the client's capabilities, or text it provides (zlib, UTF-8).
+                    let mut body = vec![0u8; signed.unsigned_abs() as usize];
+                    s.read_exact(&mut body)?;
+                    let flags = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
+                    if flags & 0x0100_0000 != 0 {
+                        st.log("rfb ext caps");
+                    } else if flags & 0x1000_0000 != 0 {
+                        let mut plain = Vec::new();
+                        flate2::read::ZlibDecoder::new(&body[4..]).read_to_end(&mut plain)?;
+                        let len =
+                            u32::from_be_bytes([plain[0], plain[1], plain[2], plain[3]]) as usize;
+                        let text = String::from_utf8_lossy(&plain[4..4 + len]);
+                        let text = text.trim_end_matches('\0').replace("\r\n", "\n");
+                        st.log(&format!("rfb cuttext-utf8 {text}"));
+                        // The guest's clipboard echoes it back, upper-cased.
+                        let up = format!("{}\0", text.to_uppercase());
+                        let mut plain = (up.len() as u32).to_be_bytes().to_vec();
+                        plain.extend_from_slice(up.as_bytes());
+                        let mut z = flate2::write::ZlibEncoder::new(
+                            Vec::new(),
+                            flate2::Compression::default(),
+                        );
+                        z.write_all(&plain)?;
+                        s.write_all(&ext_clipboard(0x1000_0001, &z.finish()?))?;
+                    }
+                    continue;
+                }
+                let n = signed as usize;
                 let mut text = vec![0u8; n];
                 s.read_exact(&mut text)?;
                 st.log(&format!("rfb cuttext {}", String::from_utf8_lossy(&text)));
@@ -451,6 +502,16 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
             dirty = None;
         }
     }
+}
+
+/// A server cut-text message in the Extended Clipboard framing: negative length, then flags and payload.
+fn ext_clipboard(flags: u32, payload: &[u8]) -> Vec<u8> {
+    let mut body = flags.to_be_bytes().to_vec();
+    body.extend_from_slice(payload);
+    let mut msg = vec![3u8, 0, 0, 0];
+    msg.extend_from_slice(&(-(body.len() as i32)).to_be_bytes());
+    msg.extend_from_slice(&body);
+    msg
 }
 
 /// The fake guest agent behind the guest channel: `devicelab-guest/1`, JSON lines, a token in `guest-token`.

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { AppInfo, SetupStatus, WindowSettings } from "../core";
 import { errorText } from "../core";
-import { versionsUpTo } from "../deviceForm";
 import { Badge, Button, Field, inputClass, Modal, ProgressBar } from "./ui";
 
 export const OSK_LENGTH = 64;
@@ -31,7 +30,7 @@ export function SetupWizard(p: WizardProps) {
   const [step, setStep] = useState(p.setup.osk_stored ? 2 : 0);
   const [osk, setOsk] = useState("");
   const [accel, setAccel] = useState(p.settings.accelerator);
-  const versions = versionsUpTo(p.info.max_macos_major);
+  const versions = p.info.macos_versions;
   const [version, setVersion] = useState(versions[0]?.version ?? "26");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

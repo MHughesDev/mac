@@ -343,6 +343,7 @@ export function App() {
         <main className="min-h-0 flex-1">
           <DeviceManager
             devices={devices}
+            releases={info.macos_versions}
             selectedId={selectedId}
             runtimes={runtimes}
             busy={busy}

@@ -26,6 +26,7 @@ ctrlc = { version = "3", features = ["termination"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+flate2.workspace = true
 base64 = "0.22"
 jsonschema = { version = "0.30", default-features = false }
 # The fake GitHub and Apple servers of core/tests/common, which the conformance run points the emulator at.

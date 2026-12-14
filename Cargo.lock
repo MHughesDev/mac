@@ -2366,6 +2366,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "ctrlc",
+ "flate2",
  "jsonschema",
  "macos-emulator-core",
  "num-bigint",

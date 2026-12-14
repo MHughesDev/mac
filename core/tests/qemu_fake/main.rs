@@ -55,6 +55,10 @@ fn main() {
             display_session_streams_and_forwards_input,
         ),
         (
+            "display_session_speaks_utf8_clipboard_and_cursor",
+            display_session_speaks_utf8_clipboard_and_cursor,
+        ),
+        (
             "stop_escalates_to_quit_then_kill",
             stop_escalates_to_quit_then_kill,
         ),
@@ -361,6 +365,63 @@ fn arg_after<'a>(argv: &'a [String], flag: &str) -> Vec<&'a str> {
 }
 
 // ----- tests -----------------------------------------------------------------------------------------------------
+
+/// MAC-E9: against a server that speaks the Extended Clipboard and sends a pointer shape, the clipboard is UTF-8
+/// in both directions and the cursor arrives as an event.
+fn display_session_speaks_utf8_clipboard_and_cursor() {
+    scenario("quiet_incremental,ext_clipboard,cursor");
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let vnc = h.emu.runtime(&d.id).unwrap().unwrap().vnc.unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let session = DisplaySession::start(&vnc, Duration::from_secs(5), move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    let wait = Duration::from_secs(5);
+    let mut cursor = None;
+    while cursor.is_none() {
+        if let DisplayEvent::Cursor {
+            hot_x,
+            hot_y,
+            width,
+            height,
+            rgba,
+        } = rx.recv_timeout(wait).unwrap()
+        {
+            cursor = Some((hot_x, hot_y, width, height, rgba));
+        }
+    }
+    assert_eq!(
+        cursor.unwrap(),
+        (1, 0, 2, 1, vec![3, 2, 1, 255, 6, 5, 4, 0]),
+        "BGR pixels become RGBA, the cleared mask bit transparent"
+    );
+    // The server's capabilities arrive on the reader thread; wait until the session has answered them.
+    let start = std::time::Instant::now();
+    while !session.utf8_clipboard() {
+        assert!(start.elapsed() < wait, "no extended clipboard");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    session.cut_text("caf\u{e9} \u{1f600} ok").unwrap();
+    let mut heard = None;
+    while let Ok(e) = rx.recv_timeout(wait) {
+        if let DisplayEvent::CutText(t) = e {
+            heard = Some(t);
+            break;
+        }
+    }
+    assert_eq!(heard.as_deref(), Some("CAF\u{c9} \u{1f600} OK"));
+    let log = h.qmp_log(&d);
+    assert!(log.iter().any(|l| l == "rfb ext caps"), "{log:?}");
+    assert!(
+        log.iter()
+            .any(|l| l == "rfb cuttext-utf8 caf\u{e9} \u{1f600} ok"),
+        "{log:?}"
+    );
+    session.close();
+}
 
 /// The window's screen path: a `DisplaySession` over the fake QEMU's VNC server gets the size and the first frame,
 /// forwards keys, the pointer and clipboard text, hears the guest's clipboard, and ends cleanly.

@@ -13,7 +13,7 @@ import { decode } from "../display/protocol";
 import { InputQueue } from "../display/inputQueue";
 import { KeyboardCapture } from "../display/keyboard";
 import { type KeyAction } from "../display/keyboard";
-import { computeLayout, pointerToGuest, rfbButtons, type Zoom, wheelButton } from "../display/layout";
+import { computeLayout, cursorBox, pointerToGuest, rfbButtons, type Zoom, wheelButton } from "../display/layout";
 import { cx, Button } from "./ui";
 
 export interface DisplayHandle {
@@ -60,6 +60,13 @@ export function Display(p: DisplayProps) {
   const [dpr, setDpr] = useState(window.devicePixelRatio || 1);
   const [captured, setCaptured] = useState(false);
   const [reconnects, setReconnects] = useState(0);
+  // The guest's pointer, drawn here over the canvas: its image, and where the mouse last was in guest pixels.
+  const cursorRef = useRef<HTMLCanvasElement>(null);
+  const cursorShape = useRef<{ hotX: number; hotY: number; w: number; h: number } | null>(null);
+  const cursorAt = useRef<{ x: number; y: number } | null>(null);
+  const scaleRef = useRef(1);
+  // Whether the guest has sent a pointer image: without one the host's pointer stays visible.
+  const [hasCursor, setHasCursor] = useState(false);
   const lastGuestText = useRef("");
   const lastSentText = useRef("");
   const settingsRef = useRef(settings);
@@ -110,6 +117,8 @@ export function Display(p: DisplayProps) {
     let cancelled = false;
     setStatus("connecting");
     setClosedReason("");
+    cursorShape.current = null;
+    setHasCursor(false);
     const ctx = () => canvasRef.current?.getContext("2d") ?? null;
     displayOpen(id, (data) => {
       if (cancelled) return;
@@ -130,6 +139,21 @@ export function Display(p: DisplayProps) {
         case "frame": {
           const g = ctx();
           if (g) g.putImageData(new ImageData(m.rgba as Uint8ClampedArray<ArrayBuffer>, m.w, m.h), m.x, m.y);
+          break;
+        }
+        case "cursor": {
+          const c = cursorRef.current;
+          if (!c) break;
+          if (m.w === 0 || m.h === 0) {
+            cursorShape.current = null;
+          } else {
+            c.width = m.w;
+            c.height = m.h;
+            c.getContext("2d")?.putImageData(new ImageData(m.rgba as Uint8ClampedArray<ArrayBuffer>, m.w, m.h), 0, 0);
+            cursorShape.current = { hotX: m.hotX, hotY: m.hotY, w: m.w, h: m.h };
+          }
+          setHasCursor(cursorShape.current !== null);
+          placeCursorRef.current();
           break;
         }
         case "clipboard":
@@ -191,6 +215,30 @@ export function Display(p: DisplayProps) {
   useEffect(() => release, [id]);
 
   const layout = computeLayout({ fbW: fb.w, fbH: fb.h, boxW: box.w, boxH: box.h, dpr, zoom: p.zoom });
+  scaleRef.current = layout.scale;
+
+  // Puts the guest's pointer image where the guest's pointer is; shown only while the keyboard is captured,
+  // when the host's own pointer is hidden so there is one pointer, the guest's.
+  const placeCursor = useCallback(() => {
+    const el = cursorRef.current;
+    if (!el) return;
+    const shape = cursorShape.current;
+    const at = cursorAt.current;
+    if (!shape || !at || !keyboard.captured) {
+      el.style.display = "none";
+      return;
+    }
+    const b = cursorBox({ ...at, ...shape, scale: scaleRef.current });
+    el.style.display = "block";
+    el.style.left = `${b.left}px`;
+    el.style.top = `${b.top}px`;
+    el.style.width = `${b.width}px`;
+    el.style.height = `${b.height}px`;
+  }, [keyboard]);
+  const placeCursorRef = useRef(placeCursor);
+  placeCursorRef.current = placeCursor;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these are what moves or hides the image.
+  useEffect(() => placeCursor(), [placeCursor, captured, layout.scale]);
 
   const pushPointer = (e: React.MouseEvent, buttons: number, coalesce: boolean) => {
     const c = canvasRef.current;
@@ -203,6 +251,8 @@ export function Display(p: DisplayProps) {
       fbH: fbRef.current.h,
     });
     if (!g) return;
+    cursorAt.current = g;
+    placeCursor();
     queue.push({
       coalesceKey: coalesce ? `move-${buttons}` : undefined,
       run: () => displayPointer(id, g.x, g.y, buttons),
@@ -296,6 +346,10 @@ export function Display(p: DisplayProps) {
           pushPointer(e, base | wheel, false);
           pushPointer(e, base, false);
         }}
+        onMouseLeave={() => {
+          cursorAt.current = null;
+          placeCursor();
+        }}
         onContextMenu={(e) => e.preventDefault()}
         onKeyDown={(e) => {
           if (!keyboard.captured) return;
@@ -314,8 +368,15 @@ export function Display(p: DisplayProps) {
         <canvas
           ref={canvasRef}
           data-testid="guest-canvas"
-          className="block h-full w-full cursor-default"
+          className={cx("block h-full w-full", captured && hasCursor ? "cursor-none" : "cursor-default")}
           style={{ imageRendering: layout.magnified ? "pixelated" : "auto" }}
+        />
+        <canvas
+          ref={cursorRef}
+          data-testid="guest-cursor"
+          aria-hidden="true"
+          className="pointer-events-none absolute"
+          style={{ display: "none", imageRendering: layout.magnified ? "pixelated" : "auto" }}
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <span

@@ -24,7 +24,9 @@ pub mod spec;
 pub mod state;
 pub mod store;
 
-pub use backend::{Applied, Backend, BackendKind, RuntimeInfo, SnapshotInfo, VncEndpoint};
+pub use backend::{
+    Applied, Backend, BackendKind, MacModel, MacosRelease, RuntimeInfo, SnapshotInfo, VncEndpoint,
+};
 pub use device::{Device, DeviceId};
 pub use display::{DisplayEvent, DisplaySession};
 pub use emulator::Emulator;

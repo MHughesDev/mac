@@ -5,12 +5,15 @@ export const KIND_SIZE = 1;
 export const KIND_FRAME = 2;
 export const KIND_CLIPBOARD = 3;
 export const KIND_CLOSED = 4;
+export const KIND_CURSOR = 5;
 
 export type DisplayMessage =
   | { kind: "size"; width: number; height: number }
   | { kind: "frame"; x: number; y: number; w: number; h: number; rgba: Uint8ClampedArray }
   | { kind: "clipboard"; text: string }
-  | { kind: "closed"; reason: string };
+  | { kind: "closed"; reason: string }
+  /** The guest's pointer: `w * h` RGBA pixels with the hot spot on the pointer. 0x0 hides it. */
+  | { kind: "cursor"; hotX: number; hotY: number; w: number; h: number; rgba: Uint8ClampedArray };
 
 /** Turns what a channel delivers (an ArrayBuffer, or plain numbers if the transport fell back to JSON). */
 export function toBytes(data: ArrayBuffer | ArrayBufferView | number[]): Uint8Array {
@@ -36,6 +39,12 @@ export function decode(data: ArrayBuffer | ArrayBufferView | number[]): DisplayM
       const rgba = new Uint8ClampedArray(b.buffer, b.byteOffset + 9, w * h * 4);
       return { kind: "frame", x, y, w, h, rgba };
     }
+    case KIND_CURSOR: {
+      if (b.length < 9) return null;
+      const [hotX, hotY, w, h] = [v.getUint16(1), v.getUint16(3), v.getUint16(5), v.getUint16(7)];
+      if (b.length < 9 + w * h * 4) return null;
+      return { kind: "cursor", hotX, hotY, w, h, rgba: new Uint8ClampedArray(b.buffer, b.byteOffset + 9, w * h * 4) };
+    }
     case KIND_CLIPBOARD:
       return { kind: "clipboard", text: text.decode(b.subarray(1)) };
     case KIND_CLOSED:
@@ -60,6 +69,15 @@ export function encodeFrame(x: number, y: number, w: number, h: number, rgba: Ui
   const v = new DataView(b.buffer);
   b[0] = KIND_FRAME;
   for (const [i, n] of [x, y, w, h].entries()) v.setUint16(1 + i * 2, n);
+  b.set(rgba, 9);
+  return b;
+}
+
+export function encodeCursor(hotX: number, hotY: number, w: number, h: number, rgba: Uint8ClampedArray): Uint8Array {
+  const b = new Uint8Array(9 + rgba.length);
+  const v = new DataView(b.buffer);
+  b[0] = KIND_CURSOR;
+  for (const [i, n] of [hotX, hotY, w, h].entries()) v.setUint16(1 + i * 2, n);
   b.set(rgba, 9);
   return b;
 }
