@@ -1,0 +1,74 @@
+// How the guest's screen sits in the window: the size of the canvas, and where a mouse position lands on the
+// guest's pixels.
+
+/** `fit` scales the screen to the space; a number is a percent of native, 100 meaning one guest pixel per device pixel. */
+export type Zoom = "fit" | number;
+
+export const ZOOMS: Zoom[] = ["fit", 50, 75, 100, 150, 200];
+
+export interface LayoutInput {
+  /** The guest's framebuffer, in pixels. */
+  fbW: number;
+  fbH: number;
+  /** The space available, in CSS pixels. */
+  boxW: number;
+  boxH: number;
+  /** `window.devicePixelRatio`. */
+  dpr: number;
+  zoom: Zoom;
+}
+
+export interface Layout {
+  /** The canvas's CSS size. */
+  cssW: number;
+  cssH: number;
+  /** CSS pixels per guest pixel. */
+  scale: number;
+  /** Whether the picture is magnified (so it should be drawn with hard pixel edges). */
+  magnified: boolean;
+}
+
+export function computeLayout(i: LayoutInput): Layout {
+  if (i.fbW <= 0 || i.fbH <= 0 || i.boxW <= 0 || i.boxH <= 0) {
+    return { cssW: 0, cssH: 0, scale: 1, magnified: false };
+  }
+  const dpr = i.dpr > 0 ? i.dpr : 1;
+  const scale = i.zoom === "fit" ? Math.min(i.boxW / i.fbW, i.boxH / i.fbH) : i.zoom / 100 / dpr;
+  return {
+    cssW: Math.round(i.fbW * scale),
+    cssH: Math.round(i.fbH * scale),
+    scale,
+    // More than one device pixel per guest pixel.
+    magnified: scale * dpr > 1.01,
+  };
+}
+
+export interface PointerInput {
+  clientX: number;
+  clientY: number;
+  /** The canvas's bounding box on screen. */
+  rect: { left: number; top: number; width: number; height: number };
+  fbW: number;
+  fbH: number;
+}
+
+/** The guest pixel under the mouse, clamped to the screen; `null` while the canvas has no size. */
+export function pointerToGuest(i: PointerInput): { x: number; y: number } | null {
+  if (i.rect.width <= 0 || i.rect.height <= 0 || i.fbW <= 0 || i.fbH <= 0) return null;
+  const fx = ((i.clientX - i.rect.left) / i.rect.width) * i.fbW;
+  const fy = ((i.clientY - i.rect.top) / i.rect.height) * i.fbH;
+  return {
+    x: Math.min(i.fbW - 1, Math.max(0, Math.floor(fx))),
+    y: Math.min(i.fbH - 1, Math.max(0, Math.floor(fy))),
+  };
+}
+
+/** A browser `MouseEvent.buttons` mask as RFB's (left 1, middle 2, right 4; the browser has right 2, middle 4). */
+export function rfbButtons(browserButtons: number): number {
+  return (browserButtons & 1) | ((browserButtons & 4) >> 1) | ((browserButtons & 2) << 1);
+}
+
+/** The RFB wheel buttons for a wheel delta: 8 (up) or 16 (down), 0 for no movement. */
+export function wheelButton(deltaY: number): number {
+  return deltaY < 0 ? 8 : deltaY > 0 ? 16 : 0;
+}

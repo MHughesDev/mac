@@ -85,6 +85,22 @@ impl Emulator {
             Err(Error::NotFound(_)) => {}
             Err(e) => return Err(e),
         }
+        self.check_spec(&spec)?;
+        let kind = self.backend.kind();
+        let mut device = Device::with_id(id, spec, kind);
+        self.store.save(&device)?;
+        let dir = self.store.device_dir(&device.id)?;
+        if let Err(e) = self.backend.create(&device, &dir) {
+            let _ = self.store.remove(&device.id);
+            return Err(e);
+        }
+        device.state = device.state.apply(Event::Created)?;
+        self.store.save(&device)?;
+        Ok(device)
+    }
+
+    /// The spec rules: the core's limits, and the newest macOS this backend runs.
+    fn check_spec(&self, spec: &DeviceSpec) -> Result<()> {
         spec.validate()?;
         let kind = self.backend.kind();
         if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
@@ -100,14 +116,36 @@ impl Emulator {
                 )));
             }
         }
-        let mut device = Device::with_id(id, spec, kind);
-        self.store.save(&device)?;
-        let dir = self.store.device_dir(&device.id)?;
-        if let Err(e) = self.backend.create(&device, &dir) {
-            let _ = self.store.remove(&device.id);
-            return Err(e);
+        Ok(())
+    }
+
+    /// Edits a device's settings (the device manager's "Edit"). The device must be `stopped`, `error` or
+    /// `quarantined`: the backend applies the new numbers at the next start. The macOS image and the disk's
+    /// creation cannot change after the fact, and the disk can grow but never shrink.
+    pub fn update(&self, id: &DeviceId, spec: DeviceSpec) -> Result<Device> {
+        self.check_spec(&spec)?;
+        let mut device = self.store.get(id)?;
+        if !matches!(
+            device.state,
+            DeviceState::Stopped | DeviceState::Error | DeviceState::Quarantined
+        ) {
+            return Err(Error::InvalidSpec(format!(
+                "stop the device before editing it; it is {}",
+                device.state
+            )));
         }
-        device.state = device.state.apply(Event::Created)?;
+        if spec.image != device.spec.image {
+            return Err(Error::InvalidSpec(
+                "the macOS image cannot change once the device is made".into(),
+            ));
+        }
+        if spec.disk_gib < device.spec.disk_gib {
+            return Err(Error::InvalidSpec(format!(
+                "the disk can grow but not shrink (it is {} GiB)",
+                device.spec.disk_gib
+            )));
+        }
+        device.spec = spec;
         self.store.save(&device)?;
         Ok(device)
     }
@@ -142,6 +180,14 @@ impl Emulator {
             .osk_store()
             .ok_or_else(|| Error::InvalidSpec("this backend does not use an OSK key".into()))?;
         osk::save_osk(store.as_ref(), key)
+    }
+
+    /// Removes the stored OSK key (the person asked to forget it).
+    pub fn clear_osk(&self) -> Result<()> {
+        match self.backend.osk_store() {
+            Some(store) => store.delete(),
+            None => Ok(()),
+        }
     }
 
     /// Whether the OSK key is stored (true also when this backend needs none).
@@ -561,6 +607,54 @@ mod tests {
         let err = emu.create(s).unwrap_err().to_string();
         assert!(err.contains("up to 26"), "{err}");
         assert!(emu.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_edits_a_stopped_device_within_the_rules() {
+        let (_tmp, emu) = emulator(FakeBackend::default());
+        let d = emu.create(spec()).unwrap();
+        let mut s = d.spec.clone();
+        s.name = "Renamed".into();
+        s.cpus = 2;
+        s.memory_mib = 4096;
+        s.disk_gib = 100;
+        s.display.hidpi = true;
+        let edited = emu.update(&d.id, s.clone()).unwrap();
+        assert_eq!(edited.spec, s);
+        assert_eq!(emu.get(&d.id).unwrap().spec, s);
+        assert_eq!(edited.id, d.id);
+
+        let mut bad = s.clone();
+        bad.disk_gib = 50;
+        assert!(emu
+            .update(&d.id, bad)
+            .unwrap_err()
+            .to_string()
+            .contains("shrink"));
+        let mut bad = s.clone();
+        bad.image = crate::spec::ImageRef::Recovery {
+            version: "15".into(),
+        };
+        assert!(emu
+            .update(&d.id, bad)
+            .unwrap_err()
+            .to_string()
+            .contains("image"));
+        let mut bad = s.clone();
+        bad.cpus = 0;
+        assert!(emu.update(&d.id, bad).is_err());
+        assert_eq!(
+            emu.get(&d.id).unwrap().spec,
+            s,
+            "a refused edit changes nothing"
+        );
+
+        emu.start(&d.id).unwrap();
+        assert!(emu
+            .update(&d.id, s)
+            .unwrap_err()
+            .to_string()
+            .contains("stop the device"));
     }
 
     #[test]

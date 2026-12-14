@@ -1,0 +1,366 @@
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  type Device,
+  displayClose,
+  displayCutText,
+  displayKey,
+  displayOpen,
+  displayPointer,
+  errorText,
+  type WindowSettings,
+} from "../core";
+import { decode } from "../display/protocol";
+import { InputQueue } from "../display/inputQueue";
+import { KeyboardCapture } from "../display/keyboard";
+import { type KeyAction } from "../display/keyboard";
+import { computeLayout, pointerToGuest, rfbButtons, type Zoom, wheelButton } from "../display/layout";
+import { cx, Button } from "./ui";
+
+export interface DisplayHandle {
+  /** The current screen as a PNG, or null when nothing is shown. */
+  screenshot(): Promise<Uint8Array | null>;
+  /** Sends the host clipboard's text to the guest. Returns whether there was text to send. */
+  sendClipboard(): Promise<boolean>;
+  /** The last text the guest copied. */
+  guestClipboard(): string;
+  /** Writes the guest's last copied text to the host clipboard. */
+  copyFromGuest(): Promise<boolean>;
+  captureKeyboard(): void;
+  releaseKeyboard(): void;
+}
+
+type Status = "idle" | "connecting" | "live" | "closed";
+
+export interface DisplayProps {
+  device: Device | null;
+  settings: WindowSettings;
+  zoom: Zoom;
+  handleRef: React.Ref<DisplayHandle>;
+  onCapture: (captured: boolean) => void;
+  onMessage: (text: string) => void;
+  onPowerOn: () => void;
+  empty: React.ReactNode;
+  /** A key that changes when the VM was replaced under the same device (reset, restore): reconnect. */
+  epoch: number;
+}
+
+const CHORD_LABEL: Record<string, string> = { "ctrl+alt": "Ctrl+Alt", "ctrl+shift+alt": "Ctrl+Shift+Alt" };
+
+export function Display(p: DisplayProps) {
+  const { device, settings } = p;
+  const running = device?.state === "running";
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [status, setStatus] = useState<Status>("idle");
+  const [closedReason, setClosedReason] = useState("");
+  const [fb, setFb] = useState({ w: 0, h: 0 });
+  const fbRef = useRef({ w: 0, h: 0 });
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [dpr, setDpr] = useState(window.devicePixelRatio || 1);
+  const [captured, setCaptured] = useState(false);
+  const [reconnects, setReconnects] = useState(0);
+  const lastGuestText = useRef("");
+  const lastSentText = useRef("");
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const onMessageRef = useRef(p.onMessage);
+  onMessageRef.current = p.onMessage;
+  const onCaptureRef = useRef(p.onCapture);
+  onCaptureRef.current = p.onCapture;
+
+  const id = device?.id ?? null;
+  const queue = useMemo(() => new InputQueue((e) => onMessageRef.current(errorText(e))), []);
+  const keyboard = useMemo(
+    () => new KeyboardCapture({ cmdKey: "meta", optionKey: "alt" }, "ctrl+alt"),
+    [],
+  );
+  keyboard.mapping = { cmdKey: settings.cmd_key, optionKey: settings.option_key };
+  keyboard.chord = settings.release_chord;
+
+  const setCapturedState = useCallback((c: boolean) => {
+    setCaptured(c);
+    onCaptureRef.current(c);
+  }, []);
+
+  const sendActions = useCallback(
+    (actions: KeyAction[]) => {
+      if (!id) return;
+      for (const a of actions) {
+        if (a.type === "key") queue.push({ run: () => displayKey(id, a.keysym, a.down) });
+        else setCapturedState(false);
+      }
+    },
+    [id, queue, setCapturedState],
+  );
+
+  const release = useCallback(() => {
+    if (!keyboard.captured) return;
+    sendActions(keyboard.release());
+    setCapturedState(false);
+  }, [keyboard, sendActions, setCapturedState]);
+
+  // Connect while the device runs.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` and `reconnects` are reconnect triggers.
+  useEffect(() => {
+    if (!id || !running) {
+      setStatus("idle");
+      return;
+    }
+    let cancelled = false;
+    setStatus("connecting");
+    setClosedReason("");
+    const ctx = () => canvasRef.current?.getContext("2d") ?? null;
+    displayOpen(id, (data) => {
+      if (cancelled) return;
+      const m = decode(data);
+      if (!m) return;
+      switch (m.kind) {
+        case "size": {
+          const c = canvasRef.current;
+          if (c) {
+            c.width = m.width;
+            c.height = m.height;
+          }
+          fbRef.current = { w: m.width, h: m.height };
+          setFb({ w: m.width, h: m.height });
+          setStatus("live");
+          break;
+        }
+        case "frame": {
+          const g = ctx();
+          if (g) g.putImageData(new ImageData(m.rgba as Uint8ClampedArray<ArrayBuffer>, m.w, m.h), m.x, m.y);
+          break;
+        }
+        case "clipboard":
+          lastGuestText.current = m.text;
+          if (settingsRef.current.clipboard_sync) {
+            lastSentText.current = m.text;
+            void navigator.clipboard?.writeText(m.text).catch(() => {});
+          }
+          break;
+        case "closed":
+          setStatus("closed");
+          setClosedReason(m.reason);
+          if (keyboard.captured) {
+            keyboard.release();
+            setCapturedState(false);
+          }
+          break;
+      }
+    }).catch((e) => {
+      if (cancelled) return;
+      setStatus("closed");
+      setClosedReason(errorText(e));
+    });
+    return () => {
+      cancelled = true;
+      void displayClose(id).catch(() => {});
+    };
+  }, [id, running, p.epoch, reconnects, keyboard, setCapturedState]);
+
+  // The space the screen has, and the display's pixel ratio. (The box exists once there is a device.)
+  const hasDevice = device !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `hasDevice` is when the box appears.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => {
+      setBox({ w: el.clientWidth, h: el.clientHeight });
+      setDpr(window.devicePixelRatio || 1);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [hasDevice]);
+
+  // Losing focus gives the keyboard back, so no key stays held in the guest.
+  useEffect(() => {
+    const onBlur = () => release();
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [release]);
+
+  // Releasing on any change of device.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `id` is the trigger.
+  useEffect(() => release, [id]);
+
+  const layout = computeLayout({ fbW: fb.w, fbH: fb.h, boxW: box.w, boxH: box.h, dpr, zoom: p.zoom });
+
+  const pushPointer = (e: React.MouseEvent, buttons: number, coalesce: boolean) => {
+    const c = canvasRef.current;
+    if (!c || !id) return;
+    const g = pointerToGuest({
+      clientX: e.clientX,
+      clientY: e.clientY,
+      rect: c.getBoundingClientRect(),
+      fbW: fbRef.current.w,
+      fbH: fbRef.current.h,
+    });
+    if (!g) return;
+    queue.push({
+      coalesceKey: coalesce ? `move-${buttons}` : undefined,
+      run: () => displayPointer(id, g.x, g.y, buttons),
+    });
+  };
+
+  const syncClipboardToGuest = useCallback(async () => {
+    if (!id || !settingsRef.current.clipboard_sync) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && text !== lastSentText.current) {
+        lastSentText.current = text;
+        await displayCutText(id, text);
+      }
+    } catch {
+      // The browser refused clipboard access; the manual buttons explain it.
+    }
+  }, [id]);
+
+  const capture = useCallback(() => {
+    if (keyboard.captured) return;
+    keyboard.capture();
+    setCapturedState(true);
+    wrapRef.current?.focus();
+    void syncClipboardToGuest();
+  }, [keyboard, setCapturedState, syncClipboardToGuest]);
+
+  useImperativeHandle(
+    p.handleRef,
+    () => ({
+      screenshot: () =>
+        new Promise((resolve) => {
+          const c = canvasRef.current;
+          if (!c || fbRef.current.w === 0) return resolve(null);
+          c.toBlob(async (b) => resolve(b ? new Uint8Array(await b.arrayBuffer()) : null), "image/png");
+        }),
+      sendClipboard: async () => {
+        if (!id) return false;
+        const text = await navigator.clipboard.readText();
+        if (!text) return false;
+        lastSentText.current = text;
+        await displayCutText(id, text);
+        return true;
+      },
+      guestClipboard: () => lastGuestText.current,
+      copyFromGuest: async () => {
+        if (!lastGuestText.current) return false;
+        await navigator.clipboard.writeText(lastGuestText.current);
+        return true;
+      },
+      captureKeyboard: capture,
+      releaseKeyboard: release,
+    }),
+    [id, capture, release],
+  );
+
+  if (!device) return <div className="flex h-full items-center justify-center">{p.empty}</div>;
+
+  const live = status === "live";
+  return (
+    <div
+      ref={boxRef}
+      className="relative flex h-full w-full items-center justify-center overflow-auto bg-black/40"
+      data-testid="display-area"
+      data-status={status}
+    >
+      <div
+        ref={wrapRef}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the guest's screen takes the keyboard when captured.
+        tabIndex={0}
+        role="application"
+        aria-label={`${device.spec.name} screen`}
+        data-captured={captured}
+        className={cx(
+          "relative shrink-0 outline-none",
+          live ? "block" : "hidden",
+          captured ? "ring-2 ring-sky-400" : "ring-1 ring-zinc-700",
+        )}
+        style={{ width: layout.cssW || undefined, height: layout.cssH || undefined }}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          capture();
+          pushPointer(e, rfbButtons(e.buttons), false);
+        }}
+        onMouseUp={(e) => pushPointer(e, rfbButtons(e.buttons), false)}
+        onMouseMove={(e) => pushPointer(e, rfbButtons(e.buttons), true)}
+        onWheel={(e) => {
+          const wheel = wheelButton(e.deltaY);
+          if (!wheel) return;
+          const base = rfbButtons(e.buttons);
+          pushPointer(e, base | wheel, false);
+          pushPointer(e, base, false);
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (!keyboard.captured) return;
+          e.preventDefault();
+          e.stopPropagation();
+          sendActions(keyboard.keyDown(e.nativeEvent));
+        }}
+        onKeyUp={(e) => {
+          if (!keyboard.captured) return;
+          e.preventDefault();
+          e.stopPropagation();
+          sendActions(keyboard.keyUp(e.nativeEvent));
+        }}
+        onBlur={release}
+      >
+        <canvas
+          ref={canvasRef}
+          data-testid="guest-canvas"
+          className="block h-full w-full cursor-default"
+          style={{ imageRendering: layout.magnified ? "pixelated" : "auto" }}
+        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+          <span
+            data-testid="capture-hint"
+            className={cx(
+              "rounded-full px-3 py-1 text-xs font-medium shadow-lg backdrop-blur",
+              captured ? "bg-sky-500/90 text-white" : "bg-black/60 text-zinc-200",
+            )}
+          >
+            {captured
+              ? `Keyboard captured. Press ${CHORD_LABEL[settings.release_chord]} to release.`
+              : "Click the screen to capture the keyboard"}
+          </span>
+        </div>
+      </div>
+
+      {!live ? (
+        <div className="absolute inset-0 flex items-center justify-center p-6">
+          <div className="max-w-md rounded-xl border border-zinc-800 bg-zinc-900/90 p-6 text-center">
+            {status === "connecting" ? (
+              <p className="text-sm text-zinc-300">Connecting to the screen...</p>
+            ) : status === "closed" ? (
+              <>
+                <p className="text-sm font-medium text-white">The screen disconnected</p>
+                <p className="mt-1 text-xs text-zinc-400">{closedReason}</p>
+                <Button className="mt-4" variant="primary" onClick={() => setReconnects((n) => n + 1)}>
+                  Reconnect
+                </Button>
+              </>
+            ) : device.state === "stopped" ? (
+              <>
+                <p className="text-sm font-medium text-white">{device.spec.name} is powered off</p>
+                <Button className="mt-4" variant="primary" onClick={p.onPowerOn}>
+                  Power on
+                </Button>
+              </>
+            ) : (
+              <p className="text-sm text-zinc-300">
+                {device.spec.name} is {device.state}
+                {device.state === "error" || device.state === "quarantined" ? ". Power on to try again." : "..."}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

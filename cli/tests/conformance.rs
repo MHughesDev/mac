@@ -158,7 +158,8 @@ fn fake_env() -> &'static [(String, String)] {
     // The fake GitHub and Apple servers stay up for the whole run: `create` downloads OpenCore and the recovery image
     // from them (the manifest, the recovery URL and the chunklist key are the emulator's test seams).
     type Fakes = (common::fixtures::FakeGithub, common::fixtures::FakeApple);
-    static ENV: OnceLock<(tempfile::TempDir, Vec<(String, String)>, Fakes)> = OnceLock::new();
+    type Env = (tempfile::TempDir, Vec<(String, String)>, Fakes);
+    static ENV: OnceLock<Env> = OnceLock::new();
     &ENV.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let me = std::env::current_exe().unwrap();

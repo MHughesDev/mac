@@ -16,6 +16,7 @@ thiserror.workspace = true
 directories.workspace = true
 uuid.workspace = true
 des.workspace = true
+flate2.workspace = true
 sha2 = "0.10"
 # Blocking HTTP with rustls: the OpenCore pins, Apple's recovery servers.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

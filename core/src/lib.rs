@@ -15,6 +15,7 @@
 
 pub mod backend;
 pub mod device;
+pub mod display;
 pub mod emulator;
 pub mod error;
 pub mod macos;
@@ -25,6 +26,7 @@ pub mod store;
 
 pub use backend::{Applied, Backend, BackendKind, RuntimeInfo, SnapshotInfo, VncEndpoint};
 pub use device::{Device, DeviceId};
+pub use display::{DisplayEvent, DisplaySession};
 pub use emulator::Emulator;
 pub use error::{Error, Result};
 pub use macos::setup::{GuestProbe, SetupSignals, SetupState};
