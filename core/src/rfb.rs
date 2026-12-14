@@ -1030,9 +1030,7 @@ mod tests {
         tiles.extend_from_slice(&[1, 9, 8, 7]); // solid: b=9 g=8 r=7
                                                 // Packed palette of two colours over 6x64: one byte per row, bits MSB first.
         tiles.extend_from_slice(&[2, 1, 1, 1, 2, 2, 2]);
-        for _ in 0..64 {
-            tiles.push(0b1010_0000);
-        }
+        tiles.extend([0b1010_0000; 64]);
         // Plain RLE over 64x2 = 128 pixels: 100 of one colour, then 28 of another (run 28 = 27 + 1).
         tiles.extend_from_slice(&[128, 5, 5, 5, 99, 6, 6, 6, 27]);
         // Palette RLE over 6x2 = 12 pixels: index 0 once, index 1 for a run of 11 (bit 7 set, run 10 + 1).

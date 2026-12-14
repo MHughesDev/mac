@@ -21,6 +21,8 @@ What the tests cover:
 - **The device spec** has limits and a stable JSON shape.
 - **The store** saves, lists and removes devices atomically, refuses ids that are not UUIDs, and reports corrupt records.
 - **The `Emulator` facade** runs the whole lifecycle against a fake backend, handles failures (start goes to `error`, a failed reset to `quarantined`) and keeps nothing after a failed create. The `vz` stub changes nothing.
+- **The screen client** (`core/src/rfb.rs`, `core/src/display.rs`): Raw, CopyRect, ZRLE (every tile kind, one zlib stream across rectangles) and DesktopSize, malformed data as errors, key, pointer and cut-text messages, and a `DisplaySession` against the fake QEMU's VNC server (size, first frame, input reaching QEMU, the guest's clipboard, the end of the stream).
+- **Editing a device** (`Emulator::update`): stopped only, the image fixed, the disk never smaller.
 - **The `vz` stub** answers `not implemented`, and exactly one backend is available on each host.
 - **The QEMU backend, unit by unit:** the machine definition (q35, CPU model per accelerator, AHCI, vmxnet3, USB tablet and keyboard, VGA memory for the display, every drive naming its format, loopback-only listeners, VNC with a password), accelerator choice and the TCG fallback with its reason, finding the QEMU programs and the firmware, snapshot names, and the VNC client (DES known answer).
 - **The QEMU backend against a fake QEMU** (`core/tests/qemu_fake/`): the test binary copies itself in as `qemu-system-x86_64` and `qemu-img` and acts as a scripted QMP server, a small VNC server and a qcow2 tool. Through the `Emulator` facade it covers create, start (runtime info, the password set before the VNC port is read, the VNC login), snapshots running and stopped, stop by power button, then `quit`, then kill, a QEMU that fails at start or never opens QMP, QMP over TCP, reset to the `clean` snapshot or to a blank disk, CPUs clamped to the host, a QEMU left by an earlier run, the disk growing but never shrinking, a disk image as a backing file, and QEMU missing. Run it alone with `cargo test -p macos-emulator-core --test qemu_fake`.
@@ -42,8 +44,12 @@ The `qemu` job runs it on ubuntu-24.04, with KVM when the runner exposes `/dev/k
 ## Frontend
 
 ```sh
-cd app && bun install --frozen-lockfile && bun run typecheck && bun run build
+cd app && bun install --frozen-lockfile && bun run typecheck && bun run test:unit && bun run build
 ```
+
+`bun run test:unit` (Vitest) covers the parts of the window that are plain logic: the host-key to X11-keysym mapping with a Mac keyboard on a PC (Command, Option, Control), the keyboard capture and release chord, how the screen scales (fit, zoom, HiDPI) and where a mouse position lands on the guest, the binary display protocol, the input queue (ordering, pointer-move merging) and the device form's limits.
+
+`bun run test` (Playwright, Chromium) runs the whole UI in a browser against a **fake core** (`app/src/fake/`): outside the Tauri window the page installs `mockIPC`, which answers the same commands as `src-tauri/src/lib.rs` from memory (with the core's limits and rules) and draws a made-up macOS desktop as the guest screen. It covers the display (scaling, capture, typing, Command and Option, the pointer, reconnect, full screen), the toolbar (power, reset, snapshots, screenshot, clipboard both ways, shared folder), the device manager (list, create, edit, duplicate, delete, the accelerator and the slow warning), the settings and the first-setup wizard. It writes screenshots to `app/e2e-screenshots/`; CI uploads them as the `window-screenshots` artifact. Run it with `bunx playwright install chromium` once; `PLAYWRIGHT_CHROMIUM_PATH` points it at an existing Chromium or Chrome instead. `bun run dev` serves the same fake core: open `http://127.0.0.1:5173/?scenario=first-run` (or `slow`, or `&os=windows`).
 
 To see the window on Linux without the dev server, run `cargo build -p macos-emulator-app --features custom-protocol` and then `target/debug/macos-emulator-app`. Without `custom-protocol`, a debug build loads `http://127.0.0.1:5173` (`bun run dev`). Set `MACOS_EMULATOR_DATA_DIR` to keep it away from your real data directory.
 
