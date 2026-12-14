@@ -225,6 +225,59 @@ public final class SocketConnection: Connection {
         return SocketConnection(fd: fd)
     }
 
+    /// Connects to an IPv4 literal and port, giving up after `timeout` seconds (or as soon as `cancelled()` says
+    /// so, checked every quarter second). Keepalive is on, so a host that vanished without closing is noticed.
+    public static func connectTCP(address: String, port: UInt16, timeout: TimeInterval,
+                                  cancelled: () -> Bool = { false }) throws -> SocketConnection {
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        #if canImport(Darwin)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        addr.sin_port = port.bigEndian
+        guard inet_pton(AF_INET, address, &addr.sin_addr) == 1 else {
+            throw TransportError(message: "\(address) is not an IPv4 address")
+        }
+        let fd = socket(AF_INET, streamType, 0)
+        guard fd >= 0 else { throw TransportError.posix("socket") }
+        func fail(_ error: TransportError) -> TransportError {
+            _ = systemClose(fd)
+            return error
+        }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw fail(.posix("fcntl")) }
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let rc = withUnsafePointer(to: &addr) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if rc != 0 {
+            guard errno == EINPROGRESS else { throw fail(.posix("connect")) }
+            var waited = 0.0
+            while true {
+                if cancelled() { throw fail(TransportError(message: "connect: cancelled")) }
+                if waited >= timeout { throw fail(TransportError(message: "connect: timed out")) }
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let slice = min(0.25, timeout - waited)
+                let ready = poll(&pfd, 1, Int32(slice * 1000))
+                if ready < 0 && errno != EINTR { throw fail(.posix("poll")) }
+                if ready > 0 { break }
+                waited += slice
+            }
+            var soError: Int32 = 0
+            var len = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &len) == 0 else { throw fail(.posix("getsockopt")) }
+            if soError != 0 {
+                errno = soError
+                throw fail(.posix("connect"))
+            }
+        }
+        guard fcntl(fd, F_SETFL, flags) == 0 else { throw fail(.posix("fcntl")) }
+        return SocketConnection(fd: fd)
+    }
+
     /// Connects to 127.0.0.1:`port`.
     public static func connectLoopback(port: UInt16) throws -> SocketConnection {
         let fd = socket(AF_INET, streamType, 0)

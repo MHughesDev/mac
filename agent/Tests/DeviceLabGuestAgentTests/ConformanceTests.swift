@@ -14,7 +14,16 @@ import Glibc
 final class ConformanceTests: XCTestCase {
     private static let token = "conformance-token-0123456789abcdef"
 
+    /// How the host reaches the guest: by connecting to the agent's listener (vsock in production), or by
+    /// accepting the connection the agent dials out (the QEMU backend).
+    private enum Transport: String {
+        case listen
+        case dialOut = "dial-out"
+    }
+
     private var server: AgentServer?
+    private var dialClient: DialOutClient?
+    private var hostListener: SocketListener?
     private var hub: SessionHelperHub?
     private var helper: SessionHelper?
     private var dir = ""
@@ -22,9 +31,13 @@ final class ConformanceTests: XCTestCase {
 
     override func tearDown() {
         helper?.stop()
+        dialClient?.stop()
+        hostListener?.closeListener()
         server?.stop()
         hub?.stop()
         helper = nil
+        dialClient = nil
+        hostListener = nil
         server = nil
         hub = nil
         try? FileManager.default.removeItem(atPath: dir)
@@ -38,7 +51,7 @@ final class ConformanceTests: XCTestCase {
     )
 
     /// Starts the agent's server (and, with `withHelper`, the hub and a helper) and returns a guest to play against.
-    private func startGuest(withHelper: Bool) throws -> Conformance.StreamGuest {
+    private func startGuest(withHelper: Bool, transport: Transport = .listen) throws -> Conformance.StreamGuest {
         let tag = UUID().uuidString.prefix(8)
         agentPath = "/tmp/dlconf-\(tag).sock"
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("dlconf-\(tag)").path
@@ -58,21 +71,49 @@ final class ConformanceTests: XCTestCase {
             self.helper = helper
             XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5), "the helper did not connect")
         }
-        let server = AgentServer(listener: try SocketListener.unix(path: agentPath),
-                                 registry: AgentServer.defaultRegistry(relay: hub),
-                                 tokens: StaticTokenSource(Self.token),
-                                 info: AgentInfo(osVersion: "15.2"))
-        hub?.onChange = { [server] in server.capabilitiesChanged() }
-        server.start()
-        self.server = server
-        let path = agentPath
-        return Conformance.StreamGuest(token: Self.token, tmp: dir, connect: { try SocketConnection.connectUnix(path: path) })
+        switch transport {
+        case .listen:
+            let server = AgentServer(listener: try SocketListener.unix(path: agentPath),
+                                     registry: AgentServer.defaultRegistry(relay: hub),
+                                     tokens: StaticTokenSource(Self.token),
+                                     info: AgentInfo(osVersion: "15.2"))
+            hub?.onChange = { [server] in server.capabilitiesChanged() }
+            server.start()
+            self.server = server
+            let path = agentPath
+            return Conformance.StreamGuest(token: Self.token, tmp: dir, connect: { try SocketConnection.connectUnix(path: path) })
+        case .dialOut:
+            // The emulator's side: a loopback TCP listener the agent dials. Each vector is a fresh connection, so
+            // the agent redials after each one; a clock that does not wait keeps that quick (the schedule itself is
+            // tested in DialOutTests).
+            let listener = try SocketListener.loopbackTCP(port: 0)
+            hostListener = listener
+            let port = try XCTUnwrap(listener.boundPort)
+            let server = AgentServer(listener: IdleListener(),
+                                     registry: AgentServer.defaultRegistry(relay: hub),
+                                     tokens: StaticTokenSource(Self.token),
+                                     info: AgentInfo(osVersion: "15.2"))
+            hub?.onChange = { [server] in server.capabilitiesChanged() }
+            server.start()
+            self.server = server
+            let client = DialOutClient(server: server, target: { .target(DialTarget(address: "127.0.0.1", port: port)) },
+                                       clock: ManualClock(auto: true))
+            client.start()
+            dialClient = client
+            return Conformance.StreamGuest(token: Self.token, tmp: dir, connect: {
+                // Not accepted in time (the agent never dialed): the listener is closed by the watchdog and this throws.
+                let watchdog = DispatchWorkItem { listener.closeListener() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+                defer { watchdog.cancel() }
+                return try XCTUnwrap(listener.acceptConnection() as? SocketConnection)
+            })
+        }
     }
 
     /// Plays every vector, prints the counts and fails once per vector that does not pass. Only vectors of another
     /// transport (http) or whose `requires` the guest does not meet may be skipped.
-    private func play(_ profile: String, withHelper: Bool) throws {
-        let guest = try startGuest(withHelper: withHelper)
+    private func play(_ profile: String, withHelper: Bool, transport: Transport = .listen) throws {
+        let guest = try startGuest(withHelper: withHelper, transport: transport)
         let vectors = try Conformance.loadVectors()
         var passed = 0
         var failed = 0
@@ -89,7 +130,7 @@ final class ConformanceTests: XCTestCase {
             }
         }
         let skipped = skips.values.reduce(0) { $0 + $1.count }
-        print("conformance [\(profile)]: \(vectors.count) vectors, \(passed) played and passed, \(failed) failed, \(skipped) skipped")
+        print("conformance [\(profile), \(transport.rawValue)]: \(vectors.count) vectors, \(passed) played and passed, \(failed) failed, \(skipped) skipped")
         for (why, names) in skips.sorted(by: { $0.key < $1.key }) {
             print("  skipped \(names.count) (\(why)): \(names.joined(separator: ", "))")
         }
@@ -112,6 +153,14 @@ final class ConformanceTests: XCTestCase {
 
     func testWithTheHelper() throws {
         try play("with helper", withHelper: true)
+    }
+
+    func testWithoutTheHelperOverDialOut() throws {
+        try play("without helper", withHelper: false, transport: .dialOut)
+    }
+
+    func testWithTheHelperOverDialOut() throws {
+        try play("with helper", withHelper: true, transport: .dialOut)
     }
 
     func testTheHelperProfileListsEveryMacOSMethodTheAgentCanServe() throws {

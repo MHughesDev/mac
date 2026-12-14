@@ -38,7 +38,7 @@ A root LaunchDaemon has no GUI session, and commands should run as the person us
 
 | Process | Runs as | launchd job | Talks to |
 |---|---|---|---|
-| `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070; the helper over a Unix socket. Serves `hello`, `health`, `push_file`, `pull_file`, `install_app`, `list_apps` itself |
+| `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070 (VZ) or an outbound connection the agent opens (QEMU, see Transport); the helper over a Unix socket. Serves `hello`, `health`, `push_file`, `pull_file`, `install_app`, `list_apps` itself |
 | `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only. Serves `exec`, `launch_app`, `terminate_app`, `open_url`, `clipboard_get`, `clipboard_set`, `set_display_size` and, with the Accessibility permission, `ui_tree` |
 
 This is the split the protocol's "macOS guest internals" section records: the daemon serves what needs no user session (`health`, `push_file`, `pull_file`, `install_app`, `list_apps`), and the helper what needs the user's GUI session (`exec`, `launch_app`, `terminate_app`, `open_url`, the clipboard, `ui_tree`). One difference: that section puts `set_display_size` in the daemon, but this agent serves it from the helper, because changing the display mode goes through the WindowServer, which Apple does not support from a LaunchDaemon. So it is advertised only while a user is logged in. The section is non-normative (the host only reads `hello`'s capabilities), so the contract is unchanged.
@@ -140,9 +140,53 @@ The grant is tied to the binary's code identity. An unsigned or ad-hoc-signed he
 
 ## Transport
 
-Inside the VM the agent listens on **vsock port 7070** (`AF_VSOCK`, any CID). DeviceLab's VM configuration has a `VZVirtioSocketDevice`, and its host-side client connects to that port (plan item DL-8).
+The agent speaks `devicelab-guest/1` (JSON lines, the `hello` with the token, the same methods) over either of two transports. Both can run at once, each is configured on its own, and the session, framing and auth never know which one carries them.
 
-The transport is abstracted (`Listener` / `Connection` in `Sources/DeviceLabGuestAgent/Transport.swift`), so tests and Linux builds use a Unix socket or loopback TCP instead: `--listen unix:/tmp/agent.sock` or `--listen tcp:7070` (127.0.0.1 only). vsock is compiled only on macOS.
+| Transport | Who opens the TCP/stream connection | For |
+|---|---|---|
+| **vsock listener** | the host: it connects to **vsock port 7070** (`AF_VSOCK`, any CID) through the VM's `VZVirtioSocketDevice` | the Virtualization framework backend (VZ) |
+| **dial-out** | the agent: it connects **out** over the guest's normal network to an address QEMU forwards to the emulator | the QEMU backend, whose macOS guest has no vsock or virtio-serial driver |
+
+The abstraction is `Listener` / `Connection` (`Sources/DeviceLabGuestAgent/Transport.swift`), so tests and Linux builds use a Unix socket or loopback TCP: `--listen unix:/tmp/agent.sock` or `--listen tcp:7070` (127.0.0.1 only). vsock is compiled only on macOS.
+
+### vsock listener (VZ)
+
+On by default: `--listen vsock:7070`. Nothing to configure. `--listen none` turns it off (a dial-out-only agent). If it cannot start (no vsock in the guest) and dial-out is enabled, the agent logs that and serves over dial-out alone; with dial-out off that is still a startup failure. Any number of host connections may be open at once, each with its own authentication.
+
+### Dial-out (QEMU)
+
+Under QEMU the host reaches the guest the other way round. QEMU's user-mode network has a `guestfwd` rule, e.g. `guestfwd=tcp:10.0.2.100:7070-tcp:127.0.0.1:<port>`, that forwards a connection the guest opens to `10.0.2.100:7070` to the emulator listening on the host's loopback. The emulator accepts it and bridges it to DeviceLab. The agent:
+
+1. reads the dial-out file (below), and connects to the `ADDRESS:PORT` in it (5 s connect timeout, TCP keepalive on);
+2. **says nothing**, and waits for the host's `hello`. It never sends its token and never speaks first. Authentication is exactly as over vsock: until a valid `hello` (right protocol, token equal to the one in `guest-token`), every call is `unauthorized`, and a bad token is refused and the connection closed. Dialling out changes who opens the connection, not who must authenticate: whatever answers at that address is a stranger until it presents the token;
+3. serves the protocol on that connection until it ends: the host hangs up, the network drops, a `hello` is refused, or the 4 MiB line limit is hit;
+4. then dials again, after a delay (below).
+
+**One dial-out connection at a time.** While one is up the agent does not dial another. The host cannot "connect a second time": it replaces the connection by closing the old one and accepting the agent's next. (The vsock listener, if also on, is independent: its connections and the dial-out connection serve side by side, each with its own `hello`.) Nothing carries over between connections (an unfinished `push_file` is dropped), so the new connection starts unauthenticated.
+
+**Reconnect and backoff.** A failed attempt (the host or the guest network is not there yet, `guestfwd` accepts and then drops because the emulator is not listening) or a dropped connection waits **1 s, 2 s, 4 s, 8 s, then 15 s** between attempts, plus or minus 20% jitter, so the agent never spins and costs at most a connect every 15 s while the host is away. A connection that lasted 30 s or more starts the schedule over at 1 s. A missing or invalid dial-out file is not an error: the agent looks again every 15 s, so DeviceLab may write it after the agent starts. The delays are in `DialBackoff`; the tests drive the loop with a manual clock rather than sleeping.
+
+**The dial-out file**, `/Library/Application Support/DeviceLab/guest-dialout`, next to `guest-token`, which the emulator writes onto the first-boot config drive and the installer or first-boot script copies into place:
+
+```
+# written by DeviceLab
+10.0.2.100:7070
+```
+
+Exactly one `ADDRESS:PORT` line; `ADDRESS` is a dotted-quad IPv4 address (never a name, so DNS can't redirect the agent), `PORT` 1 to 65535; blank lines and `#` comments are ignored. It is read before every attempt, so changing or removing it needs no restart. The token is the same `guest-token` file as ever.
+
+| Flag | Meaning |
+|---|---|
+| `--dial-file PATH` | read `ADDRESS:PORT` from PATH (default `/Library/Application Support/DeviceLab/guest-dialout`); `none` disables dial-out |
+| `--dial ADDRESS:PORT` | dial this address, ignoring the file (manual runs and tests) |
+
+**Manual fallback.** If the file was not provisioned (no config drive, or the first-boot script did not run), write it by hand in the guest and the running agent picks it up within 15 s:
+
+```sh
+sudo sh -c 'echo 10.0.2.100:7070 > "/Library/Application Support/DeviceLab/guest-dialout"'
+```
+
+(the address and port are the `guestfwd` rule shown in DeviceLab's device details), or run the agent once by hand: `sudo /usr/local/libexec/devicelab/devicelab-guest-agent --dial 10.0.2.100:7070`. The token still has to be in `guest-token` (see below). To check from the host that the guest reaches it, run `nc 10.0.2.100 7070` in the guest: a connection that opens and then waits is the forward working; one closed at once means the emulator is not listening yet.
 
 ## Token
 
@@ -165,6 +209,7 @@ The `.pkg` installs:
 | `/Library/LaunchDaemons/dev.devicelab.guest-agent.plist` | launchd job `dev.devicelab.guest-agent` (runs as root, `RunAtLoad`, `KeepAlive`) |
 | `/Library/LaunchAgents/dev.devicelab.guest-session.plist` | launchd job `dev.devicelab.guest-session` in each user's Aqua session (`RunAtLoad`, `KeepAlive`) |
 | `/var/run/devicelab/session.sock` | the relay socket (created by the daemon at start; `/var/run` is cleared at boot) |
+| `/Library/Application Support/DeviceLab/guest-dialout` | (not installed by the package) the dial-out address, written by DeviceLab on a QEMU guest |
 | `/Library/Logs/DeviceLab/guest-agent.log` | the daemon's stdout and stderr |
 | `~/Library/Logs/DeviceLab/guest-session.log` | the helper's log, per user |
 
@@ -226,6 +271,6 @@ Methods such as `ui_tree`, `open_url` and the clipboard need the logged-in user'
 
 ## Conformance vectors
 
-The agent passes DeviceLab's shared guest conformance vectors (DeviceLab `docs/api/guest-protocol-conformance/`). `conformance/v1/` is a pinned copy of the vector files and their schemas: `conformance/DEVICELAB_SHA` is the DeviceLab commit, `conformance/SHA256SUMS` lists every file. `Tests/DeviceLabGuestAgentTests/ConformanceTests.swift` (with `Conformance.swift`, the format's runner) plays every `vsock-lines` and `both` vector against the real `AgentServer` over a Unix socket standing in for vsock, in two profiles: without the session helper, and with a real `SessionHelper` connected to the hub (with the test doubles for AX, apps and AppKit). It skips, and prints, only the `http` vectors and those whose `requires` the profile does not meet (the iOS methods, and the methods the helper does or does not list).
+The agent passes DeviceLab's shared guest conformance vectors (DeviceLab `docs/api/guest-protocol-conformance/`). `conformance/v1/` is a pinned copy of the vector files and their schemas: `conformance/DEVICELAB_SHA` is the DeviceLab commit, `conformance/SHA256SUMS` lists every file. `Tests/DeviceLabGuestAgentTests/ConformanceTests.swift` (with `Conformance.swift`, the format's runner) plays every `vsock-lines` and `both` vector against the real `AgentServer` over a Unix socket standing in for vsock, in two profiles: without the session helper, and with a real `SessionHelper` connected to the hub (with the test doubles for AX, apps and AppKit). It plays them over each transport: the Unix socket listener, and dial-out (a loopback TCP listener standing in for the emulator, which the agent dials; each vector is a fresh connection, so the agent redials between vectors, on a clock that does not wait), with the same expected skips. `DialOutTests.swift` covers the dial-out loop itself: connect, wait for `hello`, reconnect after a drop, a refused wrong token, one connection at a time, both transports at once, the backoff schedule and its reset (on a manual clock, no sleeps), the config file. It skips, and prints, only the `http` vectors and those whose `requires` the profile does not meet (the iOS methods, and the methods the helper does or does not list).
 
 DeviceLab is private, so the copy is refreshed with an authenticated `gh api` (`GH_TOKEN` with read access): change `DEVICELAB_SHA`, run `agent/scripts/fetch-conformance.sh`, run `swift test --package-path agent`, commit. CI never fetches: it runs `agent/scripts/fetch-conformance.sh --verify`, which checks the committed files against `SHA256SUMS` offline.
