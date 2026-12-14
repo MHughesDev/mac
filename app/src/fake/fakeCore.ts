@@ -17,7 +17,7 @@ import type {
   WindowSettings,
 } from "../core";
 import { encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED } from "../display/protocol";
-import { drawDesktop, type GuestScreenState } from "./desktop";
+import { arrowCursor, drawDesktop, type GuestScreenState } from "./desktop";
 
 const LIMITS: Limits = {
   name_max_chars: 64,
@@ -31,7 +31,21 @@ const LIMITS: Limits = {
   display_max: 8192,
 };
 
-export type Scenario = "ready" | "first-run" | "slow";
+const ALL_VERSIONS = [
+  { version: "26", name: "Tahoe" },
+  { version: "15", name: "Sequoia" },
+  { version: "14", name: "Sonoma" },
+  { version: "13", name: "Ventura" },
+  { version: "12", name: "Monterey" },
+];
+const MODELS = [
+  { id: "iMacPro1,1", name: "iMac Pro (2017)" },
+  { id: "MacPro7,1", name: "Mac Pro (2019)" },
+  { id: "iMac20,1", name: "iMac 27-inch (2020)" },
+  { id: "MacBookPro16,1", name: "MacBook Pro 16-inch (2019)" },
+];
+
+export type Scenario = "ready" | "first-run" | "slow" | "one-model";
 
 export interface FakeCoreOptions {
   scenario: Scenario;
@@ -236,6 +250,9 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     host_os: opts.hostOs,
     host_cpus: HOST_CPUS,
     max_macos_major: 26,
+    // `one-model` is a backend with a short version list and a single Mac model, as the vz backend can be.
+    macos_versions: ALL_VERSIONS.slice(0, opts.scenario === "one-model" ? 3 : 5),
+    models: opts.scenario === "one-model" ? MODELS.slice(0, 1) : MODELS,
     unavailable_reason: null,
     default_spec: { ...newSpec("macOS"), display: { width: 1920, height: 1080, hidpi: false } },
     limits: LIMITS,
@@ -345,6 +362,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
           // The channel messages come after the command returns, like the real one.
           setTimeout(() => {
             send(encodeSize(screen.width, screen.height));
+            send(arrowCursor());
             paint(true);
           }, 0);
           tick = setInterval(() => {

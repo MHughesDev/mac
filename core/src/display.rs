@@ -23,6 +23,15 @@ pub enum DisplayEvent {
     Frame { rect: Rect, rgba: Vec<u8> },
     /// The guest copied this text.
     CutText(String),
+    /// The guest's pointer changed shape: draw `rgba` (`width * height` pixels, straight alpha) with its
+    /// `(hot_x, hot_y)` pixel on the pointer. A 0x0 image hides the pointer.
+    Cursor {
+        hot_x: u16,
+        hot_y: u16,
+        width: u16,
+        height: u16,
+        rgba: Vec<u8>,
+    },
     /// The session ended (the VM stopped, or the session was closed). The last event.
     Closed(String),
 }
@@ -103,6 +112,16 @@ impl DisplaySession {
         self.with_writer(|w| w.pointer(x, y, buttons))
     }
 
+    /// Whether clipboard text goes to the guest as UTF-8 (the server speaks the Extended Clipboard). Until it
+    /// answers, and when it never does, text is Latin-1 and other characters become `?`.
+    pub fn utf8_clipboard(&self) -> bool {
+        self.with_writer_ref(|w| w.utf8_clipboard())
+    }
+
+    fn with_writer_ref<T>(&self, f: impl FnOnce(&RfbWriter) -> T) -> T {
+        f(&self.writer.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Puts text on the guest's clipboard.
     pub fn cut_text(&self, text: &str) -> Result<()> {
         self.with_writer(|w| w.cut_text(text))
@@ -134,12 +153,25 @@ fn stream<F: FnMut(DisplayEvent)>(mut client: RfbClient, writer: &mut RfbWriter,
     });
     let reason = loop {
         match client.next_event() {
-            Ok(ServerEvent::Update { dirty, resized }) => {
+            Ok(ServerEvent::Update {
+                dirty,
+                resized,
+                cursor,
+            }) => {
                 let fb = &client.framebuffer;
                 if resized {
                     on_event(DisplayEvent::Size {
                         width: fb.width,
                         height: fb.height,
+                    });
+                }
+                if let Some(c) = cursor {
+                    on_event(DisplayEvent::Cursor {
+                        hot_x: c.hot_x,
+                        hot_y: c.hot_y,
+                        width: c.w,
+                        height: c.h,
+                        rgba: c.rgba,
                     });
                 }
                 let bounds = dirty.iter().fold(

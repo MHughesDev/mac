@@ -1,9 +1,11 @@
-import type { Device, RuntimeView } from "../core";
+import type { Device, MacosRelease, RuntimeView } from "../core";
 import { formatMemory, versionLabel } from "../deviceForm";
 import { Badge, Button } from "./ui";
 
 export interface DeviceManagerProps {
   devices: Device[];
+  /** The core's macOS versions, for the labels. */
+  releases: MacosRelease[];
   selectedId: string | null;
   runtimes: Record<string, RuntimeView | null>;
   busy: boolean;
@@ -67,7 +69,7 @@ export function DeviceManager(p: DeviceManagerProps) {
               return (
                 <tr key={d.id} data-testid={`device-row-${d.spec.name}`} aria-selected={d.id === p.selectedId} className={d.id === p.selectedId ? "bg-sky-500/5" : undefined} onClick={() => p.onSelect(d.id)}>
                   <td className="border-t border-zinc-800 py-3 pr-3 font-medium text-white">{d.spec.name}</td>
-                  <td className="border-t border-zinc-800 py-3 pr-3 text-zinc-300">{d.spec.image.kind === "recovery" ? versionLabel(d.spec.image.version) : "Disk image"}</td>
+                  <td className="border-t border-zinc-800 py-3 pr-3 text-zinc-300">{d.spec.image.kind === "recovery" ? versionLabel(d.spec.image.version, p.releases) : "Disk image"}</td>
                   <td className="border-t border-zinc-800 py-3 pr-3 text-zinc-300">
                     {d.spec.cpus} CPU, {formatMemory(d.spec.memory_mib)}, {d.spec.disk_gib} GiB
                   </td>

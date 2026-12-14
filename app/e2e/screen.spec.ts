@@ -106,6 +106,41 @@ test.describe("the display", () => {
       .toBe(true);
   });
 
+  test("the guest's pointer is drawn locally and the host's is hidden while the keyboard is captured", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    const canvas = page.getByTestId("guest-canvas");
+    const cursor = page.getByTestId("guest-cursor");
+    const box = await canvasBox(page);
+    await page.mouse.move(box.x + 100, box.y + 80);
+    // Not captured: the host's pointer, no guest pointer on top of it.
+    await expect(canvas).toHaveClass(/cursor-default/);
+    await expect(cursor).toBeHidden();
+    await canvas.click({ position: { x: 100, y: 80 } });
+    await expect(page.getByRole("application")).toHaveAttribute("data-captured", "true");
+    await expect(canvas).toHaveClass(/cursor-none/);
+    await expect(cursor).toBeVisible();
+    // The guest's image is the 16x24 arrow, scaled with the screen; its hot spot (the tip) is at the mouse.
+    await page.mouse.move(box.x + 200, box.y + 120);
+    await expect
+      .poll(async () => {
+        const c = await cursor.boundingBox();
+        // Give or take the rounding of the guest pixel, as in the pointer test above.
+        return c ? Math.abs(c.x - box.x - 200) <= 3 && Math.abs(c.y - box.y - 120) <= 3 : false;
+      })
+      .toBe(true);
+    const c = await cursor.boundingBox();
+    expect(Math.round((c?.width ?? 0) / box.width * 1280)).toBe(16);
+    await shot(page, "07-screen-guest-cursor");
+    // Releasing gives the host's pointer back, and the guest's pointer goes.
+    await page.keyboard.down("Control");
+    await page.keyboard.down("Alt");
+    await expect(canvas).toHaveClass(/cursor-default/);
+    await expect(cursor).toBeHidden();
+    await page.keyboard.up("Alt");
+    await page.keyboard.up("Control");
+  });
+
   test("a stopped device offers to power on, and a lost connection to reconnect", async ({ page }) => {
     await open(page);
     await waitForScreen(page);

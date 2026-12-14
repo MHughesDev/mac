@@ -1,29 +1,18 @@
 // The device manager's form: the editable view of a DeviceSpec, and the checks that mirror the core's limits (the
 // core checks again; these just say what is wrong before the round trip).
 
-import type { DeviceSpec, Limits } from "./core";
+import type { DeviceSpec, Limits, MacModel, MacosRelease } from "./core";
 
-export interface MacosVersion {
-  version: string;
-  name: string;
-}
-
-/** The macOS releases the install flow offers. The core has no list yet, only the ceiling (`max_macos_major`). */
-export const MACOS_VERSIONS: MacosVersion[] = [
-  { version: "26", name: "Tahoe" },
-  { version: "15", name: "Sequoia" },
-  { version: "14", name: "Sonoma" },
-  { version: "13", name: "Ventura" },
-  { version: "12", name: "Monterey" },
-];
-
-export function versionsUpTo(max: number | null): MacosVersion[] {
-  return MACOS_VERSIONS.filter((v) => max === null || Number.parseInt(v.version, 10) <= max);
-}
-
-export function versionLabel(version: string): string {
-  const v = MACOS_VERSIONS.find((x) => x.version === version);
+/** The label of a macOS version, from the core's list (`AppInfo.macos_versions`); an unlisted one shows bare. */
+export function versionLabel(version: string, releases: MacosRelease[]): string {
+  const v = releases.find((x) => x.version === version);
   return v ? `macOS ${v.version} ${v.name}` : `macOS ${version}`;
+}
+
+/** The label of a Mac model, from the core's list (`AppInfo.models`); an unlisted one shows its identifier. */
+export function modelLabel(id: string, models: MacModel[]): string {
+  const m = models.find((x) => x.id === id);
+  return m ? `${m.name} (${m.id})` : id;
 }
 
 export const RESOLUTIONS: { label: string; width: number; height: number }[] = [
@@ -38,6 +27,8 @@ export interface DeviceForm {
   name: string;
   imageKind: "recovery" | "disk";
   version: string;
+  /** The Mac model identifier. */
+  model: string;
   diskPath: string;
   cpus: number;
   memoryGiB: number;
@@ -56,7 +47,8 @@ export function formFromSpec(spec: DeviceSpec): DeviceForm {
   return {
     name: spec.name,
     imageKind: spec.image.kind,
-    version: spec.image.kind === "recovery" ? spec.image.version : "26",
+    version: spec.image.kind === "recovery" ? spec.image.version : "",
+    model: spec.model,
     diskPath: spec.image.kind === "disk" ? spec.image.path : "",
     cpus: spec.cpus,
     memoryGiB: spec.memory_mib / 1024,
@@ -72,6 +64,7 @@ export function specFromForm(f: DeviceForm, base: DeviceSpec): DeviceSpec {
   return {
     ...base,
     name: f.name.trim(),
+    model: f.model,
     image: f.imageKind === "recovery" ? { kind: "recovery", version: f.version } : { kind: "disk", path: f.diskPath.trim() },
     cpus: f.cpus,
     memory_mib: Math.round(f.memoryGiB * 1024),

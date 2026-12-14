@@ -55,6 +55,18 @@ export interface Limits {
   display_max: number;
 }
 
+/** A macOS release the backend installs (`core/src/backend/mod.rs`, `macos_versions`). */
+export interface MacosRelease {
+  version: string;
+  name: string;
+}
+
+/** A Mac model the backend can present (`models`). */
+export interface MacModel {
+  id: string;
+  name: string;
+}
+
 export interface AppInfo {
   version: string;
   backend: BackendKind;
@@ -62,6 +74,10 @@ export interface AppInfo {
   host_os: "windows" | "linux" | "macos" | string;
   host_cpus: number;
   max_macos_major: number | null;
+  /** The macOS releases this backend installs, newest first: the version pickers list exactly these. */
+  macos_versions: MacosRelease[];
+  /** The Mac models this backend offers, the default first. One entry means there is nothing to choose. */
+  models: MacModel[];
   unavailable_reason: string | null;
   default_spec: DeviceSpec;
   limits: Limits;

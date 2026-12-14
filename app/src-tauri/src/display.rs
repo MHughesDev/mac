@@ -7,6 +7,7 @@
 //! - `2` frame: `x u16, y u16, w u16, h u16`, then `w * h * 4` bytes of RGBA
 //! - `3` clipboard: the guest's text, UTF-8
 //! - `4` closed: the reason, UTF-8
+//! - `5` cursor: `hot_x u16, hot_y u16, w u16, h u16`, then `w * h * 4` bytes of RGBA (0x0: hide the pointer)
 //!
 //! `app/src/display/protocol.ts` decodes the same layout.
 
@@ -19,6 +20,7 @@ pub const KIND_SIZE: u8 = 1;
 pub const KIND_FRAME: u8 = 2;
 pub const KIND_CLIPBOARD: u8 = 3;
 pub const KIND_CLOSED: u8 = 4;
+pub const KIND_CURSOR: u8 = 5;
 
 /// Encodes one event as a channel message.
 pub fn encode(event: &DisplayEvent) -> Vec<u8> {
@@ -33,6 +35,21 @@ pub fn encode(event: &DisplayEvent) -> Vec<u8> {
             let mut v = Vec::with_capacity(9 + rgba.len());
             v.push(KIND_FRAME);
             for n in [rect.x, rect.y, rect.w, rect.h] {
+                v.extend_from_slice(&n.to_be_bytes());
+            }
+            v.extend_from_slice(rgba);
+            v
+        }
+        DisplayEvent::Cursor {
+            hot_x,
+            hot_y,
+            width,
+            height,
+            rgba,
+        } => {
+            let mut v = Vec::with_capacity(9 + rgba.len());
+            v.push(KIND_CURSOR);
+            for n in [hot_x, hot_y, width, height] {
                 v.extend_from_slice(&n.to_be_bytes());
             }
             v.extend_from_slice(rgba);
@@ -118,6 +135,16 @@ mod tests {
         assert_eq!(&frame[9..], [9; 8]);
         assert_eq!(encode(&DisplayEvent::CutText("é".into())), [3, 0xc3, 0xa9]);
         assert_eq!(encode(&DisplayEvent::Closed("bye".into())), b"\x04bye");
+        assert_eq!(
+            encode(&DisplayEvent::Cursor {
+                hot_x: 1,
+                hot_y: 2,
+                width: 1,
+                height: 1,
+                rgba: vec![9, 8, 7, 255],
+            }),
+            [5, 0, 1, 0, 2, 0, 1, 0, 1, 9, 8, 7, 255]
+        );
     }
 
     #[test]
