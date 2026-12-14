@@ -8,6 +8,7 @@
 mod display;
 mod settings;
 mod setup;
+mod update;
 
 use std::time::Duration;
 
@@ -433,6 +434,38 @@ async fn set_settings(
     Ok(settings)
 }
 
+/// Asks GitHub whether a newer release exists. Only a notice comes back; nothing is downloaded or installed. A
+/// network failure is not an error for the person: it is `None`, logged to standard error. Does nothing when the
+/// person turned the check off.
+#[tauri::command]
+async fn check_for_update(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<update::UpdateNotice>, String> {
+    let enabled = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .check_updates;
+    if !enabled {
+        return Ok(None);
+    }
+    let found = tauri::async_runtime::spawn_blocking(|| {
+        update::check(VERSION, &update::HttpSource::from_env())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(found.unwrap_or_else(|e| {
+        eprintln!("update check: {e}");
+        None
+    }))
+}
+
+/// Opens a release page (only this project's) in the browser.
+#[tauri::command]
+async fn open_release_page(url: String) -> Result<(), String> {
+    update::open_release_page(&url)
+}
+
 #[tauri::command]
 async fn setup_status(state: tauri::State<'_, AppState>) -> Result<SetupStatus, String> {
     Ok(state.setup.status())
@@ -470,6 +503,8 @@ fn open_emulator() -> (Result<Emulator, String>, WindowSettings) {
 
 /// Starts the window.
 pub fn run() {
+    // An installed copy carries its own QEMU (MAC-E6): use it unless MACOS_EMULATOR_QEMU_DIR says otherwise.
+    macos_emulator_core::bundled::use_bundled_qemu();
     let (emulator, settings) = open_emulator();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -501,6 +536,8 @@ pub fn run() {
             set_shared_folder,
             get_settings,
             set_settings,
+            check_for_update,
+            open_release_page,
             setup_status,
             setup_store_osk,
             setup_clear_osk,

@@ -13,6 +13,7 @@
 //! - The `vz` backend, Apple's Virtualization framework on Apple silicon, is a stub until MAC-E7.
 
 pub mod backend;
+pub mod bundled;
 pub mod device;
 pub mod display;
 pub mod emulator;

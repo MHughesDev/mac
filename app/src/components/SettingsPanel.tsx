@@ -112,6 +112,17 @@ export function SettingsPanel({ info, settings, setup, onChange, onOpenWizard, o
         </label>
       </section>
 
+      <section aria-labelledby="updates" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <h2 id="updates" className="text-sm font-semibold text-white">
+          Updates
+        </h2>
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={settings.check_updates} onChange={(e) => onChange({ ...settings, check_updates: e.target.checked })} />
+          Look for a newer release on GitHub when the app starts
+        </label>
+        <p className="mt-1 text-xs text-zinc-500">It only shows a notice with a link. Nothing is downloaded or installed for you.</p>
+      </section>
+
       <section aria-labelledby="osk" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
         <h2 id="osk" className="text-sm font-semibold text-white">
           macOS setup

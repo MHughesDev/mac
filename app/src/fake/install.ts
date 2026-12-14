@@ -6,6 +6,6 @@ export async function installFakeCoreIfNeeded(): Promise<boolean> {
   const { installFakeCore } = await import("./fakeCore");
   const q = new URLSearchParams(window.location.search);
   const scenario = (q.get("scenario") ?? "ready") as Scenario;
-  installFakeCore({ scenario, hostOs: q.get("os") ?? "linux" });
+  installFakeCore({ scenario, hostOs: q.get("os") ?? "linux", update: q.get("update") === "1" });
   return true;
 }

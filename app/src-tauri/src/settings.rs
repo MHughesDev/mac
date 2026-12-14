@@ -30,6 +30,8 @@ pub struct WindowSettings {
     pub accelerator: String,
     /// Copy text between the host's clipboard and the guest's.
     pub clipboard_sync: bool,
+    /// Ask GitHub, once at startup, whether a newer release exists, and show a notice if so (never installs).
+    pub check_updates: bool,
     /// The wizard was skipped or finished: do not open it at startup.
     pub setup_dismissed: bool,
     /// Per device id, the host folder meant to be shared with the guest (not applied yet: no backend support).
@@ -44,6 +46,7 @@ impl Default for WindowSettings {
             release_chord: "ctrl+alt".into(),
             accelerator: "auto".into(),
             clipboard_sync: true,
+            check_updates: true,
             setup_dismissed: false,
             shared_folders: BTreeMap::new(),
         }

@@ -46,6 +46,9 @@ fn banner() -> String {
 }
 
 fn main() -> ExitCode {
+    // An installed copy carries its own QEMU (MAC-E6): use it unless MACOS_EMULATOR_QEMU_DIR says otherwise. Done
+    // first, while the process is still single-threaded.
+    macos_emulator_core::bundled::use_bundled_qemu();
     // clap ends an unknown option with status 2 and a sentence on standard error, as the protocol asks.
     let args = Args::parse();
     if args.protocols {
