@@ -1,0 +1,2605 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "live-settings",
+  "description": "set_display, set_rotation and the extended controls: params, states, capability gating.",
+  "vectors": [
+    {
+      "name": "set-display-running",
+      "description": "set_display on a running device answers the screen as it now is, no larger than asked, and sends a display event.",
+      "spec": "#set_display",
+      "requires": {
+        "capabilities": [
+          "set_display"
+        ],
+        "variables": [
+          "smaller_display"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_display",
+              "params": {
+                "device": "{{device}}",
+                "width": {
+                  "$var": "smaller_width"
+                },
+                "height": {
+                  "$var": "smaller_height"
+                }
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "display": {
+                    "width": {
+                      "$range": {
+                        "max": {
+                          "$var": "smaller_width"
+                        }
+                      }
+                    },
+                    "height": {
+                      "$range": {
+                        "max": {
+                          "$var": "smaller_height"
+                        }
+                      }
+                    },
+                    "rotation": 0
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "display",
+                "data": {
+                  "device": "{{device}}",
+                  "display": {
+                    "rotation": 0
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-display-stopped",
+      "description": "set_display on a stopped device is kept for the next start.",
+      "spec": "#set_display",
+      "requires": {
+        "capabilities": [
+          "set_display"
+        ],
+        "variables": [
+          "smaller_display"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_display",
+              "params": {
+                "device": "{{device}}",
+                "width": {
+                  "$var": "smaller_width"
+                },
+                "height": {
+                  "$var": "smaller_height"
+                }
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "display": {
+                    "width": {
+                      "$range": {
+                        "max": {
+                          "$var": "smaller_width"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "applied": {
+                          "display": {
+                            "width": {
+                              "$not": {
+                                "$range": {
+                                  "max": {
+                                    "$var": "smaller_width"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-display-out-of-range",
+      "description": "set_display beyond limits.display gets bad_params.",
+      "spec": "#set_display",
+      "requires": {
+        "capabilities": [
+          "set_display"
+        ],
+        "variables": [
+          "over_width"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_display",
+              "params": {
+                "device": "{{device}}",
+                "width": {
+                  "$var": "over_width"
+                },
+                "height": {
+                  "$var": "height"
+                }
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-display-unsupported",
+      "description": "An emulator that does not list set_display answers unsupported, before looking at the device (check order 5).",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "set_display"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_display",
+              "params": {
+                "device": "{{missing_device}}",
+                "width": 800,
+                "height": 600
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-rotation-90",
+      "description": "Turning a running device by 90 degrees swaps its width and height and sends a display event.",
+      "spec": "#set_rotation",
+      "requires": {
+        "capabilities": [
+          "set_rotation"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_rotation",
+              "params": {
+                "device": "{{device}}",
+                "rotation": 90
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "display": {
+                    "width": {
+                      "$var": "height"
+                    },
+                    "height": {
+                      "$var": "width"
+                    },
+                    "rotation": 90
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "display",
+                "data": {
+                  "device": "{{device}}",
+                  "display": {
+                    "rotation": 90,
+                    "width": {
+                      "$var": "height"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "set_rotation",
+              "params": {
+                "device": "{{device}}",
+                "rotation": 0
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "display": {
+                    "width": {
+                      "$var": "width"
+                    },
+                    "rotation": 0
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-rotation-bad",
+      "description": "A rotation that is not 0, 90, 180 or 270 gets bad_params.",
+      "spec": "#set_rotation",
+      "requires": {
+        "capabilities": [
+          "set_rotation"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_rotation",
+              "params": {
+                "device": "{{missing_device}}",
+                "rotation": 45
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-rotation-stopped",
+      "description": "set_rotation on a stopped device gets invalid_state.",
+      "spec": "#set_rotation",
+      "requires": {
+        "capabilities": [
+          "set_rotation"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_rotation",
+              "params": {
+                "device": "{{device}}",
+                "rotation": 90
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-rotation-unsupported",
+      "description": "An emulator that does not list set_rotation answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "set_rotation"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_rotation",
+              "params": {
+                "device": "{{missing_device}}",
+                "rotation": 90
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-accepted",
+      "description": "set_location with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_location",
+              "params": {
+                "latitude": 51.5072,
+                "longitude": -0.1276,
+                "accuracy": 5,
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-network-accepted",
+      "description": "set_network with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_network"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_network",
+              "params": {
+                "preset": "3g",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-appearance-accepted",
+      "description": "set_appearance with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_appearance"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_appearance",
+              "params": {
+                "appearance": "dark",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-battery-accepted",
+      "description": "set_battery with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_battery"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_battery",
+              "params": {
+                "level": 42,
+                "state": "discharging",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-notification-accepted",
+      "description": "push_notification with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "push_notification"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "push_notification",
+              "params": {
+                "bundle_id": "com.apple.mobilesafari",
+                "payload": {
+                  "aps": {
+                    "alert": "Hello"
+                  }
+                },
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-permission-accepted",
+      "description": "set_permission with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_permission"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_permission",
+              "params": {
+                "bundle_id": "com.apple.mobilesafari",
+                "service": "location",
+                "action": "grant",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-status-bar-accepted",
+      "description": "set_status_bar with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_status_bar"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_status_bar",
+              "params": {
+                "override": {
+                  "time": "9:41",
+                  "battery_level": 100,
+                  "cellular_bars": 4
+                },
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "biometric-accepted",
+      "description": "biometric with valid params on a running device answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "biometric"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "biometric",
+              "params": {
+                "action": "enroll",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-status-bar-clear",
+      "description": "set_status_bar with clear true answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_status_bar"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_status_bar",
+              "params": {
+                "device": "{{device}}",
+                "clear": true
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "clipboard-round-trip",
+      "description": "Text set with clipboard_set comes back from clipboard_get.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "clipboard_set",
+          "clipboard_get"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "clipboard_set",
+              "params": {
+                "device": "{{device}}",
+                "text": "héllo, clipboard"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "clipboard_get",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "text": "héllo, clipboard"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-latitude-out-of-range",
+      "description": "set_location with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location",
+              "params": {
+                "latitude": 91,
+                "longitude": 0,
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-longitude-missing",
+      "description": "set_location with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location",
+              "params": {
+                "latitude": 10,
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-network-unknown-preset",
+      "description": "set_network with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_network"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_network",
+              "params": {
+                "preset": "6g",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-appearance-unknown-appearance",
+      "description": "set_appearance with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_appearance"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_appearance",
+              "params": {
+                "appearance": "sepia",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-battery-level-over-100",
+      "description": "set_battery with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_battery"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_battery",
+              "params": {
+                "level": 101,
+                "state": "charging",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-notification-payload-without-aps",
+      "description": "push_notification with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "push_notification"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_notification",
+              "params": {
+                "bundle_id": "com.apple.mobilesafari",
+                "payload": {
+                  "alert": "no aps"
+                },
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "push-notification-payload-too-large",
+      "description": "push_notification with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "push_notification"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "push_notification",
+              "params": {
+                "bundle_id": "com.apple.mobilesafari",
+                "payload": {
+                  "aps": {
+                    "alert": {
+                      "$repeat": {
+                        "text": "x",
+                        "count": 5000
+                      }
+                    }
+                  }
+                },
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-permission-unknown-service",
+      "description": "set_permission with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_permission"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_permission",
+              "params": {
+                "bundle_id": "com.apple.mobilesafari",
+                "service": "camera-roll",
+                "action": "grant",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-status-bar-clear-and-override",
+      "description": "set_status_bar with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_status_bar"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_status_bar",
+              "params": {
+                "clear": true,
+                "override": {
+                  "time": "9:41"
+                },
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-status-bar-wifi-bars-out-of-range",
+      "description": "set_status_bar with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_status_bar"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_status_bar",
+              "params": {
+                "override": {
+                  "wifi_bars": 9
+                },
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "biometric-unknown-action",
+      "description": "biometric with params that do not validate against controls.schema.json gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "biometric"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "biometric",
+              "params": {
+                "action": "smile",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "control-on-stopped-device",
+      "description": "An extended control on a stopped device gets invalid_state.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_location",
+              "params": {
+                "device": "{{device}}",
+                "latitude": 1,
+                "longitude": 2
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "permission-app-not-installed",
+      "description": "set_permission for an app that is not installed gets failed.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_permission"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_permission",
+              "params": {
+                "device": "{{device}}",
+                "bundle_id": "com.example.not-installed-0",
+                "service": "photos",
+                "action": "grant"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "error": {
+                  "code": "failed",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "control-unsupported",
+      "description": "An extended control the emulator does not list answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location",
+              "params": {
+                "device": "{{missing_device}}",
+                "latitude": 1,
+                "longitude": 2
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1032 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "input",
+  "description": "The input methods: pointer, touch, key, text, buttons; coordinates, params, states, capability gating.",
+  "vectors": [
+    {
+      "name": "touch-tap-and-swipe",
+      "description": "input_touch taps and swipes inside the screen answer {}.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_touch"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_touch",
+              "params": {
+                "device": "{{device}}",
+                "action": "tap",
+                "x": 0,
+                "y": 0
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "input_touch",
+              "params": {
+                "device": "{{device}}",
+                "action": "swipe",
+                "x": 10,
+                "y": {
+                  "$var": "bottom_y"
+                },
+                "x2": 10,
+                "y2": 0,
+                "duration_ms": 300
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "swipe-without-end",
+      "description": "A swipe without x2 and y2 gets bad_params.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_touch"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "input_touch",
+              "params": {
+                "device": "{{missing_device}}",
+                "action": "swipe",
+                "x": 1,
+                "y": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "touch-outside-screen",
+      "description": "A point outside the screen gets bad_params, checked against the device before its state (check order 8 before 9).",
+      "spec": "#coordinates",
+      "requires": {
+        "capabilities": [
+          "input_touch"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "input_touch",
+              "params": {
+                "device": "{{device}}",
+                "action": "tap",
+                "x": {
+                  "$var": "outside_x"
+                },
+                "y": 0
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pointer-click",
+      "description": "input_pointer clicks and scrolls answer {}.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_pointer"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_pointer",
+              "params": {
+                "device": "{{device}}",
+                "action": "click",
+                "x": {
+                  "$var": "right_x"
+                },
+                "y": {
+                  "$var": "bottom_y"
+                },
+                "button": "right"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "input_pointer",
+              "params": {
+                "device": "{{device}}",
+                "action": "scroll",
+                "x": 5,
+                "y": 5,
+                "dy": -3,
+                "modifiers": [
+                  "Shift"
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pointer-unsupported",
+      "description": "An emulator that does not list input_pointer answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "input_pointer"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "input_pointer",
+              "params": {
+                "device": "{{missing_device}}",
+                "action": "click",
+                "x": 1,
+                "y": 1
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "key-and-text",
+      "description": "input_key with a named key and input_text answer {}.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_key",
+          "input_text"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_key",
+              "params": {
+                "device": "{{device}}",
+                "key": "Enter"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "input_key",
+              "params": {
+                "device": "{{device}}",
+                "key": "a",
+                "modifiers": [
+                  "Meta"
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "input_text",
+              "params": {
+                "device": "{{device}}",
+                "text": "Grüße, 世界"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-key",
+      "description": "A key that is neither one character nor a W3C named key gets bad_params.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_key"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "input_key",
+              "params": {
+                "device": "{{missing_device}}",
+                "key": "NoSuchKey"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty-text",
+      "description": "input_text with an empty text gets bad_params.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_text"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "input_text",
+              "params": {
+                "device": "{{missing_device}}",
+                "text": ""
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "button-press",
+      "description": "input_button with one of the model's buttons answers {}.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_button"
+        ],
+        "variables": [
+          "button"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_button",
+              "params": {
+                "device": "{{device}}",
+                "name": "{{button}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "button-the-model-lacks",
+      "description": "A button the device's model does not list gets bad_params.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_button"
+        ],
+        "variables": [
+          "missing_button"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_button",
+              "params": {
+                "device": "{{device}}",
+                "name": "{{missing_button}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "input-on-stopped-device",
+      "description": "Input to a stopped device gets invalid_state.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_text"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "input_text",
+              "params": {
+                "device": "{{device}}",
+                "text": "x"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

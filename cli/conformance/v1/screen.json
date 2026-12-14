@@ -1,0 +1,1211 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "screen",
+  "description": "The screen descriptor: rfb and frames endpoints, their credentials, states and kinds.",
+  "vectors": [
+    {
+      "name": "rfb-descriptor-and-auth",
+      "description": "screen kind rfb on a running device gives a loopback VNC server that offers VNC authentication only and takes the descriptor's password.",
+      "spec": "#rfb-endpoints",
+      "requires": {
+        "screens": [
+          "rfb"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}",
+                "kind": "rfb"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": "rfb",
+                  "host": "127.0.0.1",
+                  "port": {
+                    "$range": {
+                      "min": 1,
+                      "max": 65535
+                    }
+                  },
+                  "password": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$len": {
+                          "min": 8,
+                          "max": 8
+                        }
+                      }
+                    ]
+                  },
+                  "width": {
+                    "$var": "width"
+                  },
+                  "height": {
+                    "$var": "height"
+                  }
+                }
+              },
+              "capture": {
+                "rfb": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "probe": {
+            "endpoint": "rfb",
+            "check": "rfb-auth"
+          }
+        },
+        {
+          "probe": {
+            "endpoint": "rfb",
+            "check": "rfb-wrong-password"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rfb-is-the-default",
+      "description": "On an emulator whose only screen kind is rfb, screen without kind gives rfb.",
+      "spec": "#screen",
+      "requires": {
+        "screens": [
+          "rfb"
+        ],
+        "screens_absent": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": "rfb"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "frames-descriptor-and-stream",
+      "description": "screen kind frames gives a loopback WebSocket with its own token that streams a header and JPEG pictures (and H.264 when offered).",
+      "spec": "#frames-endpoints",
+      "requires": {
+        "screens": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}",
+                "kind": "frames"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": "frames",
+                  "url": {
+                    "$includes_text": "ws://127.0.0.1:"
+                  },
+                  "token": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$len": {
+                          "min": 22
+                        }
+                      }
+                    ]
+                  },
+                  "encodings": {
+                    "$contains": [
+                      "jpeg"
+                    ]
+                  },
+                  "width": {
+                    "$var": "width"
+                  },
+                  "height": {
+                    "$var": "height"
+                  }
+                }
+              },
+              "capture": {
+                "frames": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "probe": {
+            "endpoint": "frames",
+            "check": "frames-jpeg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "frames-h264",
+      "description": "A frames endpoint that offers h264 starts every socket with a keyframe carrying its SPS and PPS.",
+      "spec": "#frames-endpoints",
+      "requires": {
+        "screens": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}",
+                "kind": "frames"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": "frames"
+                }
+              },
+              "capture": {
+                "frames": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "probe": {
+            "endpoint": "frames",
+            "check": "frames-h264"
+          }
+        }
+      ]
+    },
+    {
+      "name": "frames-refuses-strangers",
+      "description": "The frames socket refuses a missing or wrong bearer token with 401 and an unknown encoding with 400.",
+      "spec": "#frames-endpoints",
+      "requires": {
+        "screens": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}",
+                "kind": "frames"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": "frames"
+                }
+              },
+              "capture": {
+                "frames": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "probe": {
+            "endpoint": "frames",
+            "check": "frames-unauthorized"
+          }
+        },
+        {
+          "probe": {
+            "endpoint": "frames",
+            "check": "frames-bad-encoding"
+          }
+        }
+      ]
+    },
+    {
+      "name": "screen-not-running",
+      "description": "screen on a stopped device gets invalid_state.",
+      "spec": "#screen",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "screen-kind-not-served",
+      "description": "A screen kind the emulator does not serve gets unsupported, before the device is looked at.",
+      "spec": "#screen",
+      "requires": {
+        "screens_absent": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "screen",
+              "params": {
+                "device": "{{missing_device}}",
+                "kind": "frames"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "screen-kind-not-served-rfb",
+      "description": "A screen kind the emulator does not serve gets unsupported, before the device is looked at.",
+      "spec": "#screen",
+      "requires": {
+        "screens_absent": [
+          "rfb"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "screen",
+              "params": {
+                "device": "{{missing_device}}",
+                "kind": "rfb"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "screen-kind-unknown",
+      "description": "A screen kind /1 does not define gets bad_params.",
+      "spec": "#screen",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "screen",
+              "params": {
+                "device": "{{missing_device}}",
+                "kind": "webrtc"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "screen-stable-while-running",
+      "description": "Asking for the screen again while the device runs gives the same endpoint.",
+      "spec": "#screen",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": {
+                    "$type": "string"
+                  }
+                }
+              },
+              "capture": {
+                "first": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$var": "first"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "screen-new-after-restart",
+      "description": "After a stop and a start the screen is a new endpoint (another port, password or token).",
+      "spec": "#screen",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "kind": {
+                    "$type": "string"
+                  }
+                }
+              },
+              "capture": {
+                "first": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "note": "stop; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "stop",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "state": "stopping"
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "stopping"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 6,
+              "method": "screen",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 6,
+                "result": {
+                  "$not": {
+                    "$var": "first"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

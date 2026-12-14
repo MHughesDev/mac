@@ -1,0 +1,409 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "guest-bridge",
+  "description": "guest_connect: the transparent byte stream to the guest and its token.",
+  "vectors": [
+    {
+      "name": "bridge-to-the-guest",
+      "description": "guest_connect gives a loopback endpoint through which DeviceLab speaks devicelab-guest/1 to the guest, with the guest token given at create (on a device whose setup is done after create).",
+      "spec": "#guest_connect",
+      "requires": {
+        "variables": [
+          "automatic_image"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "guest_connect",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "transport": {
+                    "$one_of": [
+                      "vsock-lines",
+                      "http"
+                    ]
+                  },
+                  "host": "127.0.0.1",
+                  "port": {
+                    "$range": {
+                      "min": 1,
+                      "max": 65535
+                    }
+                  }
+                }
+              },
+              "capture": {
+                "bridge": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{guest_token}}"
+              }
+            },
+            "to": "bridge"
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    }
+                  },
+                  "capabilities": {
+                    "$type": "array"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "health",
+              "params": {}
+            },
+            "to": "bridge"
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bridge-not-running",
+      "description": "guest_connect on a stopped device gets invalid_state.",
+      "spec": "#guest_connect",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "guest_connect",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bridge-stable-while-running",
+      "description": "guest_connect again while the device runs gives the same endpoint.",
+      "spec": "#guest_connect",
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "guest_connect",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "port": {
+                    "$type": "integer"
+                  }
+                }
+              },
+              "capture": {
+                "bridge": "/result"
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "guest_connect",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$var": "bridge"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

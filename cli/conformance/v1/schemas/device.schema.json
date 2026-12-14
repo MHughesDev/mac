@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MHughesDev/device_lab/docs/api/emulator-protocol-conformance/v1/schemas/device.schema.json",
+  "title": "devicelab-emu/1 device record",
+  "description": "A device as create and list describe it (docs/api/emulator-protocol.md, Device records). It never carries the guest token: no key named guest_token, token or password at any depth is allowed.",
+  "type": "object",
+  "required": [
+    "id",
+    "state",
+    "image",
+    "model",
+    "setup",
+    "spec",
+    "applied"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "state": {
+      "enum": [
+        "creating",
+        "stopped",
+        "starting",
+        "running",
+        "stopping",
+        "resetting",
+        "error"
+      ]
+    },
+    "image": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "image",
+        "model",
+        "cpus",
+        "memory_mb",
+        "disk_gb",
+        "display"
+      ],
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disk_gb": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display": {
+          "$ref": "#/$defs/display"
+        }
+      },
+      "not": {
+        "$ref": "#/$defs/secret_keys"
+      }
+    },
+    "applied": {
+      "type": "object",
+      "required": [
+        "cpus",
+        "memory_mb",
+        "disk_gb",
+        "display"
+      ],
+      "properties": {
+        "cpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "memory_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "disk_gb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "display": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/display"
+            },
+            {
+              "required": [
+                "rotation"
+              ],
+              "properties": {
+                "rotation": {
+                  "enum": [
+                    0,
+                    90,
+                    180,
+                    270
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "setup": {
+      "enum": [
+        "required",
+        "in_progress",
+        "done"
+      ]
+    }
+  },
+  "not": {
+    "$ref": "#/$defs/secret_keys"
+  },
+  "$defs": {
+    "display": {
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "scale"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scale": {
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    "secret_keys": {
+      "anyOf": [
+        {
+          "required": [
+            "guest_token"
+          ]
+        },
+        {
+          "required": [
+            "token"
+          ]
+        },
+        {
+          "required": [
+            "password"
+          ]
+        }
+      ]
+    }
+  }
+}

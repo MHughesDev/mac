@@ -238,10 +238,15 @@ fn arg_after<'a>(argv: &'a [String], flag: &str) -> Vec<&'a str> {
 /// The window's screen path: a `DisplaySession` over the fake QEMU's VNC server gets the size and the first frame,
 /// forwards keys, the pointer and clipboard text, hears the guest's clipboard, and ends cleanly.
 fn display_session_streams_and_forwards_input() {
+    scenario("quiet_incremental");
     let h = harness();
-    let d = h.emu.create(spec()).unwrap();
+    let mut spec = spec();
+    spec.display.width = 640;
+    spec.display.height = 640;
+    let d = h.emu.create(spec).unwrap();
     h.emu.start(&d.id).unwrap();
     let vnc = h.emu.runtime(&d.id).unwrap().unwrap().vnc.unwrap();
+    let (fb_w, fb_h) = (640u16, 640u16);
 
     let (tx, rx) = std::sync::mpsc::channel();
     let session = DisplaySession::start(&vnc, Duration::from_secs(5), move |e| {
@@ -250,15 +255,15 @@ fn display_session_streams_and_forwards_input() {
     .unwrap();
     assert_eq!(
         session.size(),
-        (fake_system::FB_W, fake_system::FB_H),
+        (fb_w, fb_h),
         "the size is known as soon as the session starts"
     );
     let wait = Duration::from_secs(5);
     assert_eq!(
         rx.recv_timeout(wait).unwrap(),
         DisplayEvent::Size {
-            width: fake_system::FB_W,
-            height: fake_system::FB_H
+            width: fb_w,
+            height: fb_h
         }
     );
     match rx.recv_timeout(wait).unwrap() {
@@ -266,8 +271,8 @@ fn display_session_streams_and_forwards_input() {
             let full = Rect {
                 x: 0,
                 y: 0,
-                w: fake_system::FB_W,
-                h: fake_system::FB_H,
+                w: fb_w,
+                h: fb_h,
             };
             assert_eq!(rect, full);
             assert_eq!(rgba.len(), usize::from(rect.w) * usize::from(rect.h) * 4);
@@ -310,9 +315,9 @@ fn display_session_streams_and_forwards_input() {
     assert_eq!(heard.as_deref(), Some("COPY ?"));
     let log = h.qmp_log(&d);
     for want in [
-        "rfb key 65515 down",
-        "rfb key 65515 up",
-        "rfb pointer 320,200 buttons 1",
+        "rfb key down=1 sym=0xffeb",
+        "rfb key down=0 sym=0xffeb",
+        "rfb pointer buttons=0x01 x=320 y=200",
         "rfb cuttext copy ?",
     ] {
         assert!(log.iter().any(|l| l == want), "{want} in {log:?}");
@@ -378,7 +383,18 @@ fn full_lifecycle() {
     let argv = h.argv(&d);
     assert_eq!(arg_after(&argv, "-machine"), ["q35"]);
     assert_eq!(arg_after(&argv, "-accel"), ["tcg,thread=multi"]);
-    assert_eq!(arg_after(&argv, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+    assert_eq!(
+        arg_after(&argv, "-vnc"),
+        ["127.0.0.1:0,to=99,password=on,share=ignore"]
+    );
+    // The guest channel: the port the runtime info names is the one QEMU listens on, on loopback.
+    let channel = rt.guest_channel.expect("a guest channel");
+    assert!(
+        argv.iter().any(|a| a.contains(&format!(
+            "socket,id=devicelab-guest,host=127.0.0.1,port={channel},server=on"
+        ))),
+        "{argv:?}"
+    );
     assert_eq!(
         arg_after(&argv, "-smp"),
         ["cpus=1,sockets=1,cores=1,threads=1"]
@@ -398,9 +414,10 @@ fn full_lifecycle() {
     let t = Duration::from_secs(5);
     let mut c = RfbClient::connect(&vnc.host, vnc.port, Some(&vnc.password), t).unwrap();
     let fb = c.update(false).unwrap();
+    // The fake's screen has the size the VGA device was asked for: the device's display.
     assert_eq!(
-        (fb.width, fb.height),
-        (fake_system::FB_W, fake_system::FB_H)
+        (u32::from(fb.width), u32::from(fb.height)),
+        (d.spec.display.width, d.spec.display.height)
     );
     assert!(!fb.is_blank());
     drop(c);

@@ -33,6 +33,10 @@ final class RelayTests: XCTestCase {
     private var hubPath = ""
     private var dir = ""
     private let allowed = AllowedUID(getuid())
+    /// Signalled each time the hub has told the server that the helper came
+    /// or went (after `capabilitiesChanged()` has run), so a test can wait for
+    /// that instead of sleeping.
+    private let changed = DispatchSemaphore(value: 0)
 
     override func setUpWithError() throws {
         let tag = UUID().uuidString.prefix(8)
@@ -48,7 +52,11 @@ final class RelayTests: XCTestCase {
         let server = AgentServer(listener: try SocketListener.unix(path: agentPath),
                                  registry: AgentServer.defaultRegistry(relay: hub),
                                  tokens: StaticTokenSource(token))
-        hub.onChange = { [server] in server.capabilitiesChanged() }
+        let changed = self.changed
+        hub.onChange = { [server] in
+            server.capabilitiesChanged()
+            changed.signal()
+        }
         server.start()
         self.server = server
     }
@@ -125,7 +133,8 @@ final class RelayTests: XCTestCase {
         let path = dir + "/during-change"
         _ = try h.call("push_file", ["path": .string(path), "offset": .int(0), "data_b64": .string("YWI="), "final": .bool(false)])
         try startHelper()
-        Thread.sleep(forTimeInterval: 0.2)
+        // The server has been told the set changed and kept the connection.
+        XCTAssertEqual(changed.wait(timeout: .now() + 10), .success)
         // Still open: the upload finishes, then the connection is closed after that answer.
         let done = try h.call("push_file", ["path": .string(path), "offset": .int(2), "data_b64": .string("Yw=="), "final": .bool(true)])
         XCTAssertEqual(done["result"]?["size"], .int(3))
@@ -143,6 +152,37 @@ final class RelayTests: XCTestCase {
         XCTAssertTrue(why.contains("console user"), why)
         XCTAssertFalse(try XCTUnwrap(hub).isHelperConnected)
         XCTAssertEqual(try capabilities(), .array(base))
+    }
+
+    func testRefusalBeforeTheRegisterIsWrittenIsStillARefusal() throws {
+        // The hub checks the peer before it reads `register`, so it can
+        // refuse and hang up before the helper has written it; the helper's
+        // write then fails. It must still read and report the refusal (it
+        // used to report a plain disconnect, which made
+        // testHelperOfAnotherUserIsRefused flaky). A stand-in daemon makes
+        // that order certain.
+        let path = "/tmp/dlrr-\(UUID().uuidString.prefix(8)).sock"
+        let listener = try SocketListener.unix(path: path, mode: 0o666)
+        defer { listener.closeListener() }
+        let hungUp = DispatchSemaphore(value: 0)
+        let daemon = Thread {
+            guard let c = try? listener.acceptConnection() else { return }
+            let refusal = Response.error(id: 0, ProtocolError(.unauthorized, "uid 1 is not the console user"))
+            _ = c.sendAll(LineFramer.frame(refusal))
+            c.closeConnection()
+            hungUp.signal()
+        }
+        daemon.start()
+        let helper = SessionHelper(connect: {
+            let c = try SocketConnection.connectUnix(path: path)
+            // Hand the connection over only once the daemon has hung up.
+            _ = hungUp.wait(timeout: .now() + 10)
+            return c
+        }, execCwd: dir)
+        guard case .refused(let why) = helper.runOnce() else {
+            return XCTFail("expected a refusal")
+        }
+        XCTAssertTrue(why.contains("console user"), why)
     }
 
     func testHelperIsDroppedWhenItsUserLeavesTheConsole() throws {
@@ -348,8 +388,11 @@ final class RelayTests: XCTestCase {
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir).count, 1)
             h.connection.closeConnection()
         }
+        // The server notices the hang-up on its own thread: poll for the
+        // outcome, with a deadline far beyond the usual few milliseconds.
         var clean = false
-        for _ in 0..<100 {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
             if (try FileManager.default.contentsOfDirectory(atPath: dir)).isEmpty { clean = true; break }
             Thread.sleep(forTimeInterval: 0.02)
         }
@@ -389,13 +432,25 @@ final class RelayTests: XCTestCase {
     }
 
     func testNewestHelperReplacesThePrevious() throws {
-        try startHelper()
+        // The first helper is a bare registration that does not reconnect
+        // (a real one would come back after being replaced, and replace the
+        // second in turn, possibly in the middle of the exec below).
+        let first = try SocketConnection.connectUnix(path: hubPath)
+        let register = JSONValue.object(["id": .int(0), "method": .string("register"),
+                                         "params": .object(["version": .string("t"), "methods": .array([.string("exec")])])])
+        XCTAssertTrue(first.sendAll(LineFramer.frame(register)))
+        let firstPeer = FakeHost(connection: first)
+        XCTAssertEqual(try firstPeer.readMessage()["result"]?["ok"], .bool(true))
+        XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
+
         let path = hubPath
         let second = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir)
         let thread = Thread { _ = second.runOnce() }
         thread.start()
         defer { second.stop() }
-        Thread.sleep(forTimeInterval: 0.2)
+        // The hub hangs up on the first helper once the second has registered.
+        XCTAssertTrue(firstPeer.isClosedByPeer())
+        XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
         let h = try host()
         let reply = try h.call("exec", ["argv": .array([.string("true")])])
         XCTAssertEqual(reply["result"]?["exit_code"], .int(0))
