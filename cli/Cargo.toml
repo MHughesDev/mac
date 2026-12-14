@@ -1,0 +1,21 @@
+[package]
+name = "macos-emulator-cli"
+description = "macos-emulator: the macOS Emulator's headless command, which DeviceLab drives over devicelab-emu/1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "macos-emulator"
+path = "src/main.rs"
+
+[dependencies]
+macos-emulator-core.workspace = true
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tempfile.workspace = true

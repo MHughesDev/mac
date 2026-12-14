@@ -1,6 +1,5 @@
-dist/
+target/
 __pycache__/
-.venv/
 agent/.build/
 agent/.swiftpm/
 agent/out/

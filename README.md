@@ -1,55 +1,76 @@
-# Orbit Desktop
+# macOS Emulator
 
-Use Notes beside Tasks, keep a timer running and reopen your last desktop in a browser. Each workspace remembers its own documents, appearance and window arrangement. Choose a style inspired by macOS 15 or 26.
+Real macOS in a window on Windows, Linux and macOS, and a headless mode that DeviceLab drives.
 
-**Orbit runs its own built-in tools.** The browser workspace cannot install or launch Mac applications. See [tested capabilities](VISION.md#what-someone-can-do-today). Real macOS software runs in DeviceLab macOS VMs (`apple_vz`), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The earlier binary-compatibility research was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research); see [Compatibility](COMPATIBILITY.md#archived-binary-compatibility-research).
+**Status: skeleton (MAC-E1).** The repository has the app's structure: the desktop window, the core crate, the headless command and the guest agent. It cannot run macOS yet. The QEMU backend is MAC-E2 and getting macOS is MAC-E3. See [the plan](#plan).
 
-![Desktop workspace](preview.png)
+## What it is
 
-## Run locally
+The macOS Emulator runs **real macOS** as a virtual machine on your own computer, like the Android Emulator runs Android:
 
-Use Python 3.10+ from the checkout root.
+- **On Windows, Linux and Intel Macs**, macOS runs as an x86_64 guest under **QEMU with OpenCore**. QEMU accelerates it with WHPX on Windows, KVM on Linux and HVF on Intel Macs. x86_64 guests stop at **macOS 26**, the last release for Intel.
+- **On Apple-silicon Macs**, macOS runs on Apple's **Virtualization framework** instead (MAC-E7). That gives real ARM macOS, including releases after 26.
+- **You download macOS yourself, from Apple.** The emulator starts a recovery download from Apple's servers when you ask it to (MAC-E3). This repository ships no macOS.
+- **It has its own window.** The window shows the display and a toolbar (power, reset, snapshot, screenshot). It also has a device manager for creating, editing, deleting and snapshotting devices, and settings for CPU, memory, disk, resolution and HiDPI, clipboard, shared folder and network (MAC-E5).
+- **It has a headless mode for DeviceLab.** `macos-emulator --headless` runs without a window and serves DeviceLab's host contract, `devicelab-emu/1` (MAC-E4). [DeviceLab](https://github.com/MHughesDev/device_lab) then offers macOS as an operating-system choice, shows the screen in its own UI and gives agents access. DeviceLab never shows the emulator's window.
+- **One core serves both.** The window and headless mode are clients of the same Rust core, so no VM logic is written twice.
+- **The guest agent comes with it.** The in-guest agent (`agent/`) is installed into the guest at first boot (MAC-E3). DeviceLab reaches it through the emulator's guest bridge.
+
+The design is DeviceLab's [ADR-0030](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0030-apple-emulators-as-standalone-products.md), and the PRs are listed in its [plan](https://github.com/MHughesDev/device_lab/blob/master/docs/roadmap/apple-emulators-plan.md).
+
+## Licence caveat
+
+Apple's macOS licence allows macOS to run only on Apple-branded hardware. Running macOS under QEMU on a PC breaks that licence, and that is your responsibility.
+
+- This repository ships **no macOS**: no installers, no disk images and no recovery images. You start the download from Apple yourself.
+- This repository ships **no OSK key**: Apple's SMC key string is never committed. The emulator asks you for it once, at first setup, and keeps it in your operating system's keychain (MAC-E3).
+
+The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macOS is a trademark of Apple Inc.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `core/` | `macos-emulator-core`, the Rust core. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two planned backends, `qemu` and `vz` (both stubs for now), the device store in a per-user data directory, and the `Emulator` facade that both clients call. |
+| `cli/` | `macos-emulator`, the headless command. `--headless` prints the version. It will serve `devicelab-emu/1`: `cli/src/devicelab_emu.rs` is the stub, and DeviceLab is specifying the protocol now (DL-E1). |
+| `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). For now it has placeholders for the display, the toolbar and the device manager, wired to the core. |
+| `agent/` | The in-guest macOS agent, a Swift launchd daemon that speaks [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). See [agent/README.md](agent/README.md). |
+
+The data directory holds one folder per device under `devices/`. It is `%LOCALAPPDATA%\macOS Emulator` on Windows, `~/Library/Application Support/macOS Emulator` on macOS and `~/.local/share/macos-emulator` on Linux. `MACOS_EMULATOR_DATA_DIR` or `--data-dir` overrides it.
+
+## Build and run
+
+You need Rust (stable, 1.85 or newer) and [Bun](https://bun.sh). On Linux you also need the WebKitGTK development packages that Tauri uses:
 
 ```sh
-python orbit/build.py
-python -m http.server 8080 --directory dist --bind 127.0.0.1
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 ```
 
-Open http://127.0.0.1:8080. Use **+** to create another workspace. **Versions** compares version numbers. Change the temporary target to compare across generations without changing the workspace style. Each workspace stores unencrypted local data in this browser. Use a single tab, avoid sensitive notes and save a copy before clearing site data.
+Windows needs WebView2, which Windows 11 already has. macOS needs nothing extra.
 
-## Saving and recovery
+```sh
+# The core and the headless command
+cargo test -p macos-emulator-core -p macos-emulator-cli
+cargo run -p macos-emulator-cli -- --headless
 
-Keep the same browser and origin (including port). Orbit copies the previous localStorage state to a family-specific IndexedDB database and verifies it before use. It preserves the original. Older builds can read only that older snapshot. Save important edits separately before downgrading.
+# The window: dev server and hot reload
+cd app && bun install && bun run tauri dev
+```
 
-If storage fails, download the recovery JSON before clearing anything. It contains unencrypted user data for manual recovery. Retry a failed save after freeing space. If another tab has newer edits, keep the recovery copy and reload to see the committed version. Close old tabs before upgrading. This release does not import recovery JSON automatically.
+`bun run tauri build` (in `app/`) builds a release binary. Installers (NSIS, AppImage and deb, dmg) are MAC-E6. All the checks are in [TESTING.md](TESTING.md).
 
-## Personal tools
+## Plan
 
-- **Notes** keeps a title and plain text for each note. Search by title or body, choose a match and use **Save a copy** to download UTF-8 text. Delete is available when you have more than one note.
-- **Tasks** saves unfinished additions and edits locally, even when you switch tools. Use **Save** to commit an edit or **Cancel** to return to the previous text.
-- Undo restores the most recent deleted note and cleared task group in each workspace until you refresh or close the page. A new deletion replaces the previous undo for that tool. Export anything important before deleting it.
-- **Timer** continues counting between visits until you pause or reset it.
-
-## Arrange your desktop
-
-Open Notes and Tasks from the dock to use them side by side. Drag a title bar to move a window or its lower corner to resize it. Keyboard users can focus **Move** and use the arrow keys to reposition the window or Shift plus an arrow key to resize it. Use **Maximize** and **Restore** to change the view without losing the previous size. Minimize keeps the tool open. Choose it in the dock to bring it back.
-
-Each workspace remembers the open windows, stacking order and normal bounds in this browser. Narrow desktops show the front tool, then return to the previous arrangement when widened. Escape closes the foremost window after transient dialogs are dismissed. The mobile overlay keeps its single foreground tool.
-
-## Move a workspace
-
-In **Settings**, choose **Export workspace** to save the current workspace as a plaintext JSON file. Keep the file private. On a second browser running the same Orbit family, choose **Settings → Import workspace** and select the file. Orbit opens a new copy and preserves the original. Duplicate names get a number.
-
-The copy includes notes, tasks, drafts, wallpaper and icon preferences. Running timers arrive paused. Window arrangements, undo history and host permissions stay behind. The separate recovery download from a storage warning is for manual recovery. See [workspace backup v2](BACKUPS.md) for compatibility and rollback.
-
-## macOS guest agent
-
-`agent/` (see `agent/README.md`) holds the **DeviceLab macOS guest agent**, the in-guest code this repository owns under [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). It is a Swift launchd daemon (`dev.devicelab.guest-agent`, root) that runs inside a DeviceLab macOS VM, listens on vsock port 7070 and speaks DeviceLab's guest protocol, [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). It installs to `/usr/local/libexec/devicelab/devicelab-guest-agent` from a `.pkg` and authenticates the host with the per-device token DeviceLab provisions at `/Library/Application Support/DeviceLab/guest-token` (mode 0600). It serves `hello`, `health`, `exec`, `push_file`, `pull_file`, `open_url`, `clipboard_get`, `clipboard_set`, `set_display_size` and `ui_tree`; `exec` runs as the logged-in user, and the URL, clipboard, display and accessibility-tree methods run in that user's GUI session, through a per-user LaunchAgent helper (`dev.devicelab.guest-session`) that connects to the daemon over a local Unix socket. `ui_tree` needs the Accessibility permission granted to that helper, which takes a click in the VM or an MDM profile. Build and test with `swift build` and `swift test` in `agent/` (Linux works too); release packages are built on a Mac with `agent/packaging/build-pkg.sh`, and DeviceLab pins them by sha256. It is separate from Orbit and shares no code with it.
+| PR | What |
+| --- | --- |
+| MAC-E1 | This skeleton: the Tauri app, the core crate, the headless command and CI. Orbit is retired. |
+| MAC-E2 | The QEMU core: OpenCore, a q35 machine with virtio disk and network and a VNC display, WHPX/KVM/HVF, create/boot/stop/reset/snapshot, resource limits. |
+| MAC-E3 | Getting macOS: the recovery download from Apple, the install flow, first-boot provisioning of the guest agent, the OSK key in the keychain. |
+| MAC-E4 | Headless mode serving `devicelab-emu/1`, passing DeviceLab's conformance vectors. |
+| MAC-E5 | The window: the display with scaling and HiDPI, the toolbar, the device manager, the settings. |
+| MAC-E6 | Packaging and releases, with the guest agent `.pkg` built in the same release. |
+| MAC-E7 | The Virtualization-framework backend for Apple silicon. |
 
 ## Contributing
 
-Start with the [engineering handoff](START_HERE.md), [architecture decisions](DECISIONS.md) and [test commands](TESTING.md). The [roadmap](ROADMAP.md) defines the evidence required for each milestone. See the [browser API](CONTRACT_V1.md) and [compatibility policy](COMPATIBILITY.md) before proposing integrations. Host discovery and agent control belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).
-
-The shared shell and build scripts live in `orbit/`. The [mobile client](https://github.com/MHughesDev/ios) pins this repository by commit. Each client supplies its own profiles. Native Simulator support requires a compatible Mac and Xcode. No native helper ships in the static site.
-
-Apache-2.0. No affiliation with Apple.
+Read [AGENTS.md](AGENTS.md) and [TESTING.md](TESTING.md). The contracts, `devicelab-emu/1` and `devicelab-guest/1`, live in DeviceLab's `docs/api/`. Change them there first.

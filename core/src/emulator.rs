@@ -1,0 +1,317 @@
+//! The emulator: the store and a backend, driving each device through its lifecycle. Both clients (the window and
+//! headless mode) call this and nothing below it.
+
+use crate::backend::{Backend, BackendKind};
+use crate::device::{Device, DeviceId};
+use crate::error::{Error, Result};
+use crate::spec::DeviceSpec;
+use crate::state::{DeviceState, Event};
+use crate::store::DeviceStore;
+
+/// The store plus the backend this host runs.
+pub struct Emulator {
+    store: DeviceStore,
+    backend: Box<dyn Backend>,
+}
+
+impl Emulator {
+    /// An emulator over `store` with `backend`.
+    pub fn new(store: DeviceStore, backend: Box<dyn Backend>) -> Self {
+        Emulator { store, backend }
+    }
+
+    /// An emulator over `store` with this host's backend ([`BackendKind::for_host`]).
+    pub fn for_host(store: DeviceStore) -> Self {
+        Self::new(store, BackendKind::for_host().instantiate())
+    }
+
+    pub fn store(&self) -> &DeviceStore {
+        &self.store
+    }
+
+    pub fn backend_kind(&self) -> BackendKind {
+        self.backend.kind()
+    }
+
+    pub fn list(&self) -> Result<Vec<Device>> {
+        self.store.list()
+    }
+
+    pub fn get(&self, id: &DeviceId) -> Result<Device> {
+        self.store.get(id)
+    }
+
+    /// Creates a device: validates the spec, records it as `creating`, has the backend make its files, and leaves
+    /// it `stopped`. When the backend fails, nothing is kept.
+    pub fn create(&self, spec: DeviceSpec) -> Result<Device> {
+        spec.validate()?;
+        let kind = self.backend.kind();
+        if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
+            (kind.max_macos_major(), &spec.image)
+        {
+            let major = version
+                .split('.')
+                .next()
+                .and_then(|m| m.parse::<u32>().ok());
+            if major.is_some_and(|m| m > max) {
+                return Err(Error::InvalidSpec(format!(
+                    "the {kind} backend runs macOS up to {max}, not {version}"
+                )));
+            }
+        }
+        let mut device = Device::new(spec, kind);
+        self.store.save(&device)?;
+        let dir = self.store.device_dir(&device.id)?;
+        if let Err(e) = self.backend.create(&device, &dir) {
+            let _ = self.store.remove(&device.id);
+            return Err(e);
+        }
+        device.state = device.state.apply(Event::Created)?;
+        self.store.save(&device)?;
+        Ok(device)
+    }
+
+    /// Boots a `stopped` (or `error`, or `quarantined`) device; it ends `running`.
+    pub fn start(&self, id: &DeviceId) -> Result<Device> {
+        self.run(id, Event::Start, Event::Started, |b, d, dir| {
+            b.start(d, dir)
+        })
+    }
+
+    /// Shuts a device down; it ends `stopped`.
+    pub fn stop(&self, id: &DeviceId) -> Result<Device> {
+        self.run(id, Event::Stop, Event::Stopped, |b, d, dir| b.stop(d, dir))
+    }
+
+    /// Resets a device to its clean state; a running device ends `running`, any other ends `stopped`. A failed
+    /// reset quarantines the device, as in DeviceLab.
+    pub fn reset(&self, id: &DeviceId) -> Result<Device> {
+        let before = self.store.get(id)?.state;
+        let done = if before == DeviceState::Running {
+            Event::ResetRunning
+        } else {
+            Event::ResetStopped
+        };
+        self.run(id, Event::Reset, done, |b, d, dir| b.reset(d, dir))
+    }
+
+    /// Saves a named snapshot of a `running` or `stopped` device. A snapshot does not change the state.
+    pub fn snapshot(&self, id: &DeviceId, name: &str) -> Result<()> {
+        let device = self.store.get(id)?;
+        if !matches!(device.state, DeviceState::Running | DeviceState::Stopped) {
+            return Err(Error::InvalidSpec(format!(
+                "a snapshot needs a running or stopped device; this one is {}",
+                device.state
+            )));
+        }
+        if name.trim().is_empty() {
+            return Err(Error::InvalidSpec("the snapshot name is empty".into()));
+        }
+        let dir = self.store.device_dir(id)?;
+        self.backend.snapshot(&device, &dir, name)
+    }
+
+    /// Deletes a device and its files.
+    pub fn delete(&self, id: &DeviceId) -> Result<()> {
+        let mut device = self.store.get(id)?;
+        let before = device.state;
+        device.state = before.apply(Event::Delete)?;
+        self.store.save(&device)?;
+        let dir = self.store.device_dir(id)?;
+        if let Err(e) = self.backend.delete(&device, &dir) {
+            // Nothing was deleted: the device stays as it was. Any other failure leaves it in error.
+            device.state = if e.is_not_implemented() {
+                before
+            } else {
+                DeviceState::Error
+            };
+            self.store.save(&device)?;
+            return Err(e);
+        }
+        self.store.remove(id)
+    }
+
+    /// Applies `begin`, calls the backend, then applies `done` on success. On failure the device goes to `error`
+    /// (a failed reset to `quarantined`), except when the backend did nothing ([`Error::NotImplemented`]): then it
+    /// keeps the state it had.
+    fn run(
+        &self,
+        id: &DeviceId,
+        begin: Event,
+        done: Event,
+        act: impl FnOnce(&dyn Backend, &Device, &std::path::Path) -> Result<()>,
+    ) -> Result<Device> {
+        let mut device = self.store.get(id)?;
+        let before = device.state;
+        device.state = before.apply(begin)?;
+        self.store.save(&device)?;
+        let dir = self.store.device_dir(id)?;
+        match act(self.backend.as_ref(), &device, &dir) {
+            Ok(()) => device.state = device.state.apply(done)?,
+            Err(e) => {
+                device.state = if e.is_not_implemented() {
+                    before
+                } else if begin == Event::Reset {
+                    device.state.apply(Event::ResetFailed)?
+                } else {
+                    device.state.apply(Event::Fail)?
+                };
+                self.store.save(&device)?;
+                return Err(e);
+            }
+        }
+        self.store.save(&device)?;
+        Ok(device)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// A backend that succeeds, or fails the operations named in `fail`, and records what it was asked.
+    #[derive(Default)]
+    struct FakeBackend {
+        fail: Vec<&'static str>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeBackend {
+        fn act(&self, op: &'static str) -> Result<()> {
+            self.calls.lock().unwrap().push(op.to_string());
+            if self.fail.contains(&op) {
+                Err(Error::io("fake", std::io::Error::other(op)))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl Backend for FakeBackend {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Qemu
+        }
+        fn create(&self, _: &Device, dir: &Path) -> Result<()> {
+            std::fs::write(dir.join("disk.img"), b"").unwrap();
+            self.act("create")
+        }
+        fn start(&self, _: &Device, _: &Path) -> Result<()> {
+            self.act("start")
+        }
+        fn stop(&self, _: &Device, _: &Path) -> Result<()> {
+            self.act("stop")
+        }
+        fn reset(&self, _: &Device, _: &Path) -> Result<()> {
+            self.act("reset")
+        }
+        fn snapshot(&self, _: &Device, _: &Path, _: &str) -> Result<()> {
+            self.act("snapshot")
+        }
+        fn delete(&self, _: &Device, _: &Path) -> Result<()> {
+            self.act("delete")
+        }
+    }
+
+    fn emulator(backend: impl Backend + 'static) -> (tempfile::TempDir, Emulator) {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::open(tmp.path()).unwrap();
+        (tmp, Emulator::new(store, Box::new(backend)))
+    }
+
+    fn spec() -> DeviceSpec {
+        DeviceSpec::new("Mac", BackendKind::Qemu)
+    }
+
+    #[test]
+    fn full_lifecycle_with_a_working_backend() {
+        let (_tmp, emu) = emulator(FakeBackend::default());
+        let d = emu.create(spec()).unwrap();
+        assert_eq!(d.state, DeviceState::Stopped);
+        assert_eq!(emu.list().unwrap(), vec![d.clone()]);
+        assert_eq!(emu.start(&d.id).unwrap().state, DeviceState::Running);
+        emu.snapshot(&d.id, "clean").unwrap();
+        assert_eq!(emu.reset(&d.id).unwrap().state, DeviceState::Running);
+        assert_eq!(emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+        assert_eq!(emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+        assert!(matches!(
+            emu.stop(&d.id),
+            Err(Error::InvalidTransition { .. })
+        ));
+        emu.delete(&d.id).unwrap();
+        assert!(emu.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn backend_failures_move_the_device_like_devicelab() {
+        let (_tmp, emu) = emulator(FakeBackend {
+            fail: vec!["start", "reset"],
+            ..Default::default()
+        });
+        let d = emu.create(spec()).unwrap();
+        assert!(emu.start(&d.id).is_err());
+        assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Error);
+        assert!(emu.reset(&d.id).is_err());
+        assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Quarantined);
+    }
+
+    #[test]
+    fn a_failed_create_keeps_nothing() {
+        let (_tmp, emu) = emulator(FakeBackend {
+            fail: vec!["create"],
+            ..Default::default()
+        });
+        assert!(emu.create(spec()).is_err());
+        assert!(emu.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stub_backends_change_nothing() {
+        for kind in [BackendKind::Qemu, BackendKind::Vz] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = DeviceStore::open(tmp.path()).unwrap();
+            let emu = Emulator::new(store.clone(), kind.instantiate());
+            let err = emu.create(DeviceSpec::new("Mac", kind)).unwrap_err();
+            assert!(err.is_not_implemented(), "{err}");
+            assert!(emu.list().unwrap().is_empty());
+
+            // A device left by some other build: the stubs leave its state alone.
+            let mut d = Device::new(DeviceSpec::new("Mac", kind), kind);
+            d.state = DeviceState::Stopped;
+            store.save(&d).unwrap();
+            assert!(emu.start(&d.id).unwrap_err().is_not_implemented());
+            assert!(emu.reset(&d.id).unwrap_err().is_not_implemented());
+            assert!(emu.snapshot(&d.id, "s").unwrap_err().is_not_implemented());
+            assert!(emu.delete(&d.id).unwrap_err().is_not_implemented());
+            assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Stopped);
+        }
+    }
+
+    #[test]
+    fn create_refuses_bad_specs_and_too_new_macos_on_qemu() {
+        let (_tmp, emu) = emulator(FakeBackend::default());
+        let mut s = spec();
+        s.cpus = 0;
+        assert!(matches!(emu.create(s), Err(Error::InvalidSpec(_))));
+        let mut s = spec();
+        s.image = crate::spec::ImageRef::Recovery {
+            version: "27".into(),
+        };
+        let err = emu.create(s).unwrap_err().to_string();
+        assert!(err.contains("up to 26"), "{err}");
+        assert!(emu.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn snapshot_needs_a_settled_device_and_a_name() {
+        let (_tmp, emu) = emulator(FakeBackend::default());
+        let d = emu.create(spec()).unwrap();
+        assert!(emu.snapshot(&d.id, " ").is_err());
+        let mut busy = emu.get(&d.id).unwrap();
+        busy.state = DeviceState::Starting;
+        emu.store().save(&busy).unwrap();
+        assert!(emu.snapshot(&d.id, "s").is_err());
+    }
+}
