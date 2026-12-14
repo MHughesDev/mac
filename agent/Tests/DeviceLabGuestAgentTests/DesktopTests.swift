@@ -8,7 +8,7 @@ import Glibc
 #endif
 
 private let token = "desktop-token-0123456789"
-private let base: [JSONValue] = ["health", "pull_file", "push_file"].map { JSONValue.string($0) }
+private let base: [JSONValue] = ["health", "pull_file", "push_file", "install_app", "list_apps"].map { JSONValue.string($0) }
 private let desktopNames: [JSONValue] = Desktop.allMethods.map { JSONValue.string($0) }
 
 /// A stand-in for `MacDesktop` (AppKit and CoreGraphics exist only on macOS):

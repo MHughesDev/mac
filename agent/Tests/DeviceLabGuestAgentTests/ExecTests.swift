@@ -11,6 +11,28 @@ private func runExec(_ params: [String: JSONValue]) throws -> JSONValue {
     ExecRunner.result(try ExecRunner.run(try ExecRequest.parse(params), defaultCwd: NSTemporaryDirectory()))
 }
 
+/// Whether `pid` is still a running process. `kill(pid, 0)` alone is not
+/// enough: it also succeeds for a zombie, a process that has died but not
+/// been reaped. The program's background child is re-parented to PID 1 once
+/// the program dies, and in a container whose PID 1 never reaps (GitHub's job
+/// containers run `tail -f /dev/null` as PID 1) the killed child stays a
+/// zombie for good. On Linux a zombie's state in /proc/<pid>/stat is `Z` (or
+/// `X` while it is being torn down). On macOS launchd is PID 1 and reaps
+/// orphans, so `kill` is the whole answer there.
+private func isRunning(_ pid: pid_t) -> Bool {
+    if kill(pid, 0) != 0 { return errno != ESRCH }
+    #if os(Linux)
+    guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8) else { return false }
+    // "pid (comm) state …": comm may hold spaces or parentheses, so take the
+    // field after the last ")".
+    guard let close = stat.lastIndex(of: ")") else { return true }
+    let state = stat[stat.index(after: close)...].drop(while: { $0 == " " }).first
+    return state != "Z" && state != "X"
+    #else
+    return true
+    #endif
+}
+
 private func argv(_ items: String...) -> JSONValue { .array(items.map { .string($0) }) }
 
 private func code(of body: () throws -> Any) -> String? {
@@ -119,7 +141,7 @@ final class ExecTests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         var gone = false
         for _ in 0..<50 {
-            if kill(pid, 0) != 0 && errno == ESRCH { gone = true; break }
+            if !isRunning(pid) { gone = true; break }
             Thread.sleep(forTimeInterval: 0.05)
         }
         XCTAssertTrue(gone, "background child \(pid) survived the timeout")

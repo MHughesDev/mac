@@ -22,9 +22,11 @@ public final class SessionHelper: @unchecked Sendable {
 
     private let connect: () throws -> Connection
     private let execCwd: String
+    private let apps: AppController?
     private let desktop: DesktopServices?
     private let uiTree: UITreeSource?
     private let offerPollInterval: TimeInterval
+    private let desktopOnMainQueue: Bool
     private let log: LogSink
     private let lock = NSLock()
     private var connection: Connection?
@@ -39,15 +41,19 @@ public final class SessionHelper: @unchecked Sendable {
     /// disconnects so it registers the new set.
     public init(connect: @escaping () throws -> Connection,
                 execCwd: String = ExecRunner.userHome(),
+                apps: AppController? = AppControllers.platformDefault(),
                 desktop: DesktopServices? = Desktop.platformDefault(),
                 uiTree: UITreeSource? = SessionHelper.platformUITreeSource(),
                 offerPollInterval: TimeInterval = 2,
+                desktopOnMainQueue: Bool = false,
                 log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
+        self.apps = apps
         self.desktop = desktop
         self.uiTree = uiTree
         self.offerPollInterval = offerPollInterval
+        self.desktopOnMainQueue = desktopOnMainQueue
         self.log = log
     }
 
@@ -71,11 +77,15 @@ public final class SessionHelper: @unchecked Sendable {
         public var unavailable: [String: String]
     }
 
-    /// `exec`, the desktop methods its `DesktopServices` can serve, and
-    /// `ui_tree` while its source is available.
+    /// `exec`, the app methods (and the internal `running_apps`) when it has
+    /// an `AppController`, the desktop methods its `DesktopServices` can
+    /// serve, and `ui_tree` while its source is available. All but `exec`
+    /// exist on macOS only.
     public func currentOffer() -> Offer {
         let desktopMethods = desktop?.methods ?? []
-        var methods = Self.baseMethods + Desktop.allMethods.filter { desktopMethods.contains($0) }
+        var methods = Self.baseMethods
+            + (apps == nil ? [] : AppMethods.helperMethods)
+            + Desktop.allMethods.filter { desktopMethods.contains($0) }
         var unavailable: [String: String] = [:]
         if let uiTree {
             if let reason = uiTree.unavailableReason() {
@@ -222,10 +232,12 @@ public final class SessionHelper: @unchecked Sendable {
         thread.start()
     }
 
-    /// `exec` and `ui_tree` run on their own threads, so a long command or a
-    /// slow app holds up nothing. The desktop methods are quick and answered
-    /// in order, on this thread (the main thread in `devicelab-guest-session`,
-    /// which AppKit prefers).
+    /// `exec`, `ui_tree` and the app methods run on their own threads, so a
+    /// long command, a slow app or a slow quit holds up nothing. The desktop
+    /// methods are quick and answered in order: on this thread, or on the
+    /// main queue when `desktopOnMainQueue` is set (`devicelab-guest-session`
+    /// on macOS, whose main thread runs the main run loop; AppKit prefers the
+    /// main thread).
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -254,11 +266,22 @@ public final class SessionHelper: @unchecked Sendable {
                 respond(Self.run { try UITree.serve(params, source: source) })
             }
             thread.start()
+        case _ where AppMethods.helperMethods.contains(method):
+            guard let apps else {
+                respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
+                return
+            }
+            // terminate_app waits for the app to quit; launch_app for LaunchServices.
+            Thread { respond(Self.run { try AppMethods.handle(method, params, controller: apps) }) }.start()
         case _ where Desktop.allMethods.contains(method):
             guard let desktop, desktop.methods.contains(method) else {
                 return respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
             }
-            respond(Self.run { try Desktop.handle(method, params, with: desktop) })
+            if desktopOnMainQueue && !Thread.isMainThread {
+                respond(DispatchQueue.main.sync { Self.run { try Desktop.handle(method, params, with: desktop) } })
+            } else {
+                respond(Self.run { try Desktop.handle(method, params, with: desktop) })
+            }
         default:
             respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
         }

@@ -20,8 +20,8 @@ public typealias ContextMethodHandler = @Sendable (_ params: [String: JSONValue]
 /// method a module registers is advertised in `hello`'s `capabilities`. Later
 /// plan items each plug in one module without touching the session or the
 /// transport: MAC-5 (`push_file`, `pull_file`; `exec` is relayed to the
-/// session helper, see `Relay.swift`), MAC-6 (`install_app`,
-/// `list_apps`, `launch_app`, `terminate_app`), MAC-7 (`ui_tree`), MAC-8
+/// session helper, see `Relay.swift`), MAC-6 (`install_app` and
+/// `list_apps` here, `launch_app` and `terminate_app` relayed), MAC-7 (`ui_tree`), MAC-8
 /// (`open_url`, `clipboard_get`, `clipboard_set`, `set_display_size`).
 ///
 /// The host gates what it calls on the advertised names, never on the macOS
@@ -54,8 +54,9 @@ extension Capability {
 ///
 /// Two kinds of method: those the daemon serves itself (registered
 /// capabilities, such as `health`), and those it relays to the session helper
-/// in the logged-in user's GUI session (`exec`, `open_url`, the clipboard,
-/// `set_display_size`; later `ui_tree`, `launch_app` / `terminate_app`; see `Relay.swift`). A relayed method is advertised, and served, only while a
+/// in the logged-in user's GUI session (`exec`, `launch_app` /
+/// `terminate_app`, `open_url`, the clipboard, `set_display_size`; later
+/// `ui_tree`; see `Relay.swift`). A relayed method is advertised, and served, only while a
 /// helper that serves it is connected; otherwise a call gets `unsupported`
 /// with a message saying the helper is not connected.
 public final class CapabilityRegistry: @unchecked Sendable {
@@ -87,7 +88,7 @@ public final class CapabilityRegistry: @unchecked Sendable {
     /// is answered in order, which keeps `push_file` chunks in sequence.
     /// `ui_tree` too: reading the tree of an app that does not answer can
     /// take seconds.
-    public static let concurrentMethods: Set<String> = ["exec", "ui_tree"]
+    public static let concurrentMethods: Set<String> = ["exec", "install_app", "launch_app", "terminate_app", "ui_tree"]
 
     public func register(_ capability: Capability) {
         var all: [String: ContextMethodHandler] = capability.contextMethods

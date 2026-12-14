@@ -9,7 +9,7 @@ import Glibc
 
 private let token = "relay-token-0123456789"
 /// What the daemon serves itself, helper or not.
-private let base: [JSONValue] = ["health", "pull_file", "push_file"].map { JSONValue.string($0) }
+private let base: [JSONValue] = ["health", "pull_file", "push_file", "install_app", "list_apps"].map { JSONValue.string($0) }
 
 /// Which uid the hub accepts as "the console user"; tests flip it.
 private final class AllowedUID: @unchecked Sendable {

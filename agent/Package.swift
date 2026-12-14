@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// The DeviceLab macOS guest agent (DeviceLab ADR-0029, plan items MAC-4, MAC-5, MAC-7, MAC-8):
+// The DeviceLab macOS guest agent (DeviceLab ADR-0029, plan items MAC-4 to MAC-8):
 // the root daemon (`devicelab-guest-agent`, the vsock endpoint) and the per-user
 // session helper (`devicelab-guest-session`, a LaunchAgent in the GUI session).
 import PackageDescription
@@ -14,10 +14,10 @@ let package = Package(
     ],
     targets: [
         // Protocol, framing, sessions, capabilities, transports, the helper
-        // relay, exec, file transfer, the desktop methods (URL, clipboard,
-        // display; their AppKit/CoreGraphics part is macOS-only) and the
-        // ui_tree mapping (its AX reader is macOS-only). Portable: builds on
-        // macOS and on Linux (where only the Unix/TCP test transports exist).
+        // relay, exec, file transfer, apps, the desktop methods (URL,
+        // clipboard, display; their AppKit/CoreGraphics part is macOS-only)
+        // and the ui_tree mapping (its AX reader is macOS-only). Portable:
+        // builds on macOS and on Linux (where only the Unix/TCP test transports exist).
         .target(name: "DeviceLabGuestAgent"),
         .executableTarget(
             name: "GuestAgentMain",

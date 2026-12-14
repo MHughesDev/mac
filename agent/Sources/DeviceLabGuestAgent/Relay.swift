@@ -9,9 +9,10 @@ import Glibc
 //
 // The root LaunchDaemon is the only vsock endpoint and owns authentication.
 // It serves what needs no user session itself (`health`, `push_file`,
-// `pull_file`). Methods that need the logged-in user's GUI session (`exec`,
-// which runs as that user; `open_url`, the clipboard and
-// `set_display_size`; later `ui_tree`, `launch_app` / `terminate_app`) are served by a per-user
+// `pull_file`, `install_app`, `list_apps`). Methods that need the logged-in
+// user's GUI session (`exec`, which runs as that user; `launch_app` /
+// `terminate_app`; `open_url`, the clipboard and `set_display_size`; later
+// `ui_tree`) are served by a per-user
 // LaunchAgent, `devicelab-guest-session`, which connects to the daemon over a
 // local Unix socket. The daemon checks the peer's uid and accepts only the
 // console user, then relays those methods to it.
@@ -31,6 +32,9 @@ import Glibc
 // permission); the daemon reports it in `health` and in the `unsupported`
 // error for a call. When what it can serve changes, the helper disconnects
 // and registers again.
+// Besides the relayed protocol methods, the daemon asks the helper one
+// question of its own, `running_apps` (for `list_apps`), with `session` 0
+// or the host connection that called `list_apps`.
 
 /// What the daemon's capability registry needs from the relay. The hub
 /// implements it; tests may fake it.
@@ -57,10 +61,18 @@ public enum SessionHelperProtocol {
     public static let defaultSocketPath = "/var/run/devicelab/session.sock"
 
     /// The methods the daemon relays to the helper (DeviceLab
-    /// `guest-protocol.md`, "macOS guest internals"). MAC-6 extends it
-    /// (`launch_app`, `terminate_app`). MAC-8 added `open_url`, the clipboard
-    /// and `set_display_size` (see `Desktop.swift`), MAC-7 `ui_tree`.
-    public static let relayedMethods = ["exec"] + Desktop.allMethods + ["ui_tree"]
+    /// `guest-protocol.md`, "macOS guest internals"): MAC-5 `exec`, MAC-6
+    /// `launch_app` and `terminate_app`, MAC-8 `open_url`, the clipboard and
+    /// `set_display_size` (see `Desktop.swift`), MAC-7 `ui_tree`.
+    public static let relayedMethods = ["exec", "launch_app", "terminate_app"] + Desktop.allMethods + ["ui_tree"]
+
+    /// The daemon's own question to the helper for `list_apps`: which apps
+    /// run in the user session. Internal to the relay, never a protocol
+    /// method: the host cannot call it (it gets `unknown_method`).
+    public static let runningAppsMethod = "running_apps"
+
+    /// Relay methods the daemon calls for itself; never advertised.
+    public static let internalMethods = [runningAppsMethod]
 
     /// The relay's own wait for a helper answer, beyond which the call fails
     /// with `timeout` (the host has given up by then). `exec` gets its
@@ -75,6 +87,7 @@ public enum SessionHelperProtocol {
             }
             return t + 30
         }
+        if method == "launch_app" { return 90 }
         return 120
     }
 
@@ -240,7 +253,7 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
             guard case .array(let items) = value else { return nil }
             return items.compactMap(\.stringValue)
         } ?? []
-        link.methods = Set(offered).intersection(SessionHelperProtocol.relayedMethods)
+        link.methods = Set(offered).intersection(SessionHelperProtocol.relayedMethods + SessionHelperProtocol.internalMethods)
         var unavailable: [String: String] = [:]
         for (method, reason) in register["unavailable"]?.objectValue ?? [:]
         where SessionHelperProtocol.relayedMethods.contains(method) && !link.methods.contains(method) {
