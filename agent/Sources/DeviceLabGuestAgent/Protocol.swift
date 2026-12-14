@@ -18,6 +18,10 @@ public enum GuestProtocol {
     /// rotated without restarting the agent.
     public static let defaultTokenPath = "/Library/Application Support/DeviceLab/guest-token"
 
+    /// The dial-out file DeviceLab's emulator provisions next to the token (one line, `ADDRESS:PORT`; see
+    /// `DialConfigFile`). Absent on a guest that uses vsock.
+    public static let defaultDialOutPath = "/Library/Application Support/DeviceLab/guest-dialout"
+
     /// Longest message, in bytes once encoded (4 MiB, per the protocol). A
     /// longer request line is answered with `bad_params` and the connection
     /// is closed.
