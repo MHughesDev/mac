@@ -51,10 +51,16 @@ Run `python windows_smoke.py` after packaging for desktop window arrangement, te
 
 ## macOS guest agent
 
-The guest agent in `agent/` has its own Swift tests (framing, `hello` and authentication, unknown and unserved methods, `health`, over a fake host on a Unix socket and loopback TCP; the daemon-to-session-helper relay, `exec`, file transfer, and `open_url`, the clipboard and `set_display_size` with a fake desktop, with a real helper over Unix sockets). They need a Swift 5.9+ toolchain, not a Mac:
+The guest agent in `agent/` has its own Swift tests (framing, `hello` and authentication, unknown and unserved methods, `health`, over a fake host on a Unix socket and loopback TCP; the daemon-to-session-helper relay, `exec`, file transfer, and `open_url`, the clipboard and `set_display_size` with a fake desktop, with a real helper over Unix sockets; apps: `install_app` of a `.app`, `.pkg` and `.dmg` into a temporary tree with stand-in `installer` and `hdiutil` scripts, `list_apps`, graceful and forced quits of real processes, and `launch_app` / `terminate_app` through the relay with a stand-in for NSWorkspace). They need a Swift 5.9+ toolchain, not a Mac:
 
 ```sh
 cd agent && swift build && swift test
 ```
 
-The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent, the AppKit and CoreGraphics calls behind `open_url`, the clipboard and `set_display_size` (`MacDesktop.swift`, not compiled on Linux) and the `.pkg` (`agent/packaging/build-pkg.sh`) need macOS; check them inside a DeviceLab macOS VM.
+The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent, the AppKit and CoreGraphics calls behind `open_url`, the clipboard and `set_display_size` (`MacDesktop.swift`, not compiled on Linux), the `.pkg` (`agent/packaging/build-pkg.sh`) and the app methods against the real system (NSWorkspace launch and quit, `installer`, `hdiutil`) need macOS; check them inside a DeviceLab macOS VM. A manual pass for apps, with the helper connected (a user logged in):
+
+1. `push_file` a small `.app` (zipped and unpacked with `exec ditto -x -k`, or pushed as a `.dmg`), then `install_app` it; it appears in `/Applications` and `bundle_ids` names it.
+2. `install_app` a `.pkg` and a `.dmg` holding an app; after the `.dmg`, `hdiutil info` shows no image left attached.
+3. `list_apps` lists Safari and Terminal from `/System/Applications`, with versions.
+4. `launch_app` TextEdit: it comes to the front, `pid` is returned, and `list_apps` shows it `running`. `terminate_app` it: `true`, and it is gone; again: `false`. With an unsaved document it is forced after 7 s.
+5. `launch_app` an unknown bundle id: `failed`. Log out: `launch_app` and `terminate_app` leave the capabilities and calls get `unsupported`, while `install_app` and `list_apps` still work.

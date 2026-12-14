@@ -21,13 +21,16 @@ public final class AgentServer: @unchecked Sendable {
     }
 
     /// The capabilities this build serves. MAC-6..MAC-8 add theirs here.
-    /// The daemon serves `health`, `push_file` and `pull_file` itself; with
-    /// a `relay`, the session-helper methods (`exec`) are relayed to the
-    /// helper while it is connected.
-    public static func defaultRegistry(relay: SessionRelay? = nil, files: FileTransfer = FileTransfer()) -> CapabilityRegistry {
+    /// The daemon serves `health`, `push_file`, `pull_file`, `install_app`
+    /// and `list_apps` itself; with a `relay`, the session-helper methods
+    /// (`exec`, `launch_app`, `terminate_app`) are relayed to the helper
+    /// while it is connected.
+    public static func defaultRegistry(relay: SessionRelay? = nil, files: FileTransfer = FileTransfer(),
+                                       apps: AppInstaller = AppInstaller()) -> CapabilityRegistry {
         let registry = CapabilityRegistry()
         registry.register(HealthCapability(relay: relay))
         registry.register(FileCapability(transfer: files))
+        registry.register(AppsCapability(installer: apps, relay: relay))
         if let relay { registry.attachRelay(relay) }
         return registry
     }

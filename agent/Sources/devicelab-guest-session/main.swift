@@ -3,7 +3,9 @@
 // A LaunchAgent loaded in the logged-in user's Aqua session. It connects to
 // the root daemon (devicelab-guest-agent) over a local Unix socket and serves
 // the methods that need that user's GUI session: `exec` (as the user),
-// `open_url`, `clipboard_get`, `clipboard_set` and `set_display_size`.
+// `launch_app` and `terminate_app`, `open_url`, `clipboard_get`,
+// `clipboard_set` and `set_display_size`, and the daemon's `running_apps`
+// question.
 // It never listens on a port, never talks to the host and never sees the
 // device token; the daemon authenticates every call it relays.
 
@@ -69,8 +71,27 @@ let logSink: LogSink = { message in
 }
 
 logSink("devicelab-guest-session \(AgentInfo.version) starting as uid \(getuid()); daemon socket \(socketPath)")
+#if os(macOS)
+let isMacOS = true
+#else
+let isMacOS = false
+#endif
 let helper = SessionHelper(
     connect: { try SocketConnection.connectUnix(path: socketPath) },
+    desktopOnMainQueue: isMacOS,
     log: logSink
 )
+#if os(macOS)
+// NSRunningApplication and NSWorkspace.runningApplications update only while
+// the main run loop runs, so the relay is served on another thread and the
+// main thread runs the loop (a timer keeps it from returning at once). The
+// desktop methods are sent to the main queue, which that loop serves.
+helper.start()
+let keepAlive = Timer(timeInterval: 3600, repeats: true) { _ in }
+RunLoop.main.add(keepAlive, forMode: .common)
+while true {
+    _ = RunLoop.main.run(mode: .default, before: .distantFuture)
+}
+#else
 helper.runForever()
+#endif
