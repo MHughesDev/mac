@@ -90,7 +90,8 @@ pub(crate) const DEFINED: &[&str] = &[
     "input_key",
     "input_text",
     "input_button",
-    // Revision 1.1's additions: defined by the protocol, not offered here, so they answer `unsupported`.
+    // Revision 1.1's additions. `open_url` is served (through the guest agent); `set_location_route` and
+    // `set_orientation` are defined by the protocol but do not apply to a Mac, so they answer `unsupported`.
     "open_url",
     "set_location_route",
     "set_orientation",
@@ -332,6 +333,10 @@ impl Inner {
             caps.push("snapshot_live");
         }
         caps.extend(["set_display", "input_pointer", "input_key", "input_text"]);
+        // Revision 1.1: `open_url`, through the guest agent's `open_url`. Not listed, because they do not apply to a
+        // Mac: `set_location_route`, `set_orientation`, `shake` (no model lists it among its `buttons`) and the
+        // `increased_contrast` flag (the guest protocol has no op for it).
+        caps.push("open_url");
         caps
     }
 
@@ -493,6 +498,7 @@ impl Inner {
             "snapshot_list" => self.m_snapshot_list(rq),
             "snapshot_delete" => self.m_snapshot_delete(rq),
             "set_display" => self.m_set_display(rq),
+            "open_url" => self.m_open_url(rq),
             "input_pointer" | "input_key" | "input_text" => self.m_input(method, rq),
             other => Err(ProtoError::unsupported(format!(
                 "this emulator does not serve {other}"
