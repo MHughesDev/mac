@@ -94,6 +94,15 @@ final class ConformanceTests: XCTestCase {
             print("  skipped \(names.count) (\(why)): \(names.joined(separator: ", "))")
         }
         XCTAssertEqual(passed + failed + skipped, vectors.count)
+        // The only reasons to skip: another transport (http), or a `requires` the profile does not meet.
+        for why in skips.keys {
+            XCTAssertTrue(why == "transport http" || why.hasPrefix("needs "), "unexpected skip reason: \(why)")
+        }
+        // Every skipped vector of a transport this agent speaks has a `requires`, which is what justified the skip.
+        let gated = Set(vectors.filter { $0.data["requires"] != nil }.map(\.name))
+        for (why, names) in skips where why.hasPrefix("needs ") {
+            XCTAssertTrue(Set(names).isSubset(of: gated), "skipped without a requires: \(names)")
+        }
         XCTAssertGreaterThan(passed, 50, "the vectors that apply to every guest alone are more than that")
     }
 
