@@ -12,6 +12,7 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
     private var settings: RunSettings
     private var mac: String?
     private var vm: VZVirtualMachine?
+    private var bootedConfiguration: VZVirtualMachineConfiguration?
     private var view: VZVirtualMachineView!
     private var window: NSWindow!
     private var capture: WindowCapture!
@@ -88,6 +89,7 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
             let configuration = try makeConfiguration(
                 bundle: self.bundle, mac: self.mac, settings: self.settings, platform: self.bundle.loadPlatform()
             )
+            self.bootedConfiguration = configuration
             let machine = VZVirtualMachine(configuration: configuration)
             machine.delegate = self
             self.view.virtualMachine = machine
@@ -118,8 +120,8 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
         }
         return onMain {
             Reply([
-                "cpus": Int(vm?.configuration.cpuCount ?? 0),
-                "memory_mib": Int((vm?.configuration.memorySize ?? 0) / megabyte),
+                "cpus": Int(bootedConfiguration?.cpuCount ?? 0),
+                "memory_mib": Int((bootedConfiguration?.memorySize ?? 0) / megabyte),
                 "width": settings.width, "height": settings.height,
             ])
         }
