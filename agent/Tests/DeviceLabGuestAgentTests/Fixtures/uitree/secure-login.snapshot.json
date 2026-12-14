@@ -1,0 +1,18 @@
+{
+  "params": {"max_nodes": 100},
+  "snapshot": {
+    "screen": {"width": 1440, "height": 900, "scale": 1},
+    "app": {"bundle_id": "com.example.Login", "name": "Login"},
+    "elements": [
+      {"role": "AXWindow", "subrole": "AXDialog", "title": "Sign in", "position": [520, 300], "size": [400, 240], "children": [
+        {"role": "AXTextField", "description": "Email", "value": "person@example.com", "position": [540, 340], "size": [360, 24]},
+        {"role": "AXTextField", "subrole": "AXSecureTextField", "description": "Password", "value": "hunter2",
+         "filled": true, "focused": true, "position": [540, 380], "size": [360, 24], "children": [
+          {"role": "AXStaticText", "value": "hunter2"}
+        ]},
+        {"role": "AXSecureTextField", "title": "PIN", "filled": false, "position": [540, 420], "size": [120, 24]},
+        {"role": "AXButton", "title": "Sign in", "position": [800, 480], "size": [100, 30]}
+      ]}
+    ]
+  }
+}

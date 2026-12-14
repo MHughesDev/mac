@@ -24,6 +24,8 @@ public final class SessionHelper: @unchecked Sendable {
     private let execCwd: String
     private let apps: AppController?
     private let desktop: DesktopServices?
+    private let uiTree: UITreeSource?
+    private let offerPollInterval: TimeInterval
     private let desktopOnMainQueue: Bool
     private let log: LogSink
     private let lock = NSLock()
@@ -32,34 +34,71 @@ public final class SessionHelper: @unchecked Sendable {
 
     /// `desktop` serves `open_url`, the clipboard and `set_display_size`
     /// (AppKit and CoreGraphics on macOS; nil on Linux, where the helper
-    /// serves only `exec`; tests pass a double).
+    /// serves only `exec`; tests pass a double). `uiTree` serves `ui_tree`
+    /// (the AX reader on macOS; none elsewhere). While connected, the helper
+    /// checks every `offerPollInterval` whether what it can serve has changed
+    /// (the Accessibility permission granted or revoked) and, if so,
+    /// disconnects so it registers the new set.
     public init(connect: @escaping () throws -> Connection,
                 execCwd: String = ExecRunner.userHome(),
                 apps: AppController? = AppControllers.platformDefault(),
                 desktop: DesktopServices? = Desktop.platformDefault(),
+                uiTree: UITreeSource? = SessionHelper.platformUITreeSource(),
+                offerPollInterval: TimeInterval = 2,
                 desktopOnMainQueue: Bool = false,
                 log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
         self.apps = apps
         self.desktop = desktop
+        self.uiTree = uiTree
+        self.offerPollInterval = offerPollInterval
         self.desktopOnMainQueue = desktopOnMainQueue
         self.log = log
     }
 
-    /// The methods this helper serves; the daemon relays only those.
+    /// The methods this helper always serves.
     public static let baseMethods = ["exec"]
 
-    /// What this helper registers with the daemon: `exec`, plus the app
-    /// methods (and the internal `running_apps`) when it has an
-    /// `AppController`, plus the desktop methods its `DesktopServices` can
-    /// serve. Both exist on macOS only.
-    public var methods: [String] {
+    /// The `ui_tree` reader of this platform: AXUIElement on macOS, none
+    /// elsewhere (so a Linux build never offers `ui_tree`).
+    public static func platformUITreeSource() -> UITreeSource? {
+        #if os(macOS)
+        return AXUITreeSource()
+        #else
+        return nil
+        #endif
+    }
+
+    /// What the helper registers: the methods it serves now, and the ones it
+    /// could serve but cannot now, with the reason.
+    public struct Offer: Equatable, Sendable {
+        public var methods: [String]
+        public var unavailable: [String: String]
+    }
+
+    /// `exec`, the app methods (and the internal `running_apps`) when it has
+    /// an `AppController`, the desktop methods its `DesktopServices` can
+    /// serve, and `ui_tree` while its source is available. All but `exec`
+    /// exist on macOS only.
+    public func currentOffer() -> Offer {
         let desktopMethods = desktop?.methods ?? []
-        return Self.baseMethods
+        var methods = Self.baseMethods
             + (apps == nil ? [] : AppMethods.helperMethods)
             + Desktop.allMethods.filter { desktopMethods.contains($0) }
+        var unavailable: [String: String] = [:]
+        if let uiTree {
+            if let reason = uiTree.unavailableReason() {
+                unavailable["ui_tree"] = reason
+            } else {
+                methods.append("ui_tree")
+            }
+        }
+        return Offer(methods: methods, unavailable: unavailable)
     }
+
+    /// What this helper registers with the daemon now.
+    public var methods: [String] { currentOffer().methods }
 
     private var isStopped: Bool {
         lock.lock()
@@ -124,14 +163,20 @@ public final class SessionHelper: @unchecked Sendable {
             connection.closeConnection()
         }
 
+        let offer = currentOffer()
+        var registerParams: [String: JSONValue] = [
+            "version": .string(AgentInfo.version),
+            "methods": .array(offer.methods.map { .string($0) }),
+        ]
+        if !offer.unavailable.isEmpty {
+            registerParams["unavailable"] = .object(offer.unavailable.mapValues { .string($0) })
+        }
         let register = JSONValue.object([
-            "id": .int(0), "method": .string("register"),
-            "params": .object([
-                "version": .string(AgentInfo.version),
-                "methods": .array(methods.map { .string($0) }),
-            ]),
+            "id": .int(0), "method": .string("register"), "params": .object(registerParams),
         ])
         guard connection.sendAll(LineFramer.frame(register)) else { return .disconnected }
+        let watching = WatchFlag()
+        defer { watching.stop() }
 
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
@@ -154,7 +199,11 @@ public final class SessionHelper: @unchecked Sendable {
                         return .refused(error["message"]?.stringValue ?? "refused")
                     }
                     registered = message["result"]?["ok"] == .bool(true)
-                    if registered { log("registered with the daemon: \(methods.joined(separator: ","))") }
+                    if registered {
+                        log("registered with the daemon: \(offer.methods.joined(separator: ","))"
+                            + offer.unavailable.keys.sorted().map { "; \($0) unavailable: \(offer.unavailable[$0] ?? "")" }.joined())
+                        watchOffer(offer, on: connection, while: watching)
+                    }
                     continue
                 }
                 dispatch(message, on: connection)
@@ -162,11 +211,33 @@ public final class SessionHelper: @unchecked Sendable {
         }
     }
 
-    /// `exec` and the app methods run on their own threads, so a long command
-    /// or a slow quit holds up nothing. The desktop methods are quick and
-    /// answered in order: on this thread, or on the main queue when
-    /// `desktopOnMainQueue` is set (`devicelab-guest-session` on macOS, whose
-    /// main thread runs the main run loop; AppKit prefers the main thread).
+    /// Disconnects when what the helper can serve differs from `offer`, so
+    /// `runForever` registers again with the new set (and the daemon closes
+    /// host connections that advertised the old one).
+    private func watchOffer(_ offer: Offer, on connection: Connection, while watching: WatchFlag) {
+        guard uiTree != nil else { return } // nothing can change
+        let interval = offerPollInterval
+        let thread = Thread { [self] in
+            while watching.isActive {
+                Thread.sleep(forTimeInterval: interval)
+                guard watching.isActive else { return }
+                let now = self.currentOffer()
+                if now != offer {
+                    self.log("what this helper can serve changed (\(now.methods.joined(separator: ","))); registering again")
+                    connection.closeConnection()
+                    return
+                }
+            }
+        }
+        thread.start()
+    }
+
+    /// `exec`, `ui_tree` and the app methods run on their own threads, so a
+    /// long command, a slow app or a slow quit holds up nothing. The desktop
+    /// methods are quick and answered in order: on this thread, or on the
+    /// main queue when `desktopOnMainQueue` is set (`devicelab-guest-session`
+    /// on macOS, whose main thread runs the main run loop; AppKit prefers the
+    /// main thread).
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -184,6 +255,15 @@ public final class SessionHelper: @unchecked Sendable {
             let cwd = execCwd
             let thread = Thread {
                 respond(Self.run { ExecRunner.result(try ExecRunner.run(try ExecRequest.parse(params), defaultCwd: cwd)) })
+            }
+            thread.start()
+        case "ui_tree":
+            guard let source = uiTree else {
+                respond(.failure(ProtocolError(.unsupported, "the session helper does not serve ui_tree on this platform")))
+                return
+            }
+            let thread = Thread {
+                respond(Self.run { try UITree.serve(params, source: source) })
             }
             thread.start()
         case _ where AppMethods.helperMethods.contains(method):
@@ -215,5 +295,23 @@ public final class SessionHelper: @unchecked Sendable {
         } catch {
             return .failure(ProtocolError(.failed, String(describing: error)))
         }
+    }
+}
+
+/// Tells a watcher thread when its connection has ended.
+private final class WatchFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = true
+
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return active
+    }
+
+    func stop() {
+        lock.lock()
+        active = false
+        lock.unlock()
     }
 }

@@ -72,9 +72,10 @@ final class RelayTests: XCTestCase {
     }
 
     @discardableResult
-    private func startHelper() throws -> SessionHelper {
+    private func startHelper(uiTree: UITreeSource? = nil) throws -> SessionHelper {
         let path = hubPath
-        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir)
+        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir,
+                                   uiTree: uiTree, offerPollInterval: 0.05)
         helper.start(retry: 0.05, refusedRetry: 0.05)
         self.helper = helper
         let connected = try XCTUnwrap(hub).waitForHelper(timeout: 5)
@@ -202,6 +203,92 @@ final class RelayTests: XCTestCase {
         let second = try h.readMessage()
         XCTAssertEqual(second["id"], .int(10))
         XCTAssertEqual(second["result"]?["exit_code"], .int(0))
+    }
+
+    // MARK: ui_tree through the relay
+
+    private static let snapshot = AXSnapshot(
+        screen: .init(width: 720, height: 450, scale: 2),
+        app: .init(bundleID: "com.apple.TextEdit", name: "TextEdit"),
+        elements: [AXElementSnapshot(role: "AXWindow", title: "Untitled", position: [10, 20], size: [300, 200], focused: true,
+                                     children: [AXElementSnapshot(role: "AXButton", title: "Save", position: [20, 30], size: [40, 10])])]
+    )
+    private static let noPermission = "the Accessibility permission is not granted to devicelab-guest-session"
+
+    func testUITreeThroughTheRelay() throws {
+        try startHelper(uiTree: FixtureUITreeSource(Self.snapshot))
+        XCTAssertEqual(try capabilities(), .array(base + [.string("exec"), .string("ui_tree")]))
+        let h = try host()
+        let tree = try XCTUnwrap(try h.call("ui_tree")["result"])
+        XCTAssertEqual(tree, UITree.unified(Self.snapshot))
+        XCTAssertEqual(tree["screen"], .object(["w": .int(1440), "h": .int(900)]))
+        XCTAssertEqual(tree["app"], .string("com.apple.TextEdit"))
+        XCTAssertEqual(tree["title"], .string("Untitled"))
+
+        let capped = try h.call("ui_tree", ["max_nodes": .int(2)])["result"]
+        XCTAssertEqual(capped?["truncated"], .bool(true))
+        let bad = try h.call("ui_tree", ["max_nodes": .int(-1)])
+        XCTAssertEqual(bad["error"]?["code"], .string("bad_params"))
+        let other = try h.call("ui_tree", ["bundle_id": .string("com.example.NotRunning")])
+        XCTAssertEqual(other["error"]?["code"], .string("failed"))
+        let named = try h.call("ui_tree", ["bundle_id": .string("com.apple.TextEdit")])
+        XCTAssertEqual(named["result"]?["app"], .string("com.apple.TextEdit"))
+
+        let health = try h.call("health")["result"]
+        XCTAssertEqual(health?["ok"], .bool(true))
+        XCTAssertNil(health?["message"])
+        XCTAssertNil(health?["unavailable"])
+    }
+
+    func testWithoutAccessibilityUITreeIsNotAdvertisedAndHealthSaysWhy() throws {
+        try startHelper(uiTree: FixtureUITreeSource(Self.snapshot, unavailable: Self.noPermission))
+        XCTAssertEqual(try capabilities(), .array(base + [.string("exec")]))
+        let h = try host()
+        let reply = try h.call("ui_tree")
+        XCTAssertEqual(reply["error"]?["code"], .string("unsupported"))
+        XCTAssertEqual(reply["error"]?["message"], .string(Self.noPermission))
+        let health = try h.call("health")["result"]
+        // A fixable configuration problem: the protocol's ok false.
+        XCTAssertEqual(health?["ok"], .bool(false))
+        XCTAssertEqual(health?["session_helper"], .bool(true))
+        XCTAssertTrue(health?["message"]?.stringValue?.contains("Accessibility") ?? false)
+        XCTAssertEqual(health?["unavailable"], .object(["ui_tree": .string(Self.noPermission)]))
+        // exec is unaffected.
+        XCTAssertEqual(try h.call("exec", ["argv": .array([.string("true")])])["result"]?["exit_code"], .int(0))
+    }
+
+    func testGrantingAndRevokingAccessibilityRefreshesCapabilities() throws {
+        let source = FixtureUITreeSource(Self.snapshot, unavailable: Self.noPermission)
+        try startHelper(uiTree: source)
+        let before = try host()
+        source.reason = nil // the user switched the helper on in System Settings
+        // The helper registers again; the stale host connection is closed.
+        XCTAssertTrue(before.isClosedByPeer())
+        XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
+        var caps = try capabilities()
+        for _ in 0..<100 where caps != .array(base + [.string("exec"), .string("ui_tree")]) {
+            Thread.sleep(forTimeInterval: 0.05)
+            caps = try capabilities()
+        }
+        XCTAssertEqual(caps, .array(base + [.string("exec"), .string("ui_tree")]))
+
+        let after = try host()
+        XCTAssertNotNil(try after.call("ui_tree")["result"])
+        source.reason = Self.noPermission // revoked
+        XCTAssertTrue(after.isClosedByPeer())
+    }
+
+    func testLongExecDoesNotHoldUpUITree() throws {
+        try startHelper(uiTree: FixtureUITreeSource(Self.snapshot))
+        let h = try host()
+        let exec = JSONValue.object(["id": .int(20), "method": .string("exec"),
+                                     "params": .object(["argv": .array(["sleep", "1"].map { JSONValue.string($0) })])])
+        let tree = JSONValue.object(["id": .int(21), "method": .string("ui_tree"), "params": .object([:])])
+        h.sendRaw(String(decoding: LineFramer.frame(exec) + LineFramer.frame(tree), as: UTF8.self))
+        let first = try h.readMessage()
+        XCTAssertEqual(first["id"], .int(21), "ui_tree should be answered while exec runs")
+        XCTAssertNotNil(first["result"]?["nodes"])
+        XCTAssertEqual(try h.readMessage()["id"], .int(20))
     }
 
     // MARK: files (served by the daemon, helper or not)

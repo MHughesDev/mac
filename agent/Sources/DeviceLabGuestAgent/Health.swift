@@ -34,8 +34,13 @@ public struct AgentInfo: Sendable, Equatable {
 ///
 /// With a session-helper relay, `session_helper` says whether the helper is
 /// connected and, when it is not, `message` says which methods wait for it.
-/// `ok` stays true: the agent itself works; the relayed methods are simply
-/// not advertised until a user logs in.
+/// When the helper is connected but cannot serve a method now (`ui_tree`
+/// without the Accessibility permission), `message` says why and the extra
+/// field `unavailable` maps each such method to its reason.
+/// `ok` is then false, as the protocol's `health` says: a missing permission
+/// is a configuration problem someone can fix. A missing helper (nobody
+/// logged in) is normal at the login window, so `ok` stays true then; the
+/// methods it cannot serve are simply not advertised.
 public struct HealthCapability: Capability {
     public let name = "health"
     private let started: Date
@@ -61,6 +66,15 @@ public struct HealthCapability: Capability {
                     if !connected {
                         let names = SessionHelperProtocol.relayedMethods.joined(separator: ", ")
                         result["message"] = .string("the user session's helper is not connected (no user logged in to the GUI session); \(names) unavailable")
+                    } else {
+                        // Connected, but some methods cannot be served now
+                        // (`ui_tree` without the Accessibility permission).
+                        let reasons = relay.unavailableReasons
+                        if !reasons.isEmpty {
+                            result["message"] = .string(reasons.keys.sorted().map { "\($0) unavailable: \(reasons[$0] ?? "")" }.joined(separator: "; "))
+                            result["unavailable"] = .object(reasons.mapValues { .string($0) })
+                            result["ok"] = .bool(false)
+                        }
                     }
                 }
                 return .object(result)

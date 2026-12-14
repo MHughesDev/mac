@@ -1,0 +1,104 @@
+{
+  "app" : "com.example.Big",
+  "nodes" : [
+    {
+      "bounds" : [
+        0,
+        0,
+        1600,
+        1200
+      ],
+      "children" : [
+        "n1"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "root",
+      "name" : "",
+      "role" : "desktop",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        0,
+        0,
+        1600,
+        1200
+      ],
+      "children" : [
+        "n2",
+        "n3",
+        "n4"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n1",
+      "name" : "Big",
+      "role" : "window",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        0,
+        0,
+        200,
+        200
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n2",
+      "name" : "A",
+      "role" : "group",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        200,
+        0,
+        200,
+        200
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n3",
+      "name" : "B",
+      "role" : "group",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        400,
+        0,
+        200,
+        200
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n4",
+      "name" : "C",
+      "role" : "group",
+      "secure" : false,
+      "value" : null
+    }
+  ],
+  "root" : "root",
+  "screen" : {
+    "h" : 1200,
+    "w" : 1600
+  },
+  "title" : "Big",
+  "truncated" : true
+}

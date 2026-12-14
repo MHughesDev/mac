@@ -1,0 +1,18 @@
+{
+  "params": {"max_nodes": 5, "bundle_id": "com.example.Big"},
+  "snapshot": {
+    "screen": {"width": 800, "height": 600, "scale": 2},
+    "app": {"bundle_id": "com.example.Big", "name": "Big"},
+    "elements": [
+      {"role": "AXWindow", "title": "Big", "position": [0, 0], "size": [800, 600], "children": [
+        {"role": "AXGroup", "title": "A", "position": [0, 0], "size": [100, 100], "children": [
+          {"role": "AXButton", "title": "A1"}, {"role": "AXButton", "title": "A2"}
+        ]},
+        {"role": "AXGroup", "title": "B", "position": [100, 0], "size": [100, 100], "children": [
+          {"role": "AXButton", "title": "B1"}
+        ]},
+        {"role": "AXGroup", "title": "C", "position": [200, 0], "size": [100, 100]}
+      ]}
+    ]
+  }
+}

@@ -19,13 +19,19 @@ import Glibc
 //
 // Internal framing is the protocol's JSON-lines codec. Messages:
 //
-//   helper -> daemon  {"id":0,"method":"register","params":{"version":"…","methods":["exec",…]}}
+//   helper -> daemon  {"id":0,"method":"register","params":{"version":"…","methods":["exec",…],
+//                      "unavailable":{"ui_tree":"why not"}}}
 //   daemon -> helper  {"id":0,"result":{"ok":true}}   (or an error, then the daemon closes)
 //   daemon -> helper  {"id":n,"method":"exec","params":{…},"session":s}
 //   helper -> daemon  {"id":n,"result":{…}}  or  {"id":n,"error":{"code":…,"message":…}}
 //
 // `id`s here are the relay's own, not the host's; `session` names the host
 // connection a call came from (for logs and per-connection state later).
+// `unavailable` (optional) names relayed methods the helper could serve but
+// cannot right now, with the reason (`ui_tree` without the Accessibility
+// permission); the daemon reports it in `health` and in the `unsupported`
+// error for a call. When what it can serve changes, the helper disconnects
+// and registers again.
 // Besides the relayed protocol methods, the daemon asks the helper one
 // question of its own, `running_apps` (for `list_apps`), with `session` 0
 // or the host connection that called `list_apps`.
@@ -38,6 +44,14 @@ public protocol SessionRelay: AnyObject, Sendable {
     /// Relays one call. Throws the helper's `ProtocolError`, or `unsupported`
     /// when no helper serves `method`.
     func call(method: String, params: [String: JSONValue], session: Int, timeout: TimeInterval) throws -> JSONValue
+    /// Relayed methods the connected helper does not serve now, with the
+    /// reason it gave (for example `ui_tree` without the Accessibility
+    /// permission). Empty when no helper is connected.
+    var unavailableReasons: [String: String] { get }
+}
+
+extension SessionRelay {
+    public var unavailableReasons: [String: String] { [:] }
 }
 
 public enum SessionHelperProtocol {
@@ -47,10 +61,10 @@ public enum SessionHelperProtocol {
     public static let defaultSocketPath = "/var/run/devicelab/session.sock"
 
     /// The methods the daemon relays to the helper (DeviceLab
-    /// `guest-protocol.md`, "macOS guest internals"). MAC-7 extends it
-    /// (`ui_tree`). MAC-6 added `launch_app` and `terminate_app`; MAC-8
-    /// `open_url`, the clipboard and `set_display_size` (see `Desktop.swift`).
-    public static let relayedMethods = ["exec", "launch_app", "terminate_app"] + Desktop.allMethods
+    /// `guest-protocol.md`, "macOS guest internals"): MAC-5 `exec`, MAC-6
+    /// `launch_app` and `terminate_app`, MAC-8 `open_url`, the clipboard and
+    /// `set_display_size` (see `Desktop.swift`), MAC-7 `ui_tree`.
+    public static let relayedMethods = ["exec", "launch_app", "terminate_app"] + Desktop.allMethods + ["ui_tree"]
 
     /// The daemon's own question to the helper for `list_apps`: which apps
     /// run in the user session. Internal to the relay, never a protocol
@@ -162,6 +176,11 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
         return link.methods
     }
 
+    public var unavailableReasons: [String: String] {
+        guard let link = liveHelper() else { return [:] }
+        return link.unavailable
+    }
+
     /// Waits until a helper is (or is no longer) connected. For tests.
     @discardableResult
     public func waitForHelper(connected: Bool = true, timeout: TimeInterval) -> Bool {
@@ -235,6 +254,12 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
             return items.compactMap(\.stringValue)
         } ?? []
         link.methods = Set(offered).intersection(SessionHelperProtocol.relayedMethods + SessionHelperProtocol.internalMethods)
+        var unavailable: [String: String] = [:]
+        for (method, reason) in register["unavailable"]?.objectValue ?? [:]
+        where SessionHelperProtocol.relayedMethods.contains(method) && !link.methods.contains(method) {
+            unavailable[method] = reason.stringValue ?? "the session helper cannot serve \(method) now"
+        }
+        link.unavailable = unavailable
         let version = register["version"]?.stringValue ?? "?"
         guard connection.sendAll(LineFramer.frame(Response.result(id: 0, .object(["ok": .bool(true)])))) else {
             connection.closeConnection()
@@ -251,7 +276,8 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
         current = link
         lock.unlock()
         previous?.close()
-        log("session helper connected: uid \(uid), version \(version), methods \(link.methods.sorted().joined(separator: ","))")
+        log("session helper connected: uid \(uid), version \(version), methods \(link.methods.sorted().joined(separator: ","))"
+            + unavailable.keys.sorted().map { "; \($0) unavailable: \(unavailable[$0] ?? "")" }.joined())
         onChange?()
 
         link.readLoop()
@@ -269,6 +295,7 @@ final class HelperLink: @unchecked Sendable {
     let connection: Connection
     let uid: UInt32
     var methods: Set<String> = []
+    var unavailable: [String: String] = [:]
     private let log: LogSink
     private var framer = LineFramer()
     private let lock = NSLock()

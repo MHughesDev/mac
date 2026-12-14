@@ -1,0 +1,124 @@
+{
+  "app" : "com.example.Login",
+  "nodes" : [
+    {
+      "bounds" : [
+        0,
+        0,
+        1440,
+        900
+      ],
+      "children" : [
+        "n1"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "root",
+      "name" : "",
+      "role" : "desktop",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        520,
+        300,
+        400,
+        240
+      ],
+      "children" : [
+        "n2",
+        "n3",
+        "n4",
+        "n5"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n1",
+      "name" : "Sign in",
+      "role" : "window",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        540,
+        340,
+        360,
+        24
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n2",
+      "name" : "Email",
+      "role" : "textbox",
+      "secure" : false,
+      "value" : "person@example.com"
+    },
+    {
+      "bounds" : [
+        540,
+        380,
+        360,
+        24
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "filled" : true,
+      "focused" : true,
+      "id" : "n3",
+      "name" : "Password",
+      "role" : "textbox",
+      "secure" : true,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        540,
+        420,
+        120,
+        24
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "filled" : false,
+      "focused" : false,
+      "id" : "n4",
+      "name" : "PIN",
+      "role" : "textbox",
+      "secure" : true,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        800,
+        480,
+        100,
+        30
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n5",
+      "name" : "Sign in",
+      "role" : "button",
+      "secure" : false,
+      "value" : null
+    }
+  ],
+  "root" : "root",
+  "screen" : {
+    "h" : 900,
+    "w" : 1440
+  },
+  "title" : "Sign in"
+}
