@@ -8,15 +8,11 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - run: |
-          curl -fsSL -o w.exe https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261213.exe
-          sha256sum w.exe
-          7z x -ow w.exe >/dev/null
-          ./w/qemu-img.exe --version; ./w/qemu-system-x86_64.exe --version; ./w/qemu-system-x86_64.exe -accel help; ./w/qemu-system-x86_64.exe -netdev help | head -5
-          ls w/share | grep -i -E "edk2|i386|firmware"; ls w/share/firmware | head; ls w | grep -v -i "\.dll" | head -60
-          curl -fsSL -o q.tar.xz https://download.qemu.org/qemu-11.1.4.tar.xz
-          tar -tJf q.tar.xz | grep -E "edk2-(i386|x86_64)|/COPYING|/LICENSE$" | head
-          which 7z; bash --version | head -1
-  intel:
-    runs-on: macos-15-intel
-    steps:
-      - run: uname -m; sw_vers; brew --prefix; xcodebuild -version; sysctl -n hw.ncpu
+          for y in 2025 2026; do
+            for f in $(curl -fsSL https://qemu.weilnetz.de/w64/$y/ | grep -o 'qemu-w64-setup-[0-9]*\.exe' | sort -u); do
+              curl -fsSL -o w.exe https://qemu.weilnetz.de/w64/$y/$f || continue
+              rm -rf w; 7z x -ow w.exe VERSION >/dev/null 2>&1 || true
+              echo "PROBE $y/$f $(sha256sum w.exe | cut -c1-64) version-file=$(cat w/VERSION 2>/dev/null)"
+            done
+          done
+          rm -rf w; 7z x -ow w.exe >/dev/null; cat w/share/firmware/60-edk2-x86_64.json | head -30; ls w/share | grep -i vars

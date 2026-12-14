@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- QEMU runs the guest with Hypervisor.framework (HVF). -->
+  <key>com.apple.security.hypervisor</key>
+  <true/>
+  <!-- TCG, the fallback without HVF, generates code at run time. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- The bundled libraries are signed by us, not by Apple, and QEMU loads them. -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
