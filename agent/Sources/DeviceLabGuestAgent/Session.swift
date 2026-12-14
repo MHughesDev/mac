@@ -164,14 +164,10 @@ public final class GuestSession {
             log("hello rejected: \(error.code.rawValue): \(error.message)")
             return SessionReply(Response.error(id: request.id, error), closeAfter: error.code == .unauthorized)
         }
-        guard let proto = request.params["protocol"]?.stringValue else {
-            return reject(ProtocolError(.badParams, "hello needs a protocol string"))
-        }
+        // The token is checked first: a missing, non-string or wrong token is `unauthorized` (and the connection
+        // closes) whatever `protocol` says. Only with the right token is `protocol` looked at.
         guard let presented = request.params["token"]?.stringValue else {
-            return reject(ProtocolError(.badParams, "hello needs a token string"))
-        }
-        guard proto == GuestProtocol.identifier else {
-            return reject(ProtocolError(.unsupported, "protocol \(proto) is not supported; this agent speaks \(GuestProtocol.identifier)"))
+            return reject(ProtocolError(.unauthorized, "hello needs the device token"))
         }
         switch tokens.expectedToken() {
         case .failure(let why):
@@ -180,6 +176,12 @@ public final class GuestSession {
             guard constantTimeEquals(presented, expected) else {
                 return reject(ProtocolError(.unauthorized, "invalid token"))
             }
+        }
+        guard let proto = request.params["protocol"]?.stringValue else {
+            return reject(ProtocolError(.badParams, "hello needs a protocol string"))
+        }
+        guard proto == GuestProtocol.identifier else {
+            return reject(ProtocolError(.unsupported, "protocol \(proto) is not supported; this agent speaks \(GuestProtocol.identifier)"))
         }
         let capabilities = registry.capabilities
         lock.lock()

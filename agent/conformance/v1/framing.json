@@ -1,0 +1,277 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "framing",
+  "description": "JSON lines framing on the vsock byte stream: one message per line, empty lines ignored, any write boundaries.",
+  "vectors": [
+    {
+      "name": "two-requests-in-one-write",
+      "description": "Two lines in one write are two requests; each gets its own response, matched by id in any order.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{}}\n{\"id\":2,\"method\":\"health\",\"params\":{}}\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            },
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request-split-across-writes",
+      "description": "A line that arrives in two writes is one request, answered once its newline arrives.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "note": "no newline yet: no response",
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"hea"
+              }
+            ],
+            "newline": false
+          },
+          "expect": []
+        },
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "lth\",\"params\":{}}"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty-lines-ignored",
+      "description": "Empty lines get no response.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "note": "three empty lines: no response",
+          "send": {
+            "raw": [
+              {
+                "text": "\n\n\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": []
+        },
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "escaped-newline-in-string",
+      "description": "A newline escaped inside a JSON string does not end the line.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {
+                "note": "line one\nline two"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "utf8-text",
+      "description": "Messages are UTF-8; non-ASCII text in a string is read as such.",
+      "spec": "#messages",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {
+                "note": "héllo ✓ 日本"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "connection-survives-unreadable-line",
+      "description": "After an unreadable line is answered (id null), the connection keeps serving.",
+      "spec": "#messages",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "this is not json"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pipelined-requests-matched-by-id",
+      "description": "Requests sent without waiting are all answered; the host matches them by id, in any order.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":10,\"method\":\"health\",\"params\":{}}\n{\"id\":11,\"method\":\"frobnicate\",\"params\":{}}\n{\"id\":12,\"method\":\"health\",\"params\":{}}\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 10,
+                "result": {
+                  "ok": true
+                }
+              }
+            },
+            {
+              "response": {
+                "id": 11,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "response": {
+                "id": 12,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

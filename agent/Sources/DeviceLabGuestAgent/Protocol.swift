@@ -66,12 +66,15 @@ public struct Request: Equatable, Sendable {
         guard let id = obj["id"]?.intValue else {
             return .failure(RequestError(id: nil, error: ProtocolError(.badParams, "request needs an integer id")))
         }
-        guard let method = obj["method"]?.stringValue, !method.isEmpty else {
-            return .failure(RequestError(id: id, error: ProtocolError(.badParams, "request needs a method string")))
+        // The envelope checks run in the protocol's order: a method that is missing or not a string is
+        // `unknown_method` (an empty name is a string, and reaches the lookup); then `params`, which when present
+        // must be an object (`null` is not one).
+        guard let method = obj["method"]?.stringValue else {
+            return .failure(RequestError(id: id, error: ProtocolError(.unknownMethod, "request needs a method string")))
         }
         var params: [String: JSONValue] = [:]
         switch obj["params"] {
-        case nil, .some(.null):
+        case nil:
             break
         case .some(.object(let p)):
             params = p
