@@ -1,0 +1,2134 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "controls-additions",
+  "description": "Revision 1.1's additions: open_url, set_location_route, set_orientation, set_appearance's increased_contrast, set_location's advisory fields and the shake button. Each vector is gated on its capability (or the model's buttons), so an emulator without it skips.",
+  "vectors": [
+    {
+      "name": "open-url-accepted",
+      "description": "open_url with an absolute https URL on a running device answers {}.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "open_url",
+              "params": {
+                "url": "https://example.com/",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-no-scheme",
+      "description": "open_url with a url that is not absolute (no scheme) gets bad_params, before the device is looked at.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": "example.com/path",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-path-only",
+      "description": "open_url with a path and no scheme gets bad_params.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": "/just/a/path",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-empty",
+      "description": "open_url with an empty url gets bad_params.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": "",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-not-a-string",
+      "description": "open_url with a url that is not a string gets bad_params.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": 5,
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-on-stopped-device",
+      "description": "open_url on a stopped device gets invalid_state.",
+      "spec": "#open_url",
+      "requires": {
+        "capabilities": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "open_url",
+              "params": {
+                "url": "https://example.com/",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open-url-unsupported",
+      "description": "open_url on an emulator that does not list it answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "open_url"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "open_url",
+              "params": {
+                "url": "https://example.com/",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-accepted",
+      "description": "set_location_route with 3 points and a speed on a running device answers {}, for every speed.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "run",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "cycle",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 6,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "drive",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 6,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 7,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "freeway",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 7,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-two-points",
+      "description": "set_location_route with exactly 2 points (the least) answers {}.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 0,
+                    "lon": 0
+                  },
+                  {
+                    "lat": 0,
+                    "lon": 1
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-one-point",
+      "description": "set_location_route with 1 point gets bad_params, before the device is looked at.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 1,
+                    "lon": 2
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-no-points",
+      "description": "set_location_route with no points gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [],
+                "speed": "walk",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-unknown-speed",
+      "description": "set_location_route with a speed that is not one of the five gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "teleport",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-speed-missing",
+      "description": "set_location_route without a speed gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-latitude-out-of-range",
+      "description": "set_location_route with a point whose lat is over 90 gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 0,
+                    "lon": 0
+                  },
+                  {
+                    "lat": 91,
+                    "lon": 0
+                  }
+                ],
+                "speed": "drive",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-longitude-out-of-range",
+      "description": "set_location_route with a point whose lon is over 180 gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 0,
+                    "lon": 0
+                  },
+                  {
+                    "lat": 0,
+                    "lon": 181
+                  }
+                ],
+                "speed": "drive",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-point-without-lon",
+      "description": "set_location_route with a point that has no lon gets bad_params.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 0,
+                    "lon": 0
+                  },
+                  {
+                    "lat": 1
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-on-stopped-device",
+      "description": "set_location_route on a stopped device gets invalid_state.",
+      "spec": "#set_location_route",
+      "requires": {
+        "capabilities": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-route-unsupported",
+      "description": "set_location_route on an emulator that does not list it answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "set_location_route"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_location_route",
+              "params": {
+                "points": [
+                  {
+                    "lat": 51.5,
+                    "lon": -0.12
+                  },
+                  {
+                    "lat": 51.51,
+                    "lon": -0.13
+                  },
+                  {
+                    "lat": 51.52,
+                    "lon": -0.14
+                  }
+                ],
+                "speed": "walk",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-orientation-accepted-or-unsupported",
+      "description": "set_orientation with each of the four orientations on a running device answers {}, or unsupported where the device's runtime cannot turn (the one answer the page allows besides success).",
+      "spec": "#set_orientation",
+      "requires": {
+        "capabilities": [
+          "set_orientation"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "landscape_left",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "$any_of": [
+                  {
+                    "id": 3,
+                    "result": {
+                      "$eq": {}
+                    }
+                  },
+                  {
+                    "id": 3,
+                    "error": {
+                      "code": "unsupported",
+                      "message": {
+                        "$type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "landscape_right",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "$any_of": [
+                  {
+                    "id": 4,
+                    "result": {
+                      "$eq": {}
+                    }
+                  },
+                  {
+                    "id": 4,
+                    "error": {
+                      "code": "unsupported",
+                      "message": {
+                        "$type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "portrait_upside_down",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "$any_of": [
+                  {
+                    "id": 5,
+                    "result": {
+                      "$eq": {}
+                    }
+                  },
+                  {
+                    "id": 5,
+                    "error": {
+                      "code": "unsupported",
+                      "message": {
+                        "$type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 6,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "portrait",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "$any_of": [
+                  {
+                    "id": 6,
+                    "result": {
+                      "$eq": {}
+                    }
+                  },
+                  {
+                    "id": 6,
+                    "error": {
+                      "code": "unsupported",
+                      "message": {
+                        "$type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-orientation-unknown",
+      "description": "set_orientation with an orientation that is not one of the four gets bad_params, before the device is looked at.",
+      "spec": "#set_orientation",
+      "requires": {
+        "capabilities": [
+          "set_orientation"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "sideways",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-orientation-missing",
+      "description": "set_orientation without an orientation gets bad_params.",
+      "spec": "#set_orientation",
+      "requires": {
+        "capabilities": [
+          "set_orientation"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_orientation",
+              "params": {
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-orientation-on-stopped-device",
+      "description": "set_orientation on a stopped device gets invalid_state.",
+      "spec": "#set_orientation",
+      "requires": {
+        "capabilities": [
+          "set_orientation"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "portrait",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "stopped"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-orientation-unsupported",
+      "description": "set_orientation on an emulator that does not list it answers unsupported.",
+      "spec": "#capabilities",
+      "requires": {
+        "capabilities_absent": [
+          "set_orientation"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_orientation",
+              "params": {
+                "orientation": "portrait",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-appearance-increased-contrast",
+      "description": "set_appearance with increased_contrast true, then false, answers {}.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_appearance",
+          "increased_contrast"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_appearance",
+              "params": {
+                "appearance": "dark",
+                "increased_contrast": true,
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "set_appearance",
+              "params": {
+                "appearance": "light",
+                "increased_contrast": false,
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-appearance-increased-contrast-not-boolean",
+      "description": "set_appearance with an increased_contrast that is not a boolean gets bad_params, before the device is looked at.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_appearance",
+          "increased_contrast"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "set_appearance",
+              "params": {
+                "appearance": "dark",
+                "increased_contrast": "yes",
+                "device": "{{missing_device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set-location-altitude-accuracy-accepted",
+      "description": "set_location with altitude and accuracy answers {} whether or not the emulator uses them: they are advisory.",
+      "spec": "#extended-controls",
+      "requires": {
+        "capabilities": [
+          "set_location"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "set_location",
+              "params": {
+                "latitude": 51.5072,
+                "longitude": -0.1276,
+                "altitude": 35.5,
+                "accuracy": 12,
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "set_location",
+              "params": {
+                "latitude": 0,
+                "longitude": 0,
+                "altitude": -20,
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "input-button-shake",
+      "description": "input_button shake, on a model that lists it among its buttons, answers {}.",
+      "spec": "#input",
+      "requires": {
+        "capabilities": [
+          "input_button"
+        ],
+        "variables": [
+          "shake_button"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "input_button",
+              "params": {
+                "name": "{{shake_button}}",
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
