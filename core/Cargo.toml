@@ -16,9 +16,11 @@ thiserror.workspace = true
 directories.workspace = true
 uuid.workspace = true
 des.workspace = true
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 flate2.workspace = true
 
 [dev-dependencies]
+jpeg-encoder = "0.6.1"
 tempfile.workspace = true
 
 # The lifecycle against a fake QEMU. The test binary is also the fake: copied as `qemu-system-x86_64` and
@@ -26,4 +28,11 @@ tempfile.workspace = true
 [[test]]
 name = "qemu_fake"
 path = "tests/qemu_fake/main.rs"
+harness = false
+
+# The Virtualization backend's lifecycle against a fake `vz-helper`. As above, the test binary is its own fake:
+# copied as `vz-helper`, it acts as the helper (`tests/vz_fake/fake_helper.rs`).
+[[test]]
+name = "vz_fake"
+path = "tests/vz_fake/main.rs"
 harness = false

@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use macos_emulator_core::rfb::RfbClient;
@@ -191,6 +192,8 @@ pub struct Dev {
     pub id: String,
     pub st: Mutex<DevState>,
     pub cv: Condvar,
+    /// A check of whether the person has finished the device's setup is running or cooling down.
+    pub probing: AtomicBool,
 }
 
 impl Dev {

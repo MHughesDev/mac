@@ -1,12 +1,14 @@
 //! Backends: what actually runs a device's VM.
 //!
-//! Two are planned (ADR-0030):
+//! Two (ADR-0030):
 //!
 //! - [`qemu`]: x86_64 macOS under QEMU, on Windows (WHPX), Linux (KVM) and Intel Macs (HVF), falling back to TCG.
 //!   Built in MAC-E2; OpenCore and getting macOS are MAC-E3.
-//! - [`vz`]: ARM macOS on Apple's Virtualization framework, on Apple-silicon Macs, porting DeviceLab's parked
-//!   `apple_vz` helper. MAC-E7; a stub until then: every operation returns
-//!   [`Error::NotImplemented`](crate::Error::NotImplemented).
+//! - [`vz`]: ARM macOS on Apple's Virtualization framework, on Apple-silicon Macs, through the `vz-helper` Swift
+//!   process (a port of DeviceLab's parked `apple_vz` helper). MAC-E7.
+//!
+//! The screen differs: QEMU serves RFB ([`RuntimeInfo::vnc`]); the Virtualization framework has none, so its screen is
+//! a stream of pictures ([`Backend::frames`]) and its input goes through [`Backend::send_input`].
 
 use std::fmt;
 use std::path::Path;
@@ -15,9 +17,65 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::Device;
 use crate::error::Result;
+pub use crate::frames::{Frame, FramesEndpoint, Subscription};
 
 pub mod qemu;
 pub mod vz;
+
+/// How a backend reports the progress of a long step (installing macOS): `(stage, fraction)`, the fraction `None`
+/// when unknown.
+pub type Progress<'a> = &'a dyn Fn(&str, Option<f64>);
+
+/// What a pointer does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerAction {
+    Move,
+    Down,
+    Up,
+    Click,
+    DoubleClick,
+    Scroll,
+}
+
+/// A pointer button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// How a key is pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyPress {
+    /// Down then up.
+    Press,
+    Down,
+    Up,
+}
+
+/// One input event for a backend that has no remote-framebuffer connection of its own ([`Backend::send_input`]).
+/// Points are pixels of the device's screen, origin top left. Keys are X11 keysyms (what the RFB path uses too:
+/// a character's code for Latin-1, `0xff..` for the named keys), modifiers likewise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputEvent {
+    Pointer {
+        action: PointerAction,
+        x: u32,
+        y: u32,
+        button: PointerButton,
+        /// Wheel notches (`Scroll` only); positive is down and right.
+        dx: i64,
+        dy: i64,
+        modifiers: Vec<u32>,
+    },
+    Key {
+        keysym: u32,
+        press: KeyPress,
+        modifiers: Vec<u32>,
+    },
+    Text(String),
+}
 
 /// What a running device actually got, as the backend reports it (ADR-0030: DeviceLab decides the resources, the
 /// emulator applies them and reports what it got).
@@ -102,6 +160,9 @@ pub struct HostCheck {
     pub accelerator: Option<String>,
     /// Why the backend cannot run devices (QEMU or the firmware is missing), or `None` when it can.
     pub problem: Option<String>,
+    /// Whether a running device can be snapshotted and restored with its memory, when the backend knows. `None`:
+    /// the caller applies its own rule (QEMU's: not under WHPX).
+    pub live_snapshots: Option<bool>,
 }
 
 /// How a VM's process ended when nobody asked it to.
@@ -294,6 +355,39 @@ pub trait Backend: Send + Sync {
     }
     /// Removes what [`create`](Self::create) made; the store removes `dir` itself afterwards.
     fn delete(&self, device: &Device, dir: &Path) -> Result<()>;
+
+    /// Installs the operating system on a device `create` made, reporting progress (the Virtualization framework:
+    /// macOS from an IPSW restore image, which takes many minutes). The default has nothing to install.
+    fn install(&self, _device: &Device, _dir: &Path, _progress: Progress<'_>) -> Result<()> {
+        Ok(())
+    }
+    /// The device's picture-stream screen, when it has one instead of an RFB server: a loopback WebSocket with its
+    /// own token ([`FramesEndpoint`]). `None` for a device that is not running or has no such screen.
+    fn frames(&self, _device: &Device, _dir: &Path) -> Result<Option<FramesEndpoint>> {
+        Ok(None)
+    }
+    /// An in-process viewer of the same pictures [`frames`](Self::frames) serves: the window's seam (MAC-E5).
+    fn subscribe_frames(&self, _device: &Device) -> Option<Subscription> {
+        None
+    }
+    /// The screen's size now, for a device with a picture-stream screen.
+    fn screen_size(&self, _device: &Device) -> Option<(u32, u32)> {
+        None
+    }
+    /// Delivers one input event to a device whose backend takes input itself (no RFB).
+    fn send_input(&self, _device: &Device, _dir: &Path, _event: &InputEvent) -> Result<()> {
+        not_implemented(self.kind(), "send_input")
+    }
+    /// Resizes a running device's screen to (at most) `width` x `height` and says what it became.
+    fn set_display_live(
+        &self,
+        _device: &Device,
+        _dir: &Path,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(u32, u32)> {
+        not_implemented(self.kind(), "set_display_live")
+    }
 }
 
 /// The body of every stub operation.
@@ -307,7 +401,6 @@ pub(crate) fn not_implemented<T>(kind: BackendKind, operation: &'static str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::DeviceSpec;
 
     #[test]
     fn exactly_one_backend_is_available_on_any_host() {
@@ -318,41 +411,6 @@ mod tests {
             BackendKind::Vz => BackendKind::Qemu,
         };
         assert!(other.unavailable_reason().is_some());
-    }
-
-    #[test]
-    fn the_vz_stub_says_not_implemented() {
-        let dir = Path::new("unused");
-        let kind = BackendKind::Vz;
-        let backend = kind.instantiate();
-        assert_eq!(backend.kind(), kind);
-        let device = Device::new(DeviceSpec::new("stub", kind), kind);
-        let results = [
-            ("create", backend.create(&device, dir)),
-            ("start", backend.start(&device, dir)),
-            ("stop", backend.stop(&device, dir)),
-            ("reset", backend.reset(&device, dir, false)),
-            ("snapshot", backend.snapshot(&device, dir, "s1")),
-            (
-                "restore_snapshot",
-                backend.restore_snapshot(&device, dir, "s1"),
-            ),
-            (
-                "delete_snapshot",
-                backend.delete_snapshot(&device, dir, "s1"),
-            ),
-            ("snapshots", backend.snapshots(&device, dir).map(|_| ())),
-            ("delete", backend.delete(&device, dir)),
-        ];
-        for (op, result) in results {
-            let err = result.unwrap_err();
-            assert!(err.is_not_implemented(), "{kind} {op}: {err}");
-            assert_eq!(
-                err.to_string(),
-                format!("the {kind} backend does not implement {op} yet")
-            );
-        }
-        assert_eq!(backend.runtime(&device, dir).unwrap(), None);
     }
 
     #[test]

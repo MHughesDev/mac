@@ -10,13 +10,16 @@
 //!
 //! - The `qemu` backend (MAC-E2) runs the VM: machine definition, acceleration, disks, lifecycle, snapshots and
 //!   resource limits. OpenCore and getting macOS are MAC-E3.
-//! - The `vz` backend, Apple's Virtualization framework on Apple silicon, is a stub until MAC-E7.
+//! - The `vz` backend (MAC-E7), Apple's Virtualization framework on Apple silicon, drives the `vz-helper` Swift
+//!   process: install from an IPSW, a picture-stream screen ([`frames`]), input, the guest agent's vsock, and
+//!   snapshots.
 
 pub mod backend;
 pub mod device;
 pub mod display;
 pub mod emulator;
 pub mod error;
+pub mod frames;
 pub mod rfb;
 pub mod spec;
 pub mod state;

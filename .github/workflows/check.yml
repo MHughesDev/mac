@@ -112,11 +112,12 @@ jobs:
         env:
           MACOS_EMULATOR_REAL_QEMU: "1"
   rust-check:
-    # The whole workspace, window included, compiles on Windows and macOS too.
+    # The whole workspace, window included, compiles on Windows and macOS too. macOS runs on an Intel runner:
+    # Apple-silicon runner capacity is scarce, and `cargo check` compiles the same macOS code either way.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -144,3 +145,28 @@ jobs:
       - run: agent/scripts/fetch-conformance.sh --verify
       - run: swift build --package-path agent
       - run: swift test --package-path agent
+  vz-helper:
+    # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS. It runs on an
+    # Intel runner because Apple-silicon runner capacity is scarce; the Virtualization headers exist there, so the
+    # arm64 cross build compiles the real code (the helper is Apple-silicon only: its Mac platform classes are
+    # arm64-only). A hosted runner cannot boot a VM.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - name: Build for arm64 (what ships), cross-compiled
+        run: swift build -c release --arch arm64 --package-path vz-helper
+      - name: Sign the arm64 build with the virtualization entitlement (ad hoc)
+        run: |
+          bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
+          codesign --force -s - --entitlements vz-helper/vz-helper.entitlements "$bin"
+          codesign -d --entitlements - "$bin"
+      - name: The binary is arm64 only
+        run: |
+          bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
+          test "$(lipo -archs "$bin")" = "arm64"
+      # Not run here: an arm64 binary cannot execute on an Intel runner. `vz-helper probe` and the VM paths need an
+      # Apple-silicon Mac (hardware verification, by hand).
