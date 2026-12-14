@@ -14,7 +14,7 @@
 //!   with non-ASCII characters never reaches QEMU's command line. Option values double their commas (QEMU's
 //!   escaping).
 //! - **Every writable drive is qcow2** (the disk, the firmware variables, the installer and the provisioning disk;
-//!   the OpenCore disk is qcow2 and read-only), because `savevm` needs every writable drive to support snapshots.
+//!   the OpenCore disk is qcow2; it is not read-only because QEMU's ide-hd refuses a read-only drive, and a qcow2 drive is snapshot-safe), because `savevm` needs every writable drive to support snapshots.
 //!   The disk comes first, so `savevm` stores the memory state in it.
 //! - **The OSK key is on the command line** (`isa-applesmc,osk=`), the only way QEMU takes it, and nowhere else:
 //!   [`MachineConfig`] holds it as a [`Secret`], whose `Debug` is redacted, and nothing logs the arguments.
@@ -38,7 +38,7 @@
 //!
 //! | SATA port | Drive | Boot order |
 //! | --- | --- | --- |
-//! | `sata.0` | `opencore.qcow2`, read-only | 1: UEFI boots OpenCore, which starts macOS |
+//! | `sata.0` | `opencore.qcow2` (qcow2; ide-hd cannot take a read-only node) | 1: UEFI boots OpenCore, which starts macOS |
 //! | `sata.1` | `disk.qcow2`, the system disk | 2 |
 //! | `sata.2` | `installer.qcow2`, the recovery installer, only until setup is done | 3 |
 //! | `sata.3` | `provision.qcow2`, the guest agent and token, only until setup is done | none |
@@ -61,7 +61,7 @@ pub const VNC_DISPLAY_MAX: u16 = 99;
 pub const DISK_FILE: &str = "disk.qcow2";
 /// The device's UEFI variables, in its directory.
 pub const VARS_FILE: &str = "efi-vars.qcow2";
-/// The device's OpenCore disk, in its directory (read-only to the guest).
+/// The device's OpenCore disk, in its directory (OpenCore may write its own NVRAM there).
 pub const OPENCORE_FILE: &str = "opencore.qcow2";
 /// The recovery installer, an overlay on the downloaded image. Removed when setup is done.
 pub const INSTALLER_FILE: &str = "installer.qcow2";
@@ -195,7 +195,7 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
     ]);
     push(&[
         "-drive",
-        &format!("id=oc0,if=none,format=qcow2,file={OPENCORE_FILE},readonly=on"),
+        &format!("id=oc0,if=none,format=qcow2,file={OPENCORE_FILE}"),
     ]);
     push(&["-drive", &code]);
     push(&[
@@ -393,9 +393,7 @@ mod tests {
         let args = build_args(&c);
         let drives = after(&args, "-drive");
         assert_eq!(drives.len(), 4, "{drives:?}");
-        assert!(drives
-            .iter()
-            .any(|d| d.contains("file=opencore.qcow2,readonly=on")));
+        assert!(drives.iter().any(|d| d.contains("file=opencore.qcow2")));
         assert!(!args.join(" ").contains("installer.qcow2"));
         assert!(!args.join(" ").contains("provision.qcow2"));
         c.installer = true;

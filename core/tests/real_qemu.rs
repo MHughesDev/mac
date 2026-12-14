@@ -1,16 +1,20 @@
-//! The QEMU backend against real QEMU: boots the UEFI firmware (no macOS: that is MAC-E3), logs in to the VNC
+//! The QEMU backend against real QEMU: boots the UEFI firmware (no macOS) with the real OpenCore disk, logs in to the VNC
 //! screen with the device's password and reads a framebuffer the firmware drew at the spec's resolution, then takes, restores and deletes
 //! a snapshot of the running VM and stops it.
 //!
 //! Needs `qemu-system-x86_64`, `qemu-img` and OVMF; skipped unless `MACOS_EMULATOR_REAL_QEMU=1`. CI's `qemu` job
 //! runs it on Ubuntu, with KVM when the runner exposes it and TCG otherwise.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use macos_emulator_core::backend::qemu::config::QemuConfig;
 use macos_emulator_core::backend::qemu::QemuBackend;
+use macos_emulator_core::macos::osk::MemoryOskStore;
+use macos_emulator_core::macos::secret::Secret;
+use macos_emulator_core::macos::ProvisionConfig;
 use macos_emulator_core::rfb::RfbClient;
-use macos_emulator_core::{BackendKind, DeviceSpec, DeviceState, DeviceStore, Emulator};
+use macos_emulator_core::{BackendKind, DeviceSpec, DeviceState, DeviceStore, Emulator, ImageRef};
 
 #[test]
 fn boots_the_firmware_and_shows_a_screen() {
@@ -24,11 +28,28 @@ fn boots_the_firmware_and_shows_a_screen() {
         // The firmware ignores the ACPI power button: the stop goes on to quit quickly.
         powerdown_timeout: Duration::from_secs(5),
         start_timeout: Duration::from_secs(60),
+        provision: ProvisionConfig {
+            // A key-shaped string that is not the real key, in memory: no keychain on a CI runner.
+            osk: Arc::new(MemoryOskStore::with(Secret::new(
+                "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+            ))),
+            ..ProvisionConfig::from_env()
+        },
         ..QemuConfig::from_env()
     };
     let emu = Emulator::new(store, Box::new(QemuBackend::with_config(config)));
 
+    // An empty disk image the person "brought": no macOS download, and setup is done. The pinned OpenCore is real.
+    let base = tmp.path().join("base.qcow2");
+    let made = std::process::Command::new("qemu-img")
+        .args(["create", "-f", "qcow2"])
+        .arg(&base)
+        .arg("1G")
+        .output()
+        .expect("qemu-img runs");
+    assert!(made.status.success(), "qemu-img create failed");
     let mut spec = DeviceSpec::new("CI", BackendKind::Qemu);
+    spec.image = ImageRef::Disk { path: base };
     spec.cpus = 2;
     spec.memory_mib = 2048;
     spec.disk_gib = 32;
