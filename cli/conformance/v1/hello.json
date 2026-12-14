@@ -1,0 +1,261 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "hello",
+  "description": "Discovery: hello's result, the capability rules, list.",
+  "vectors": [
+    {
+      "name": "hello-result-shape",
+      "description": "hello answers the protocol, the emulator, the host, capabilities, screens, images, models and limits in the shape the spec gives.",
+      "spec": "#hello",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-emu/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "$schema": "schemas/hello.schema.json"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hello-has-something-to-make",
+      "description": "hello lists at least one image and one model.",
+      "spec": "#hello",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-emu/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "images": {
+                    "$len": {
+                      "min": 1
+                    }
+                  },
+                  "models": {
+                    "$len": {
+                      "min": 1
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-capabilities-all-or-none",
+      "description": "The four snapshot methods are listed together or not at all.",
+      "spec": "#capabilities",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-emu/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "capabilities": {
+                    "$any_of": [
+                      {
+                        "$contains": [
+                          "snapshot_save",
+                          "snapshot_restore",
+                          "snapshot_list",
+                          "snapshot_delete"
+                        ]
+                      },
+                      {
+                        "$not_contains": [
+                          "snapshot_save",
+                          "snapshot_restore",
+                          "snapshot_list",
+                          "snapshot_delete"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-live-only-with-the-four",
+      "description": "snapshot_live is listed only together with the four snapshot methods.",
+      "spec": "#capabilities",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-emu/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "capabilities": {
+                    "$any_of": [
+                      {
+                        "$not_contains": [
+                          "snapshot_live"
+                        ]
+                      },
+                      {
+                        "$contains": [
+                          "snapshot_save",
+                          "snapshot_restore",
+                          "snapshot_list",
+                          "snapshot_delete"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "frames-screen-has-input",
+      "description": "An emulator that serves frames screens lists input_key, input_text, and input_pointer or input_touch.",
+      "spec": "#capabilities",
+      "preamble": "none",
+      "requires": {
+        "screens": [
+          "frames"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-emu/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$contains": [
+                          "input_key",
+                          "input_text"
+                        ]
+                      },
+                      {
+                        "$any_of": [
+                          {
+                            "$contains": [
+                              "input_pointer"
+                            ]
+                          },
+                          {
+                            "$contains": [
+                              "input_touch"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list-before-any-device",
+      "description": "list answers with an array of device records.",
+      "spec": "#list",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "devices": {
+                    "$each": {
+                      "$schema": "schemas/device.schema.json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

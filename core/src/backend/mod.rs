@@ -50,6 +50,10 @@ pub struct RuntimeInfo {
     pub applied: Applied,
     /// The screen.
     pub vnc: Option<VncEndpoint>,
+    /// The loopback TCP port of the guest channel (the host end of a virtio-serial port in the guest, which the
+    /// guest agent speaks on), when the device has one.
+    #[serde(default)]
+    pub guest_channel: Option<u16>,
     /// The VM's process id, when there is one.
     pub pid: Option<u32>,
     /// Anything the person should know about this run: values that were clamped, host settings the guest needs.
@@ -66,6 +70,49 @@ pub struct SnapshotInfo {
     pub created_at: u64,
     /// Whether it holds the running VM's memory (taken while running) or only the disks (taken while stopped).
     pub includes_memory: bool,
+}
+
+/// How to stop a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StopOptions {
+    /// Power off at once instead of asking the guest to shut down.
+    pub force: bool,
+    /// With `force` false: how long the guest has to shut down before the backend powers it off anyway
+    /// (`None`: the backend's own default).
+    pub timeout: Option<std::time::Duration>,
+}
+
+impl StopOptions {
+    /// Ask the guest to shut down, waiting the backend's default time.
+    pub const GRACEFUL: StopOptions = StopOptions {
+        force: false,
+        timeout: None,
+    };
+    /// Power off at once.
+    pub const FORCE: StopOptions = StopOptions {
+        force: true,
+        timeout: None,
+    };
+}
+
+/// Whether the backend can run devices on this host, and with what.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostCheck {
+    /// The accelerator the backend will use (`kvm`, `whpx`, `hvf`, `tcg`), when it is known.
+    pub accelerator: Option<String>,
+    /// Why the backend cannot run devices (QEMU or the firmware is missing), or `None` when it can.
+    pub problem: Option<String>,
+}
+
+/// How a VM's process ended when nobody asked it to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VmExit {
+    /// The guest shut itself down (the process exited with status 0).
+    Clean,
+    /// The process died; the text says how (an exit status, a signal).
+    Crashed(String),
+    /// The VM is gone and the backend does not know how it ended (it belonged to an earlier run).
+    Unknown,
 }
 
 /// Which backend a device runs on.
@@ -144,6 +191,25 @@ pub trait Backend: Send + Sync {
     fn start(&self, device: &Device, dir: &Path) -> Result<()>;
     /// Shuts the VM down (gracefully first, then forcibly).
     fn stop(&self, device: &Device, dir: &Path) -> Result<()>;
+    /// Shuts the VM down as asked: at once when `opts.force`, else gracefully for at most `opts.timeout`.
+    fn stop_with(&self, device: &Device, dir: &Path, opts: StopOptions) -> Result<()> {
+        let _ = opts;
+        self.stop(device, dir)
+    }
+    /// Whether this backend can run devices on this host (its programs and firmware are there), and its
+    /// accelerator.
+    fn check(&self) -> HostCheck {
+        HostCheck::default()
+    }
+    /// How the device's VM ended on its own, when it is gone and this backend saw it go (once: the answer is taken).
+    fn take_exit(&self, _device: &Device) -> Option<VmExit> {
+        None
+    }
+    /// Whether a running device works: `None` when it does, else what is wrong with it (QEMU's monitor does not
+    /// answer, say).
+    fn health(&self, _device: &Device, _dir: &Path) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// Returns the device to its clean state. `running`: whether the VM is to be running afterwards (the device
     /// was running before the reset); otherwise it ends shut down.
     fn reset(&self, device: &Device, dir: &Path, running: bool) -> Result<()>;

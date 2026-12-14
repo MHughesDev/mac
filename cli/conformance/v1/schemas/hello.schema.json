@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MHughesDev/device_lab/docs/api/emulator-protocol-conformance/v1/schemas/hello.schema.json",
+  "title": "devicelab-emu/1 hello result",
+  "description": "The shape of hello's result (docs/api/emulator-protocol.md, hello). Extra fields are allowed everywhere.",
+  "type": "object",
+  "required": [
+    "protocol",
+    "emulator",
+    "host",
+    "capabilities",
+    "screens",
+    "images",
+    "models",
+    "limits"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "devicelab-emu/1"
+    },
+    "emulator": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "backend"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "macos-emulator",
+            "ios-emulator"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "enum": [
+            "qemu",
+            "vz",
+            "coresimulator"
+          ]
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": [
+        "os",
+        "arch"
+      ],
+      "properties": {
+        "os": {
+          "enum": [
+            "windows",
+            "linux",
+            "macos"
+          ]
+        },
+        "arch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "accelerator": {
+          "enum": [
+            "whpx",
+            "kvm",
+            "hvf",
+            "tcg",
+            null
+          ]
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "screens": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "rfb",
+          "frames"
+        ]
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/image"
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "cpus",
+        "memory_mb",
+        "disk_gb",
+        "display"
+      ],
+      "properties": {
+        "cpus": {
+          "$ref": "#/$defs/range"
+        },
+        "memory_mb": {
+          "$ref": "#/$defs/range"
+        },
+        "disk_gb": {
+          "$ref": "#/$defs/range"
+        },
+        "display": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "width",
+                "height",
+                "scales"
+              ],
+              "properties": {
+                "width": {
+                  "$ref": "#/$defs/bounds"
+                },
+                "height": {
+                  "$ref": "#/$defs/bounds"
+                },
+                "scales": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "enum": [
+                      1,
+                      2,
+                      3
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "bounds": {
+      "type": "object",
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "range": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "min",
+            "max",
+            "default"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "default": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "image": {
+      "type": "object",
+      "required": [
+        "id",
+        "os",
+        "arch",
+        "setup"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "os": {
+          "type": "object",
+          "required": [
+            "family",
+            "name",
+            "version"
+          ],
+          "properties": {
+            "family": {
+              "enum": [
+                "macos",
+                "ios"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "arch": {
+          "enum": [
+            "x86_64",
+            "arm64"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "setup": {
+          "enum": [
+            "automatic",
+            "interactive"
+          ]
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "display",
+        "fixed_display",
+        "buttons"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "desktop",
+            "phone",
+            "tablet"
+          ]
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "display": {
+          "type": "object",
+          "required": [
+            "width",
+            "height",
+            "scale"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "scale": {
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          }
+        },
+        "fixed_display": {
+          "type": "boolean"
+        },
+        "buttons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "home",
+              "power",
+              "volume_up",
+              "volume_down",
+              "shake",
+              "siri"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

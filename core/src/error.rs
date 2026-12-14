@@ -35,6 +35,9 @@ pub enum Error {
     /// The action does not fit the device's state.
     #[error("cannot {event} a device that is {state}")]
     InvalidTransition { state: DeviceState, event: Event },
+    /// A device with this id is already in the store.
+    #[error("a device with id {0} already exists")]
+    AlreadyExists(String),
     /// No device with this id in the store.
     #[error("no device with id {0}")]
     NotFound(String),
