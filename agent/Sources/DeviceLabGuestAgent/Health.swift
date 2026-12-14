@@ -60,7 +60,7 @@ public struct HealthCapability: Capability {
                     result["session_helper"] = .bool(connected)
                     if !connected {
                         let names = SessionHelperProtocol.relayedMethods.joined(separator: ", ")
-                        result["message"] = .string("session helper not connected (no user logged in to the GUI session); \(names) unavailable")
+                        result["message"] = .string("the user session's helper is not connected (no user logged in to the GUI session); \(names) unavailable")
                     }
                 }
                 return .object(result)

@@ -8,6 +8,8 @@ import Glibc
 #endif
 
 private let token = "relay-token-0123456789"
+/// What the daemon serves itself, helper or not.
+private let base: [JSONValue] = ["health", "pull_file", "push_file"].map { JSONValue.string($0) }
 
 /// Which uid the hub accepts as "the console user"; tests flip it.
 private final class AllowedUID: @unchecked Sendable {
@@ -46,6 +48,7 @@ final class RelayTests: XCTestCase {
         let server = AgentServer(listener: try SocketListener.unix(path: agentPath),
                                  registry: AgentServer.defaultRegistry(relay: hub),
                                  tokens: StaticTokenSource(token))
+        hub.onChange = { [server] in server.capabilitiesChanged() }
         server.start()
         self.server = server
     }
@@ -81,14 +84,12 @@ final class RelayTests: XCTestCase {
 
     // MARK: presence and absence
 
-    func testWithoutHelperOnlyHealthIsAdvertisedAndRelayedMethodsAreUnsupported() throws {
-        XCTAssertEqual(try capabilities(), .array([.string("health")]))
+    func testWithoutHelperExecIsNotAdvertisedAndUnsupported() throws {
+        XCTAssertEqual(try capabilities(), .array(base))
         let h = try host()
-        for method in ["exec", "push_file", "pull_file"] {
-            let reply = try h.call(method, ["argv": .array([.string("true")])])
-            XCTAssertEqual(reply["error"]?["code"], .string("unsupported"), method)
-            XCTAssertTrue(reply["error"]?["message"]?.stringValue?.contains("session helper") ?? false)
-        }
+        let reply = try h.call("exec", ["argv": .array([.string("true")])])
+        XCTAssertEqual(reply["error"]?["code"], .string("unsupported"))
+        XCTAssertTrue(reply["error"]?["message"]?.stringValue?.contains("not connected") ?? false)
         let health = try h.call("health")["result"]
         XCTAssertEqual(health?["ok"], .bool(true))
         XCTAssertEqual(health?["session_helper"], .bool(false))
@@ -97,14 +98,38 @@ final class RelayTests: XCTestCase {
 
     func testHelperConnectingAddsCapabilitiesAndLeavingRemovesThem() throws {
         let helper = try startHelper()
-        XCTAssertEqual(try capabilities(), .array(["health", "exec", "push_file", "pull_file"].map { JSONValue.string($0) }))
+        XCTAssertEqual(try capabilities(), .array(base + [.string("exec")]))
         let h = try host()
         XCTAssertEqual(try h.call("health")["result"]?["session_helper"], .bool(true))
 
         helper.stop()
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(connected: false, timeout: 5))
-        XCTAssertEqual(try h.call("exec", ["argv": .array([.string("true")])])["error"]?["code"], .string("unsupported"))
-        XCTAssertEqual(try capabilities(), .array([.string("health")]))
+        XCTAssertEqual(try capabilities(), .array(base))
+    }
+
+    func testCapabilityChangeClosesIdleConnections() throws {
+        let before = try host() // hello without exec
+        try startHelper()
+        // The set changed: the idle connection is closed so the host re-reads it.
+        XCTAssertTrue(before.isClosedByPeer())
+        let after = try host()
+        XCTAssertEqual(try after.call("exec", ["argv": .array([.string("true")])])["result"]?["exit_code"], .int(0))
+
+        helper?.stop()
+        XCTAssertTrue(after.isClosedByPeer())
+    }
+
+    func testCapabilityChangeWaitsForAnUnfinishedUpload() throws {
+        let h = try host()
+        let path = dir + "/during-change"
+        _ = try h.call("push_file", ["path": .string(path), "offset": .int(0), "data_b64": .string("YWI="), "final": .bool(false)])
+        try startHelper()
+        Thread.sleep(forTimeInterval: 0.2)
+        // Still open: the upload finishes, then the connection is closed after that answer.
+        let done = try h.call("push_file", ["path": .string(path), "offset": .int(2), "data_b64": .string("Yw=="), "final": .bool(true)])
+        XCTAssertEqual(done["result"]?["size"], .int(3))
+        XCTAssertTrue(h.isClosedByPeer())
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "abc")
     }
 
     func testHelperOfAnotherUserIsRefused() throws {
@@ -116,13 +141,16 @@ final class RelayTests: XCTestCase {
         }
         XCTAssertTrue(why.contains("console user"), why)
         XCTAssertFalse(try XCTUnwrap(hub).isHelperConnected)
-        XCTAssertEqual(try capabilities(), .array([.string("health")]))
+        XCTAssertEqual(try capabilities(), .array(base))
     }
 
     func testHelperIsDroppedWhenItsUserLeavesTheConsole() throws {
         try startHelper()
+        let h = try host()
         allowed.value = nil // fast user switch: someone else is at the console
-        XCTAssertEqual(try capabilities(), .array([.string("health")]))
+        XCTAssertEqual(try capabilities(), .array(base))
+        // Dropping the helper changed the set: the idle connection is closed.
+        XCTAssertTrue(h.isClosedByPeer())
         helper?.stop()
     }
 
@@ -176,10 +204,9 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(second["result"]?["exit_code"], .int(0))
     }
 
-    // MARK: files through the relay
+    // MARK: files (served by the daemon, helper or not)
 
-    func testPushAndPullThroughTheRelay() throws {
-        try startHelper()
+    func testPushAndPullWithoutTheHelper() throws {
         let h = try host()
         let path = dir + "/pushed.bin"
         let payload = Data((0..<3000).map { UInt8($0 % 251) })
@@ -226,7 +253,6 @@ final class RelayTests: XCTestCase {
     }
 
     func testHostDisconnectDiscardsItsUnfinishedUpload() throws {
-        try startHelper()
         let path = dir + "/abandoned"
         do {
             let h = try host()
@@ -260,7 +286,7 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(try fake.readMessage()["result"]?["ok"], .bool(true))
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
         // Only what the helper registered is advertised.
-        XCTAssertEqual(try capabilities(), .array([.string("health"), .string("exec")]))
+        XCTAssertEqual(try capabilities(), .array(base + [.string("exec")]))
         let killer = Thread {
             // Skip notifications (session_closed from the capabilities check).
             var request = try? fake.readMessage()

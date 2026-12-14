@@ -8,9 +8,10 @@ import Glibc
 // The daemon <-> session-helper relay.
 //
 // The root LaunchDaemon is the only vsock endpoint and owns authentication.
-// Methods that need the logged-in user's GUI session (`exec`, which runs as
-// that user, and the file methods; later `ui_tree`, `open_url`, the
-// clipboard, `launch_app` / `terminate_app`) are served by a per-user
+// It serves what needs no user session itself (`health`, `push_file`,
+// `pull_file`). Methods that need the logged-in user's GUI session (`exec`,
+// which runs as that user; later `ui_tree`, `open_url`, the clipboard,
+// `launch_app` / `terminate_app`) are served by a per-user
 // LaunchAgent, `devicelab-guest-session`, which connects to the daemon over a
 // local Unix socket. The daemon checks the peer's uid and accepts only the
 // console user, then relays those methods to it.
@@ -21,10 +22,9 @@ import Glibc
 //   daemon -> helper  {"id":0,"result":{"ok":true}}   (or an error, then the daemon closes)
 //   daemon -> helper  {"id":n,"method":"exec","params":{…},"session":s}
 //   helper -> daemon  {"id":n,"result":{…}}  or  {"id":n,"error":{"code":…,"message":…}}
-//   daemon -> helper  {"method":"session_closed","params":{"session":s}}   (no id: a notification)
 //
 // `id`s here are the relay's own, not the host's; `session` names the host
-// connection a call came from (uploads are tied to it).
+// connection a call came from (for logs and per-connection state later).
 
 /// What the daemon's capability registry needs from the relay. The hub
 /// implements it; tests may fake it.
@@ -34,8 +34,6 @@ public protocol SessionRelay: AnyObject, Sendable {
     /// Relays one call. Throws the helper's `ProtocolError`, or `unsupported`
     /// when no helper serves `method`.
     func call(method: String, params: [String: JSONValue], session: Int, timeout: TimeInterval) throws -> JSONValue
-    /// The host connection `session` has ended.
-    func sessionClosed(_ session: Int)
 }
 
 public enum SessionHelperProtocol {
@@ -44,9 +42,10 @@ public enum SessionHelperProtocol {
     /// and the daemon checks the peer's uid instead of relying on file modes.
     public static let defaultSocketPath = "/var/run/devicelab/session.sock"
 
-    /// The methods the daemon relays to the helper. MAC-6..MAC-8 extend it
+    /// The methods the daemon relays to the helper (DeviceLab
+    /// `guest-protocol.md`, "macOS guest internals"). MAC-6..MAC-8 extend it
     /// (`launch_app`, `terminate_app`, `ui_tree`, `open_url`, `clipboard_*`).
-    public static let relayedMethods = ["exec", "push_file", "pull_file"]
+    public static let relayedMethods = ["exec"]
 
     /// The relay's own wait for a helper answer, beyond which the call fails
     /// with `timeout` (the host has given up by then). `exec` gets its
@@ -65,7 +64,7 @@ public enum SessionHelperProtocol {
     }
 
     static func unavailableMessage(_ method: String) -> String {
-        "\(method) needs the DeviceLab session helper, which is not connected (no user is logged in to the macOS GUI session, or the helper is not running)"
+        "\(method) needs the user session's helper, which is not connected (no user is logged in to the macOS GUI session, or the helper is not running)"
     }
 }
 
@@ -167,9 +166,14 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
         return try link.call(method: method, params: params, session: session, timeout: timeout)
     }
 
-    public func sessionClosed(_ session: Int) {
-        liveHelper()?.notify(method: "session_closed", params: ["session": .int(session)])
+    /// Called (on the hub's thread) when a helper connects or disconnects,
+    /// so the server can close connections whose capabilities went stale.
+    public var onChange: (@Sendable () -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return changeHandler }
+        set { lock.lock(); changeHandler = newValue; lock.unlock() }
     }
+
+    private var changeHandler: (@Sendable () -> Void)?
 
     private func acceptLoop() {
         log("session helper socket listening on \(listener.endpoint)")
@@ -234,6 +238,7 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
         lock.unlock()
         previous?.close()
         log("session helper connected: uid \(uid), version \(version), methods \(link.methods.sorted().joined(separator: ","))")
+        onChange?()
 
         link.readLoop()
 
@@ -241,6 +246,7 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
         if current === link { current = nil }
         lock.unlock()
         log("session helper disconnected: uid \(uid)")
+        onChange?()
     }
 }
 
@@ -355,10 +361,6 @@ final class HelperLink: @unchecked Sendable {
         case .failure(let error)?: throw error
         case nil: throw ProtocolError(.failed, "the session helper disconnected")
         }
-    }
-
-    func notify(method: String, params: [String: JSONValue]) {
-        _ = connection.sendAll(LineFramer.frame(.object(["method": .string(method), "params": .object(params)])))
     }
 
     /// Closes the link; every waiting call fails.

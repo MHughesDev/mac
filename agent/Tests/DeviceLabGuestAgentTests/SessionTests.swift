@@ -71,7 +71,7 @@ final class FramingTests: XCTestCase {
 }
 
 final class SessionTests: XCTestCase {
-    func testHelloSucceedsAndAdvertisesOnlyHealth() {
+    func testHelloSucceedsAndAdvertisesTheDaemonsMethods() {
         let session = makeSession()
         let reply = hello(session, id: 7)
         XCTAssertFalse(reply.closeAfter)
@@ -83,7 +83,7 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(result?["guest"]?["version"], .string(AgentInfo.version))
         XCTAssertEqual(result?["os"]?["family"], .string("macos"))
         XCTAssertEqual(result?["os"]?["version"], .string("15.2"))
-        XCTAssertEqual(result?["capabilities"], .array([.string("health")]))
+        XCTAssertEqual(result?["capabilities"], .array(["health", "pull_file", "push_file"].map { JSONValue.string($0) }))
     }
 
     func testWrongTokenIsUnauthorizedAndCloses() {
@@ -171,7 +171,7 @@ final class SessionTests: XCTestCase {
     func testProtocolMethodNotServedIsUnsupported() {
         let session = makeSession()
         _ = hello(session)
-        for method in ["exec", "push_file", "ui_tree", "open_url", "clipboard_get", "set_display_size", "tap"] {
+        for method in ["exec", "install_app", "ui_tree", "open_url", "clipboard_get", "set_display_size", "tap"] {
             let reply = call(session, id: 5, method)
             XCTAssertEqual(errorCode(reply), "unsupported", method)
             XCTAssertFalse(reply.closeAfter)
@@ -236,7 +236,7 @@ final class SessionTests: XCTestCase {
         let session = makeSession(registry: registry)
         let caps = hello(session).message["result"]?["capabilities"]
         // Each capability name is a method name.
-        XCTAssertEqual(caps, .array(["health", "echo", "fails_badly", "fails_cleanly"].map { JSONValue.string($0) }))
+        XCTAssertEqual(caps, .array(["health", "pull_file", "push_file", "echo", "fails_badly", "fails_cleanly"].map { JSONValue.string($0) }))
         XCTAssertEqual(errorCode(call(session, id: 2, "fails_cleanly")), "timeout")
         XCTAssertEqual(errorCode(call(session, id: 3, "fails_badly")), "failed")
         XCTAssertEqual(call(session, id: 4, "echo", ["x": .int(1)]).message["result"], .object(["x": .int(1)]))

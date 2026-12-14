@@ -1,6 +1,11 @@
 import DeviceLabGuestAgent
 import Foundation
 import XCTest
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 private func b64(_ s: String) -> JSONValue { .string(Data(s.utf8).base64EncodedString()) }
 
@@ -188,5 +193,23 @@ final class FileTransferTests: XCTestCase {
         XCTAssertEqual(errorCode { try t.pull(["path": .string(self.dir), "offset": .int(0), "length": .int(1)]) }, "failed")
         XCTAssertEqual(errorCode { try t.pull(["path": .string(self.dir + "/x"), "offset": .int(0)]) }, "bad_params")
         XCTAssertEqual(errorCode { try t.pull(["path": .string(self.dir + "/x"), "offset": .int(-1), "length": .int(1)]) }, "bad_params")
+    }
+
+    func testAsRootAPushedFileBelongsToTheDirectoryOwner() throws {
+        try XCTSkipUnless(geteuid() == 0, "needs root")
+        let t = FileTransfer()
+        let userDir = dir + "/home"
+        try FileManager.default.createDirectory(atPath: userDir, withIntermediateDirectories: true)
+        XCTAssertEqual(chown(userDir, 4242, 4343), 0)
+        _ = try push(t, userDir + "/mine", offset: 0, "x", final: true, mode: 0o640)
+        var st = stat()
+        XCTAssertEqual(stat(userDir + "/mine", &st), 0)
+        XCTAssertEqual(st.st_uid, 4242)
+        XCTAssertEqual(st.st_gid, 4343)
+        XCTAssertEqual(Int(st.st_mode) & 0o7777, 0o640)
+        // A root-owned directory keeps root's ownership.
+        _ = try push(t, dir + "/roots", offset: 0, "x", final: true)
+        XCTAssertEqual(stat(dir + "/roots", &st), 0)
+        XCTAssertEqual(st.st_uid, 0)
     }
 }

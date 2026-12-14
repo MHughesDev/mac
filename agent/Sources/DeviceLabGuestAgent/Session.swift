@@ -30,6 +30,9 @@ public final class GuestSession {
     private let registry: CapabilityRegistry
     /// Names this connection to the session helper (uploads are tied to it).
     public let connectionID: Int
+    /// What `hello` advertised on this connection.
+    private var advertised: Set<String>?
+    private var inFlight = 0
     private let tokens: TokenSource
     private let info: AgentInfo
     private let log: LogSink
@@ -69,13 +72,35 @@ public final class GuestSession {
             respond(handle(line: line))
             return
         }
-        Thread { [self] in respond(self.handle(request)) }.start()
+        lock.lock()
+        inFlight += 1
+        lock.unlock()
+        Thread { [self] in
+            let reply = self.handle(request)
+            self.lock.lock()
+            self.inFlight -= 1
+            self.lock.unlock()
+            respond(reply)
+        }.start()
     }
 
-    /// The connection has ended: tell the session helper, so it drops this
-    /// connection's unfinished uploads.
+    /// The connection has ended: modules drop what they kept for it
+    /// (unfinished uploads).
     public func close() {
-        registry.sessionRelay?.sessionClosed(connectionID)
+        registry.connectionClosed(connectionID)
+    }
+
+    /// True when this connection should be closed so the host reconnects and
+    /// reads a new capability set (the protocol allows that): the set has
+    /// changed since `hello` (the session helper came or went), no call is
+    /// running, and no upload is half done.
+    public var shouldCloseToRefreshCapabilities: Bool {
+        lock.lock()
+        let advertised = self.advertised
+        let busy = inFlight > 0
+        lock.unlock()
+        guard let advertised, !busy, !registry.holdsState(connectionID: connectionID) else { return false }
+        return advertised != Set(registry.capabilities)
     }
 
     private func parse(_ line: Data) -> Result<Request, RequestError> {
@@ -106,7 +131,7 @@ public final class GuestSession {
         switch registry.lookup(request.method) {
         case .handler(let handler):
             do {
-                return SessionReply(Response.result(id: request.id, try handler(request.params)))
+                return SessionReply(Response.result(id: request.id, try handler(request.params, CallContext(connectionID: connectionID))))
             } catch let error as ProtocolError {
                 return SessionReply(Response.error(id: request.id, error))
             } catch {
@@ -156,8 +181,10 @@ public final class GuestSession {
                 return reject(ProtocolError(.unauthorized, "invalid token"))
             }
         }
+        let capabilities = registry.capabilities
         lock.lock()
         state = .authenticated
+        advertised = Set(capabilities)
         lock.unlock()
         log("hello accepted")
         return SessionReply(Response.result(id: request.id, .object([
@@ -170,7 +197,7 @@ public final class GuestSession {
                 "family": .string("macos"),
                 "version": .string(info.osVersion),
             ]),
-            "capabilities": .array(registry.capabilities.map { .string($0) }),
+            "capabilities": .array(capabilities.map { .string($0) }),
         ])))
     }
 }

@@ -7,10 +7,15 @@ import Glibc
 
 /// `push_file` and `pull_file` (DeviceLab `docs/api/guest-protocol.md`).
 ///
-/// The session helper serves them, so files are read and written as the
-/// logged-in user, with that user's permissions, and pushed files are owned
-/// by them. Paths must be absolute; the protocol does not confine them to a
-/// directory, the user's own file permissions do.
+/// The root daemon serves them (the protocol's "macOS guest internals"), so
+/// any absolute path can be read or written; the protocol confines paths to
+/// no directory, and the host holding the device token is trusted with the
+/// guest. Paths must be absolute.
+///
+/// Ownership: when the agent runs as root and the target's directory belongs
+/// to another user (a home folder, say), the finished file is given to that
+/// directory's owner and group, so a file pushed into `~/Downloads` belongs
+/// to the user and not to root. Elsewhere it stays root's.
 ///
 /// An upload goes to a hidden temporary file next to `path` (created
 /// exclusively, mode 0600) and is renamed over `path` on the final chunk, so a
@@ -45,6 +50,13 @@ public final class FileTransfer: @unchecked Sendable {
     }
 
     deinit { abortAll() }
+
+    /// Whether a host connection has an unfinished upload.
+    public func hasUpload(session: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return uploads.values.contains { $0.session == session }
+    }
 
     /// Paths with an unfinished upload (for tests and logs).
     public var pendingUploads: [String] {
@@ -123,6 +135,7 @@ public final class FileTransfer: @unchecked Sendable {
             return .object(["size": .int(upload.size)])
         }
         uploads.removeValue(forKey: path)
+        Self.giveToDirectoryOwner(upload)
         guard fchmod(upload.fd, mode) == 0, fsync(upload.fd) == 0 else {
             let why = Self.lastError()
             Self.discard(upload)
@@ -218,6 +231,16 @@ public final class FileTransfer: @unchecked Sendable {
         return Upload(session: session, tempPath: temp, fd: fd, size: 0)
     }
 
+    /// Running as root, hands the file to the owner of the directory it is
+    /// going into when that is not root.
+    private static func giveToDirectoryOwner(_ upload: Upload) {
+        guard geteuid() == 0 else { return }
+        let dir = (upload.tempPath as NSString).deletingLastPathComponent
+        var st = stat()
+        guard stat(dir.isEmpty ? "/" : dir, &st) == 0, st.st_uid != 0 else { return }
+        _ = fchown(upload.fd, st.st_uid, st.st_gid)
+    }
+
     private static func discard(_ upload: Upload) {
         _ = close(upload.fd)
         _ = unlink(upload.tempPath)
@@ -239,4 +262,34 @@ public final class FileTransfer: @unchecked Sendable {
     }
 
     private static func lastError() -> String { String(cString: strerror(errno)) }
+}
+
+/// `push_file` and `pull_file` as the daemon serves them (DeviceLab
+/// `guest-protocol.md`, "macOS guest internals": the root daemon serves what
+/// needs no user session). Uploads are tied to their host connection.
+public struct FileCapability: Capability {
+    public let name = "files"
+    public let transfer: FileTransfer
+
+    public init(transfer: FileTransfer = FileTransfer()) {
+        self.transfer = transfer
+    }
+
+    public var methods: [String: MethodHandler] {
+        let transfer = self.transfer
+        return ["pull_file": { params in try transfer.pull(params) }]
+    }
+
+    public var contextMethods: [String: ContextMethodHandler] {
+        let transfer = self.transfer
+        return ["push_file": { params, context in try transfer.push(params, session: context.connectionID) }]
+    }
+
+    public func connectionClosed(_ connectionID: Int) {
+        transfer.sessionClosed(connectionID)
+    }
+
+    public func holdsState(connectionID: Int) -> Bool {
+        transfer.hasUpload(session: connectionID)
+    }
 }

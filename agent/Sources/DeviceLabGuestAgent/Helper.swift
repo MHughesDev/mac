@@ -21,23 +21,21 @@ public final class SessionHelper: @unchecked Sendable {
     }
 
     private let connect: () throws -> Connection
-    private let files: FileTransfer
     private let execCwd: String
     private let log: LogSink
     private let lock = NSLock()
     private var connection: Connection?
     private var stopped = false
 
-    public init(connect: @escaping () throws -> Connection, files: FileTransfer = FileTransfer(),
+    public init(connect: @escaping () throws -> Connection,
                 execCwd: String = ExecRunner.userHome(), log: @escaping LogSink = { _ in }) {
         self.connect = connect
-        self.files = files
         self.execCwd = execCwd
         self.log = log
     }
 
     /// The methods this helper serves; the daemon relays only those.
-    public static let methods = ["exec", "push_file", "pull_file"]
+    public static let methods = ["exec"]
 
     private var isStopped: Bool {
         lock.lock()
@@ -100,9 +98,6 @@ public final class SessionHelper: @unchecked Sendable {
             self.connection = nil
             lock.unlock()
             connection.closeConnection()
-            // Unfinished uploads belonged to host connections relayed over
-            // this link; they cannot be continued.
-            files.abortAll()
         }
 
         let register = JSONValue.object([
@@ -143,19 +138,11 @@ public final class SessionHelper: @unchecked Sendable {
         }
     }
 
-    /// File methods are answered in order on the reading thread (the host
-    /// sends `push_file` chunks in order and they must stay in order);
     /// `exec` runs on its own thread, so a long command holds up nothing.
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
-        guard let id = message["id"]?.intValue else {
-            if method == "session_closed", let session = params["session"]?.intValue {
-                files.sessionClosed(session)
-            }
-            return
-        }
-        let session = message["session"]?.intValue ?? 0
+        guard let id = message["id"]?.intValue else { return } // no notifications yet
         let respond: @Sendable (Result<JSONValue, ProtocolError>) -> Void = { outcome in
             let reply: JSONValue
             switch outcome {
@@ -165,10 +152,6 @@ public final class SessionHelper: @unchecked Sendable {
             _ = connection.sendAll(LineFramer.frame(reply))
         }
         switch method {
-        case "push_file":
-            respond(Self.run { try self.files.push(params, session: session) })
-        case "pull_file":
-            respond(Self.run { try self.files.pull(params) })
         case "exec":
             let cwd = execCwd
             let thread = Thread {

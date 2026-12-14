@@ -4,12 +4,23 @@ import Foundation
 /// any other thrown error is reported as `failed`.
 public typealias MethodHandler = @Sendable (_ params: [String: JSONValue]) throws -> JSONValue
 
+/// Which host connection a call came from.
+public struct CallContext: Sendable, Equatable {
+    public let connectionID: Int
+    public init(connectionID: Int) { self.connectionID = connectionID }
+}
+
+/// A method handler that needs to know its connection (for example
+/// `push_file`, whose uploads belong to the connection that started them).
+public typealias ContextMethodHandler = @Sendable (_ params: [String: JSONValue], _ context: CallContext) throws -> JSONValue
+
 /// A module of protocol methods the agent serves.
 ///
 /// In `devicelab-guest/1` each capability name is the method's name: every
 /// method a module registers is advertised in `hello`'s `capabilities`. Later
 /// plan items each plug in one module without touching the session or the
-/// transport: MAC-5 (`exec`, `push_file`, `pull_file`), MAC-6 (`install_app`,
+/// transport: MAC-5 (`push_file`, `pull_file`; `exec` is relayed to the
+/// session helper, see `Relay.swift`), MAC-6 (`install_app`,
 /// `list_apps`, `launch_app`, `terminate_app`), MAC-7 (`ui_tree`), MAC-8
 /// (`open_url`, `clipboard_get`, `clipboard_set`, `set_display_size`).
 ///
@@ -22,6 +33,20 @@ public protocol Capability: Sendable {
     var name: String { get }
     /// The methods this module serves, by protocol method name.
     var methods: [String: MethodHandler] { get }
+    /// Methods that need their connection; advertised like `methods`.
+    var contextMethods: [String: ContextMethodHandler] { get }
+    /// A host connection has ended: drop what the module kept for it.
+    func connectionClosed(_ connectionID: Int)
+    /// Whether the module holds state for a connection between calls (an
+    /// unfinished upload); such a connection is not closed to refresh its
+    /// capabilities until it holds none.
+    func holdsState(connectionID: Int) -> Bool
+}
+
+extension Capability {
+    public var contextMethods: [String: ContextMethodHandler] { [:] }
+    public func connectionClosed(_ connectionID: Int) {}
+    public func holdsState(connectionID: Int) -> Bool { false }
 }
 
 /// The methods the agent serves. Built once at start-up and read-only
@@ -29,13 +54,13 @@ public protocol Capability: Sendable {
 ///
 /// Two kinds of method: those the daemon serves itself (registered
 /// capabilities, such as `health`), and those it relays to the session helper
-/// in the logged-in user's GUI session (`exec`, `push_file`, `pull_file`; see
-/// `Relay.swift`). A relayed method is advertised, and served, only while a
+/// in the logged-in user's GUI session (`exec`; later `ui_tree`, `open_url`,
+/// the clipboard, `launch_app` / `terminate_app`; see `Relay.swift`). A relayed method is advertised, and served, only while a
 /// helper that serves it is connected; otherwise a call gets `unsupported`
 /// with a message saying the helper is not connected.
 public final class CapabilityRegistry: @unchecked Sendable {
     public enum Lookup {
-        case handler(MethodHandler)
+        case handler(ContextMethodHandler)
         /// Served by the session helper, which is connected.
         case relayed(SessionRelay)
         /// Served by the session helper, which is not connected now.
@@ -46,7 +71,8 @@ public final class CapabilityRegistry: @unchecked Sendable {
     }
 
     private var order: [String] = []
-    private var handlers: [String: MethodHandler] = [:]
+    private var handlers: [String: ContextMethodHandler] = [:]
+    private var modules: [Capability] = []
     private var relay: SessionRelay?
     private var relayed: [String] = []
 
@@ -62,7 +88,13 @@ public final class CapabilityRegistry: @unchecked Sendable {
     public static let concurrentMethods: Set<String> = ["exec"]
 
     public func register(_ capability: Capability) {
-        for (method, handler) in capability.methods.sorted(by: { $0.key < $1.key }) {
+        var all: [String: ContextMethodHandler] = capability.contextMethods
+        for (method, handler) in capability.methods {
+            precondition(all[method] == nil, "method \(method) registered twice")
+            all[method] = { params, _ in try handler(params) }
+        }
+        modules.append(capability)
+        for (method, handler) in all.sorted(by: { $0.key < $1.key }) {
             precondition(!Self.sessionMethods.contains(method), "\(method) is handled by the session")
             precondition(handlers[method] == nil && !relayed.contains(method), "method \(method) registered twice")
             handlers[method] = handler
@@ -81,6 +113,15 @@ public final class CapabilityRegistry: @unchecked Sendable {
     }
 
     public var sessionRelay: SessionRelay? { relay }
+
+    /// Tells every module that a host connection has ended.
+    public func connectionClosed(_ connectionID: Int) {
+        for module in modules { module.connectionClosed(connectionID) }
+    }
+
+    public func holdsState(connectionID: Int) -> Bool {
+        modules.contains { $0.holdsState(connectionID: connectionID) }
+    }
 
     /// The capability names advertised in `hello`: every method the daemon
     /// serves, in registration order, then the relayed methods the connected

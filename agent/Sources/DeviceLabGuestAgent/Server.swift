@@ -10,6 +10,7 @@ public final class AgentServer: @unchecked Sendable {
     private let log: LogSink
     private let lock = NSLock()
     private var stopped = false
+    private var live: [ObjectIdentifier: (GuestSession, Connection)] = [:]
 
     public init(listener: Listener, registry: CapabilityRegistry, tokens: TokenSource, info: AgentInfo = AgentInfo(), log: @escaping LogSink = { _ in }) {
         self.listener = listener
@@ -20,11 +21,13 @@ public final class AgentServer: @unchecked Sendable {
     }
 
     /// The capabilities this build serves. MAC-6..MAC-8 add theirs here.
-    /// With a `relay`, the session-helper methods (`exec`, `push_file`,
-    /// `pull_file`) are relayed to the helper while it is connected.
-    public static func defaultRegistry(relay: SessionRelay? = nil) -> CapabilityRegistry {
+    /// The daemon serves `health`, `push_file` and `pull_file` itself; with
+    /// a `relay`, the session-helper methods (`exec`) are relayed to the
+    /// helper while it is connected.
+    public static func defaultRegistry(relay: SessionRelay? = nil, files: FileTransfer = FileTransfer()) -> CapabilityRegistry {
         let registry = CapabilityRegistry()
         registry.register(HealthCapability(relay: relay))
+        registry.register(FileCapability(transfer: files))
         if let relay { registry.attachRelay(relay) }
         return registry
     }
@@ -63,6 +66,20 @@ public final class AgentServer: @unchecked Sendable {
         thread.start()
     }
 
+    /// The capability set may have changed (the session helper came or
+    /// went): close every idle connection whose `hello` advertised another
+    /// set, so its host reconnects and reads the new one. Busy connections
+    /// are closed when they become idle.
+    public func capabilitiesChanged() {
+        lock.lock()
+        let sessions = Array(live.values)
+        lock.unlock()
+        for (session, connection) in sessions where session.shouldCloseToRefreshCapabilities {
+            log("closing a connection so its host re-reads the capabilities")
+            connection.closeConnection()
+        }
+    }
+
     public func stop() {
         lock.lock()
         stopped = true
@@ -74,7 +91,14 @@ public final class AgentServer: @unchecked Sendable {
     /// close it.
     func run(_ connection: Connection) {
         let session = GuestSession(registry: registry, tokens: tokens, info: info, log: log)
+        let key = ObjectIdentifier(connection)
+        lock.lock()
+        live[key] = (session, connection)
+        lock.unlock()
         defer {
+            lock.lock()
+            live.removeValue(forKey: key)
+            lock.unlock()
             connection.closeConnection()
             session.close()
         }
@@ -83,7 +107,7 @@ public final class AgentServer: @unchecked Sendable {
         // closes.
         let respond: @Sendable (SessionReply) -> Void = { reply in
             guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
-            if reply.closeAfter { connection.closeConnection() }
+            if reply.closeAfter || session.shouldCloseToRefreshCapabilities { connection.closeConnection() }
         }
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)

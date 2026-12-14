@@ -1,6 +1,6 @@
 # DeviceLab macOS guest agent
 
-`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, running commands as the logged-in user, and copying files in and out; later apps, the accessibility tree, URLs, the clipboard and the display. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
+`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, copying files in and out, and running commands as the logged-in user; later apps, the accessibility tree, URLs, the clipboard and the display. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
 
 Status: plan items MAC-4 (skeleton) and MAC-5 (exec and files). It serves `hello`, `health`, `exec`, `push_file` and `pull_file`. It has not yet run inside a real macOS VM.
 
@@ -23,8 +23,8 @@ How this agent applies it:
 |---|---|---|
 | `hello` | (always served) | the handshake above |
 | `health` | `health` | `{"ok": true, "uptime_s": int, "session_helper": bool, "message"?: str}` (`uptime_s` and `session_helper` are extra fields hosts may ignore; `message` says which methods wait for the helper when it is not connected) |
+| `push_file`, `pull_file` | `push_file`, `pull_file` (always) | see [Files](#files) |
 | `exec` | `exec`, while the session helper is connected | see [exec](#exec) |
-| `push_file`, `pull_file` | the same, while the session helper is connected | see [Files](#files) |
 
 ## Two processes: the daemon and the session helper
 
@@ -32,13 +32,16 @@ A root LaunchDaemon has no GUI session, and commands should run as the person us
 
 | Process | Runs as | launchd job | Talks to |
 |---|---|---|---|
-| `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070; the helper over a Unix socket |
-| `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only |
+| `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070; the helper over a Unix socket. Serves `hello`, `health`, `push_file`, `pull_file` itself |
+| `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only. Serves `exec` |
+
+This is the split the protocol's "macOS guest internals" section records: the daemon serves what needs no user session (`health`, `push_file`, `pull_file`; later `install_app`, `list_apps`, `set_display_size`), and the helper what needs the user's GUI session (`exec`; later `ui_tree`, `open_url`, the clipboard, `launch_app`, `terminate_app`).
 
 - **The daemon is the only endpoint the host sees** and owns authentication: the token, `hello` and capabilities. The helper never listens on a port, never talks to the host and never sees the token.
-- **The relay.** The daemon listens on `/var/run/devicelab/session.sock`. The helper connects to it (and reconnects every 2 s when the daemon is not there), sends `register` with the methods it serves, and then answers the calls the daemon forwards. The daemon relays `exec`, `push_file` and `pull_file` today; MAC-6 to MAC-8 add `launch_app` / `terminate_app`, `ui_tree`, `open_url` and the clipboard the same way. The internal framing reuses the protocol's JSON-lines codec, with the relay's own request ids and the host connection's id (`session`) so that uploads stay tied to the connection that started them; when a host connection ends, the daemon tells the helper (`session_closed`) and the helper deletes that connection's unfinished uploads.
+- **The relay.** The daemon listens on `/var/run/devicelab/session.sock`. The helper connects to it (and reconnects every 2 s when the daemon is not there), sends `register` with the methods it serves, and then answers the calls the daemon forwards. The daemon relays `exec` today; MAC-6 to MAC-8 add `launch_app` / `terminate_app`, `ui_tree`, `open_url` and the clipboard the same way. The internal framing reuses the protocol's JSON-lines codec, with the relay's own request ids and the host connection's id (`session`).
 - **Only the console user.** The socket's directory is created by the daemon, owned by root, mode `0755`; the socket is `0666`, and access control is the peer's uid, read from the kernel (`getpeereid`, `SO_PEERCRED` on Linux): the daemon accepts a helper only if its uid owns `/dev/console` (the user logged in at the screen) and is not root, and drops a connected helper on the next call once its user is no longer at the console (fast user switching). Other users' helpers are refused and retry every 10 s. If two helpers of the console user connect, the newer one replaces the older.
-- **Capabilities follow the helper.** `hello` lists the relayed methods only while a helper that serves them is connected. At the login window, or before the helper starts, they are left out, and calling one gets `unsupported` with a message saying the session helper is not connected. Capabilities are read at `hello`: a host that connected before the user logged in sees the relayed methods after it reconnects (DeviceLab can also watch `health`'s `session_helper`). A helper that dies mid-call fails that call with `failed`.
+- **Capabilities follow the helper.** The set belongs to the connection: `hello` lists the relayed methods only while a helper that serves them is connected. At the login window, or before the helper starts, they are left out, and calling one gets `unsupported` with a message saying the user session's helper is not connected. A helper that dies mid-call fails that call with `failed`.
+- **Stale connections are closed.** When the helper connects or disconnects (or is dropped at a user switch), the daemon closes every host connection whose `hello` advertised a different set, so the host reconnects and reads the new one (the protocol allows this). A connection with a call running or a `push_file` half done is closed right after it becomes idle (after the answer that finishes the call or the upload), so no work is cut off. `health`'s extra `session_helper` field shows the helper's state too.
 
 ## exec
 
@@ -52,11 +55,12 @@ A root LaunchDaemon has no GUI session, and commands should run as the person us
 
 ## Files
 
-`push_file` and `pull_file` are served by the helper too, so files are read and written **as the console user**, with that user's permissions, and pushed files belong to that user.
+`push_file` and `pull_file` are served by the **root daemon**, with or without a logged-in user.
 
-- `path` must be absolute (otherwise `bad_params`). The protocol does not confine paths to a directory; the user's file permissions are the limit. Parent directories must exist.
+- `path` must be absolute (otherwise `bad_params`). The protocol does not confine paths to a directory, and the daemon is root, so any path can be read or written; the host holding the device token is trusted with the guest. Parent directories must exist.
 - `push_file` writes each upload to a hidden temporary file next to `path` (`.<name>.devicelab-upload-<random>`, created exclusively, mode `0600`) and on the final chunk sets `mode` (default `0644`), syncs it and renames it over `path`. A failed or abandoned upload never leaves anything at `path`. `offset` `0` starts the file and discards an unfinished upload to the same path; any other `offset` must be where the previous chunk of that upload ended, on the same host connection, or it is `bad_params`. A chunk over 1 MiB is `bad_params`.
-- An unfinished upload is deleted when its host connection ends, or when the helper loses the daemon.
+- **Ownership:** when the target's directory belongs to a user other than root (a home folder, `~/Downloads`), the finished file is given to that directory's owner and group, so the user can use and change it. Elsewhere it stays root's.
+- An unfinished upload is deleted when its host connection ends (nothing carries over between connections but a finished `push_file`).
 - `pull_file` reads regular files only and sends at most 1 MiB per call (fewer when `length` is smaller or the file ends), with the file's `size` and `eof`.
 
 ## Transport
@@ -124,7 +128,7 @@ swift build
 swift test
 ```
 
-The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. The relay tests run the real daemon (server and hub) and a real session helper over Unix sockets: capabilities with and without the helper, a helper of another uid refused, a helper dropped when its user leaves the console, a helper dying mid-call, `exec` through the relay (success, non-zero exit, timeout, binary output) answered out of order, pipelined `push_file` chunks, and an abandoned upload cleaned up when its host connection ends. `exec` and file transfer also have their own tests (process-group kill on timeout, stdin, truncation, chunk and size limits, atomic rename). They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener is macOS-only and is not exercised by tests; checking it needs a DeviceLab macOS VM.
+The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. The relay tests run the real daemon (server and hub) and a real session helper over Unix sockets: capabilities with and without the helper, stale connections closed when the helper comes or goes (and not while an upload is half done), a helper of another uid refused, a helper dropped when its user leaves the console, a helper dying mid-call, `exec` through the relay (success, non-zero exit, timeout, binary output) answered out of order, pipelined `push_file` chunks, and an abandoned upload cleaned up when its host connection ends. `exec` and file transfer also have their own tests (process-group kill on timeout, stdin, truncation, chunk and size limits, atomic rename, ownership in user directories). They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener is macOS-only and is not exercised by tests; checking it needs a DeviceLab macOS VM.
 
 Run locally against a token file, with the helper running as you (`--session-allow-uid` replaces the console-user check; for development only):
 

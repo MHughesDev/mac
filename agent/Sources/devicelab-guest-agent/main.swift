@@ -19,7 +19,7 @@ let usage = """
                     (default \(GuestProtocol.defaultTokenPath), mode 0600)
       --session-socket  where the session helper connects
                     (default \(SessionHelperProtocol.defaultSocketPath)); none disables
-                    the relay (exec and files are then unsupported)
+                    the relay (exec is then unsupported)
       --session-allow-uid  accept a helper running as UID instead of the console
                     user (development and tests only)
 
@@ -107,7 +107,7 @@ func makeHub(_ path: String) -> SessionHelperHub? {
         }
         return SessionHelperHub(listener: listener, policy: policy, log: logSink)
     } catch {
-        logSink("cannot listen for the session helper on \(path): \(error); exec and files are unavailable")
+        logSink("cannot listen for the session helper on \(path): \(error); exec is unavailable")
         return nil
     }
 }
@@ -115,14 +115,15 @@ func makeHub(_ path: String) -> SessionHelperHub? {
 do {
     let listener = try makeListener(listenSpec)
     let hub = makeHub(sessionSocket)
-    hub?.start()
     let server = AgentServer(
         listener: listener,
         registry: AgentServer.defaultRegistry(relay: hub),
         tokens: FileTokenSource(path: tokenPath),
         log: logSink
     )
+    hub?.onChange = { [server] in server.capabilitiesChanged() }
     logSink("\(AgentInfo.name) \(AgentInfo.version) starting; token file \(tokenPath)")
+    hub?.start()
     server.serve()
 } catch {
     fail("cannot listen on \(listenSpec): \(error)")
