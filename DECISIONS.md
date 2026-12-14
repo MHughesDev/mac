@@ -10,6 +10,8 @@ A custom kernel or mandatory VM would exclude low-resource machines before they 
 
 ## MAC-02 · One owner per layer
 
+**Superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).** Host discovery, native Simulator operations and the other host concerns belong to DeviceLab, and the mac and ios repositories no longer depend on each other. Python host discovery was removed from this repository. The original text is kept below for history.
+
 Desktop owns the shared JavaScript UI, CSS design tokens, build tools, Python host discovery and contract tests. Mobile owns phone and tablet layouts, native Simulator operations and mobile catalog. The dependency is one-way. Desktop builds without Mobile, network calls or private packages. Other products integrate through explicit interfaces only.
 
 Use standard browser modules and CSS with a static Python packager. No framework rewrite to deliver window management. Split the current monolith into store, window manager, tool registry, views and a composition root. Views dispatch commands to the store. Only the store persists. The window manager consumes snapshots. Tools cannot directly mutate another workspace. Introduce a framework only with a measured maintenance or performance case and a working migration spike.
@@ -34,13 +36,15 @@ The executable catalog contract lives in orbit/catalog-contract.cjs. Run it on t
 
 ## MAC-06 · Runtime boundaries and permissions
 
+**Superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).** Native processes, host commands, workers, admission, consent and takeover belong to DeviceLab. `orbit/host.py` and `orbit/control.py` were removed. The original text is kept below for history.
+
 Keep native processes outside the browser. Use standard-library Python for Xcode discovery and OS commands with fixed executables, argv arrays, checked exit codes and deadlines. Only permit explicit operations. A public website cannot launch a local helper. Future integration starts with inherited process pipes under a user-launched supervisor. No HTTP daemon or arbitrary command channel.
 
 One independently stoppable worker per native session. Reserve memory and CPU before launch, reject overcommit, report actual usage, and reclaim reservations on all exits. Keep state scoped to session and workspace. Attach requires explicit consent and an ownership check. On disconnect revoke agent control. Do not terminate a user-owned process on reconnect failure. Pause or takeover invalidates the command generation before dropping queued input. Never retry non-idempotent input automatically. The host enforces consent even if the UI is gone.
 
 ## MAC-07 · Independent application compatibility research
 
-**Superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr).** The research left this repository and was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research). Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`). The original text is kept below for history.
+**Superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).** The research left this repository and was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research). Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`). The original text is kept below for history.
 
 Use a separate Rust crate and process outside the distributed shell. Begin with an owned ARM64 Mach-O counter fixture, a bounded non-JIT interpreter and software rendering. Work from documented interfaces with provenance records. Limit memory, operations and time. Support only fixture-required operations and reject unknown instructions and dependencies explicitly. No user-supplied programs until an independent isolation review passes.
 
@@ -52,13 +56,17 @@ Keep feature PRs small, ship a fresh static bundle only from reviewed inputs, lo
 
 ## MAC-09 · Offline browser hosts
 
-**Accepted 2026-12-13.** This decision defines how a desktop host may embed Orbit. It does not certify a host or change how the standalone site is served.
+**Accepted 2026-12-13. Host parts superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md):** the host's lifecycle, admission, per-device grants, audit, takeover and native Simulator integration are DeviceLab's. The sections marked below are kept for history. The web-bundle rules wait on the open decision about the Orbit web shell (ADR-0029, item 8).
+
+This decision defines how a desktop host may embed Orbit. It does not certify a host or change how the standalone site is served.
 
 ### User choice
 
 Expose Orbit Desktop (web) and Orbit Mobile (web) as separate browser experiences with stable IDs `orbit-desktop` and `orbit-mobile`. State that they run built-in web tools. Appearance and version comparisons do not imply native app support. A request for a native OS or Simulator must keep its requested target. If unavailable, explain the missing capability and let the person explicitly choose a web experience. Apply the same rule to automated creation.
 
 ### Delivery and isolation
+
+*Host parts superseded by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).*
 
 - Package the reviewed static output locally. Record the source repository, exact commit, family, bundle digest and notices. Load only the selected bundle's declared files. Reject a missing or damaged bundle with a repair path. No fallback to a public site or a moving branch. Installing Chromium may require an initial download. Once provisioned, the workspace must start without network access.
 - Give every device an isolated persistent Chromium profile and stable local origin. Reopen the same device against its own data. Never reuse the person's regular browser or share a writable profile between devices. A workspace inside one device is an organizational choice. Only the device profile separates its data from another device.
@@ -71,6 +79,8 @@ Desktop owns the shared [client contract](CONTRACT_V1.md). [Mobile](https://gith
 Follow the [review sequence](INTEGRATION.md#change-sequence). Test the candidate on a copy of a saved profile, keep the last reviewed bundle and take a [workspace backup](BACKUPS.md) before migration. Activate updates after a clean stop. To roll back, restore the verified bundle and compatible profile, preserving newer data separately. Never clear storage or assume a database downgrade is safe.
 
 ### Evidence required
+
+*Host integration evidence superseded by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).*
 
 [Browser checks](TESTING.md) exercise the shared shell. Host integration still requires a fresh installation, an offline restart, simultaneous editing on two devices of the same family and one of the other family, independent restart and removal, blocked external navigation, denied access after takeover and rollback with drafts intact. Record the host OS, Chromium build, pins and results for each tested combination. A browser preview alone cannot satisfy these checks.
 

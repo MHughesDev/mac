@@ -2,7 +2,7 @@
 
 Read [agent rules](AGENTS.md), [accepted decisions](DECISIONS.md), [current capability evidence](VISION.md) and the [roadmap](ROADMAP.md). The [six original workstreams](TASKS.md) are useful context for ownership and regression testing. Issues #2–7 have landed.
 
-For embedding, follow [MAC-09 · Offline browser hosts](DECISIONS.md#mac-09--offline-browser-hosts). Verify each device profile independently and keep browser and native results separate. The binary-compatibility research was [archived](COMPATIBILITY.md#archived-binary-compatibility-research).
+For embedding, follow [MAC-09 · Offline browser hosts](DECISIONS.md#mac-09--offline-browser-hosts). Verify each device profile independently and keep browser and native results separate. Host discovery, agent control and admission are DeviceLab's, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The binary-compatibility research was [archived](COMPATIBILITY.md#archived-binary-compatibility-research).
 
 ## Before starting
 
@@ -20,6 +20,5 @@ Confirm scope in GitHub first. These are independent proposals, not existing ass
 | Recovery | Exercise [backup](BACKUPS.md) transfer between two fresh browser profiles. Keep the separate failed-save recovery flow intact. |
 | Accessibility | Extend the [Chromium dock checks](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) to keyboard movement, editor visibility and screen reader announcements during workspace changes. |
 | Performance | Record startup and interaction timings on the reference machine in [Testing](TESTING.md). |
-| Local control | Run the [optional Tasks demonstration](CONTROL.md#optional-tasks-demonstration). Require worker admission and isolation evidence before connecting any external agent. Keep ordinary browser builds disconnected. |
 
 Mobile consumes the shared shell through an exact commit. Send the mobile lead the verified merge SHA, [v1 contract](CONTRACT_V1.md), migration notes and rollback steps. The desktop build must remain independent of a mobile checkout.

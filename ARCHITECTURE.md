@@ -5,13 +5,13 @@ Read the [accepted architecture decisions](DECISIONS.md) before changing shared 
 
 ## Boundaries
 
-Own the shared shell, build pipeline, workspace storage, desktop surface, shared host helpers and public client contract. The mobile repository owns mobile-specific behavior, runtime discovery and Simulator lifecycle. The [sibling project](https://github.com/MHughesDev/ios) is the only related public project needed for this design. No proprietary orchestration code, billing, credentials or private fixtures belong here.
+Own the shared shell, build pipeline, workspace storage, desktop surface and public client contract. The mobile repository owns mobile-specific behavior. Host concerns (host discovery and readiness, device and Simulator lifecycle, admission, agent control, consent and audit) belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). Do not add host code here. The [sibling project](https://github.com/MHughesDev/ios) is the only related public project needed for this design. No proprietary orchestration code, billing, credentials or private fixtures belong here.
 
 ## Current execution path
 
 `python orbit/build.py` copies the shared HTML, CSS and JavaScript plus this client’s profiles into dist. The browser loads profiles first and selects its family. The v2 database at `orbit/desktop/2` holds ordered workspace UUIDs, preferences, note documents, tasks and timers. Version-one data is migrated from `orbit/desktop/1` and retained. Metadata tracks the active ID, a pending migration flag and a revision. The browser verifies the imported records against the original before clearing that flag. Background tabs receive revision notices without contents. Any stale write, even for another workspace, fails conservatively and offers recovery. Origin storage is plaintext and shared between tabs. Use one tab today.
 
-The Mac host module resolves simctl using the selected Xcode installation. It does not start a native service or expose a network port.
+This repository has no host module. Xcode and Simulator discovery, host readiness and native lifecycle are DeviceLab's (its `ios_sim` and `apple_vz` engines), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).
 
 ## Target design for M1 and M2
 
@@ -21,7 +21,7 @@ The Mac host module resolves simctl using the selected Xcode installation. It do
 | Workspace store | Validate changes before commit. Save drafts on edit, flush on switch and expose a saved indicator only after success. | Keep unsaved text in memory and offer export or retry. Never clear data on parse failure. |
 | Tool lifecycle | Open, focus, suspend, resume and close by stable tool ID. Scope timers and drafts to one workspace. | Closing a view keeps saved content. Destructive actions provide undo or explicit confirmation. |
 | Client overlay | Supply platform-specific presentation via the [shared contract](INTEGRATION.md). | Missing optional assets retain the baseline shell. Incompatible contracts fail before migration. |
-| Native adapter | Probe locally on explicit request. Report prerequisites before work starts. | Decline unsupported actions without changing the host or substituting another target. |
+| Native adapter | None in this repository. Native devices, host probes and prerequisites are DeviceLab engines, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). | Not applicable here. |
 
 ### Storage transition owned by Mac
 

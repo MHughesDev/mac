@@ -15,7 +15,7 @@ The [shared desktop at 38eb6a3](https://github.com/MHughesDev/mac/commit/38eb6a3
 | [#6](https://github.com/MHughesDev/mac/pull/18) · Visual system | Shared tokens, contrast, reduced motion and [200% dock checks](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) | Screen reader and broader browser checks remain |
 | [#7](https://github.com/MHughesDev/mac/pull/17) · Release checks | [Packaged browser checks](https://github.com/MHughesDev/mac/actions/runs/49178200252) reject missing controls and stray files | Deployment requires a separate release decision |
 | [#8](https://github.com/MHughesDev/mac/pull/19) · Client contract and [backups](https://github.com/MHughesDev/mac/pull/24) | Desktop and mobile fixtures verify independent data and fresh IDs on import | See the [reviewed mobile pin](https://github.com/MHughesDev/ios/pull/27) for the exact candidate and check status |
-| [#9](https://github.com/MHughesDev/mac/pull/22) · Local control | [Two temporary Tasks workspaces](CONTROL.md#optional-tasks-demonstration) exercise grants, expiry, pause and human takeover | Add-task input only. No external agent connection or production admission |
+| [#9](https://github.com/MHughesDev/mac/pull/22) · Local control | A prototype exercised grants, expiry, pause and human takeover on two Tasks workspaces | Removed 2026-12-14. Agent control lives in DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md) |
 
 The [roadmap](ROADMAP.md) defines the remaining evidence gates. The scenarios below describe the intended experience.
 
@@ -29,7 +29,7 @@ The [roadmap](ROADMAP.md) defines the remaining evidence gates. The scenarios be
 ## Long horizon
 
 - Deliver a cohesive personal environment with accessible system controls, files, search, offline tools, import/export and an opt-in app SDK. Keep basic use independent of developer tooling and commercial products.
-- Running real Mac applications is out of scope here. It is done in DeviceLab macOS VMs (`apple_vz`), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr). The earlier binary-compatibility research was [archived](COMPATIBILITY.md#archived-binary-compatibility-research).
+- Running real Mac applications is out of scope here. It is done in DeviceLab macOS VMs (`apple_vz`), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The earlier binary-compatibility research was [archived](COMPATIBILITY.md#archived-binary-compatibility-research).
 - Keep one current interface across generations. Allow deliberate historical styles. Preserve users’ existing selections and distinguish unsupported, unavailable and untested behavior.
 - Use original branding, art, sounds and implementation. Reproduce useful interaction patterns with independently designed controls. Respect software licenses and keep third-party service access optional.
 

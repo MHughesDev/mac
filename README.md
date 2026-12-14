@@ -2,7 +2,7 @@
 
 Use Notes beside Tasks, keep a timer running and reopen your last desktop in a browser. Each workspace remembers its own documents, appearance and window arrangement. Choose a style inspired by macOS 15 or 26.
 
-**Orbit runs its own built-in tools.** The browser workspace cannot install or launch Mac applications. See [tested capabilities](VISION.md#what-someone-can-do-today). Real macOS software runs in DeviceLab macOS VMs (`apple_vz`), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr). The earlier binary-compatibility research was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research); see [Compatibility](COMPATIBILITY.md#archived-binary-compatibility-research).
+**Orbit runs its own built-in tools.** The browser workspace cannot install or launch Mac applications. See [tested capabilities](VISION.md#what-someone-can-do-today). Real macOS software runs in DeviceLab macOS VMs (`apple_vz`), per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The earlier binary-compatibility research was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research); see [Compatibility](COMPATIBILITY.md#archived-binary-compatibility-research).
 
 ![Desktop workspace](preview.png)
 
@@ -44,7 +44,7 @@ The copy includes notes, tasks, drafts, wallpaper and icon preferences. Running 
 
 ## Contributing
 
-Start with the [engineering handoff](START_HERE.md), [architecture decisions](DECISIONS.md) and [test commands](TESTING.md). The [roadmap](ROADMAP.md) defines the evidence required for each milestone. See the [browser API](CONTRACT_V1.md), [local control prototype](CONTROL.md) and [compatibility policy](COMPATIBILITY.md) before proposing integrations.
+Start with the [engineering handoff](START_HERE.md), [architecture decisions](DECISIONS.md) and [test commands](TESTING.md). The [roadmap](ROADMAP.md) defines the evidence required for each milestone. See the [browser API](CONTRACT_V1.md) and [compatibility policy](COMPATIBILITY.md) before proposing integrations. Host discovery and agent control belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).
 
 The shared shell and build scripts live in `orbit/`. The [mobile client](https://github.com/MHughesDev/ios) pins this repository by commit. Each client supplies its own profiles. Native Simulator support requires a compatible Mac and Xcode. No native helper ships in the static site.
 

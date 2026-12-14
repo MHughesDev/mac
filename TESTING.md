@@ -29,8 +29,6 @@ The smoke harness serves dist on ephemeral loopback. Keep the default screenshot
 | Workspace durability | Legacy fixture, empty state, Unicode, long title, invalid storage and denied writes preserve recovery options. Never overwrite a different workspace. |
 | Accessibility | Tab through primary actions, operate with Enter and Escape, restore focus and verify visible text at 200% zoom and reduced motion. |
 | Layout | 1280×720, 1440×900 and 360px fallback. Move windows and resize with a draft open. |
-| Host failure | Missing Xcode or a non-Mac host must leave the browser functional. Test paths with spaces and process timeouts. |
-| Control milestone | Under concurrent activity pause input, revoke grants, restart and validate no leaked frames or commands between sessions. |
 
 The browser job runs these checks on Linux. Add applicable matrix cases with every feature. A reduced viewport models zoom but cannot establish real zoom or screen reader behavior. Before claiming everyday readiness test an offline reload after installation, failed storage and recovery of a real draft. For performance, record median of five cold starts on a reference 8 GB machine, targeting a usable local UI in two seconds. Measure input-to-paint p95 under 100 ms for 100 built-in tool actions. Record the host and any misses. Exclude native boot time and report it separately.
 
@@ -50,4 +48,3 @@ Run `python windows_smoke.py` after packaging for desktop window arrangement, te
 
 - For browser zoom, use a temporary profile at 1280 × 720. Select 200% under Chromium’s Appearance settings. At device scale 1 the page should now see a 640 × 360 CSS viewport and device pixel ratio 2. Try all five dock actions in light, dark and forced-color modes and use Escape after each. [Recorded results](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) cover Chromium on Linux.
 - For [recovery and downgrade](https://github.com/MHughesDev/mac/issues/3#issuecomment-7682636963), serve the legacy build from 16c1562 and the new build on distinct paths under one disposable origin. Restart the browser with the same temporary profile between builds. Verify the old build sees its original note, and the new build still has the recovered draft and both open tools.
-- Run the [optional Tasks demonstration](CONTROL.md#optional-tasks-demonstration) for explicit console control. The ordinary test suite runs the two-session regression headlessly. Test only disposable workspaces.
