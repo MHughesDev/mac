@@ -139,8 +139,11 @@ final class ExecTests: XCTestCase {
         // The background child was in the same group and was killed too.
         let pid = try XCTUnwrap(Int32(String(decoding: try Data(contentsOf: pidFile), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
+        // SIGKILL is delivered at once but the child dies asynchronously:
+        // poll, with a deadline far beyond the usual few milliseconds.
         var gone = false
-        for _ in 0..<50 {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
             if !isRunning(pid) { gone = true; break }
             Thread.sleep(forTimeInterval: 0.05)
         }

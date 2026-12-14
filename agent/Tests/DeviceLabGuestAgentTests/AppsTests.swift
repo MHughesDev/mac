@@ -380,17 +380,30 @@ final class AppTerminatorTests: XCTestCase {
         func forceQuit() { _ = kill(pid, SIGKILL) }
     }
 
-    private func spawn(_ script: String) throws -> Process {
+    /// Starts `sh -c "<setup>: > <marker>; exec sleep 30"` and returns once
+    /// the shell has run `setup` (a `trap`, say): a SIGTERM that arrives
+    /// before the trap is installed kills the shell, which is not what a test
+    /// of an app that ignores the quit means to check. (A fixed 0.1 s wait
+    /// used to stand in for this, and lost the race on a busy machine.) The
+    /// marker is a file, not a pipe on stdout: Foundation's `Process` on
+    /// Linux then stops reporting `isRunning` correctly.
+    private func spawn(_ setup: String) throws -> Process {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("dlterm-\(UUID().uuidString.prefix(8))").path
+        defer { _ = unlink(marker) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script]
+        p.arguments = ["-c", "\(setup): > '\(marker)'; exec sleep 30"]
         try p.run()
-        Thread.sleep(forTimeInterval: 0.1) // let the shell install its trap
+        let deadline = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: marker) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker), "the shell did not start")
         return p
     }
 
     func testQuitsGracefullyFirst() throws {
-        let p = try spawn("exec sleep 30")
+        let p = try spawn("")
         let started = Date()
         try AppTerminator.terminate([Child(process: p)], graceful: 5, forced: 1, isAlive: { _ in p.isRunning })
         XCTAssertLessThan(Date().timeIntervalSince(started), 4)
@@ -400,7 +413,7 @@ final class AppTerminatorTests: XCTestCase {
     }
 
     func testForcesAnAppThatIgnoresTheQuit() throws {
-        let p = try spawn("trap '' TERM; exec sleep 30")
+        let p = try spawn("trap '' TERM; ")
         try AppTerminator.terminate([Child(process: p)], graceful: 0.4, forced: 3, isAlive: { _ in p.isRunning })
         p.waitUntilExit()
         XCTAssertEqual(p.terminationStatus, SIGKILL)
