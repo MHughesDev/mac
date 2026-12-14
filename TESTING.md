@@ -1,53 +1,38 @@
-# Orbit Desktop test and release gates
+# Tests and checks
 
-## Fresh checkout
+CI (`.github/workflows/check.yml`) runs everything below on every PR and on `main`.
 
-Run from the repository root with Node 22, Python 3.12 and Chromium. Use an isolated Python environment. On systems without a browser installation use the Playwright-managed Chromium.
+## Rust: core, headless command and window
+
+From the repository root (a Cargo workspace: `core`, `cli`, `app/src-tauri`). The window crate embeds the built frontend, so build the frontend first:
 
 ```sh
-python -m pip install playwright==1.55.0
-python -m playwright install chromium
-node --test test.js
-python -m unittest
-python orbit/build.py
-python smoke.py
-python storage_smoke.py
-python tools_smoke.py
-python windows_smoke.py
-cp LICENSE dist/LICENSE
-if test -f NOTICE; then cp NOTICE dist/NOTICE; fi
-python tests/browser/release.py
+(cd app && bun install --frozen-lockfile && bun run build)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-The smoke harness serves dist on ephemeral loopback. Keep the default screenshot unchanged unless intentionally refreshing it with UPDATE_PREVIEW=1. Review the rendered page. Record dependency, platform and skipped checks in every PR.
+On Linux the window crate needs WebKitGTK (`libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev`). Without those packages, check the core and the headless command alone with `cargo test -p macos-emulator-core -p macos-emulator-cli`.
 
-## Acceptance matrix
+What the tests cover:
 
-| Scenario | Required observation |
-| --- | --- |
-| Existing smoke | Create every profile, reject a different major, compare a patch, change settings, reload the original note and completed task. |
-| Workspace durability | Legacy fixture, empty state, Unicode, long title, invalid storage and denied writes preserve recovery options. Never overwrite a different workspace. |
-| Accessibility | Tab through primary actions, operate with Enter and Escape, restore focus and verify visible text at 200% zoom and reduced motion. |
-| Layout | 1280×720, 1440×900 and 360px fallback. Move windows and resize with a draft open. |
+- **The state machine** follows DeviceLab's lab FSM, including invalid transitions, quarantine, and the words as they serialize.
+- **The device spec** has limits and a stable JSON shape.
+- **The store** saves, lists and removes devices atomically, refuses ids that are not UUIDs, and reports corrupt records.
+- **The `Emulator` facade** runs the whole lifecycle against a fake backend, handles failures (start goes to `error`, a failed reset to `quarantined`) and keeps nothing after a failed create. The stub backends change nothing.
+- **The backend stubs** answer `not implemented`, and exactly one backend is available on each host.
+- **`macos-emulator`** is run as a built binary: `--version`, and `--headless` printing the version and exiting with status 3 because `devicelab-emu/1` is not implemented yet.
 
-The browser job runs these checks on Linux. Add applicable matrix cases with every feature. A reduced viewport models zoom but cannot establish real zoom or screen reader behavior. Before claiming everyday readiness test an offline reload after installation, failed storage and recovery of a real draft. For performance, record median of five cold starts on a reference 8 GB machine, targeting a usable local UI in two seconds. Measure input-to-paint p95 under 100 ms for 100 built-in tool actions. Record the host and any misses. Exclude native boot time and report it separately.
+The `rust` job runs these on ubuntu-latest. The `rust-check` job runs `cargo check --workspace --all-targets --locked` on windows-latest and macos-latest, so the window builds on all three platforms.
 
-For a shared change run the mobile fixture with the candidate Mac checkout in a temporary worktree. Verify the unmodified pinned client independently. Never move the production pin from the Mac PR.
+## Frontend
 
-## Delivery
+```sh
+cd app && bun install --frozen-lockfile && bun run typecheck && bun run build
+```
 
-Submit a scoped PR with issue, checks, supplied evidence, migration impact and rollback. Wait for the browser job to pass on the exact head. The deployment job is intentionally skipped for PRs. Merge after review and check main. A release uses the verified static artifact. Only deploy when requested via manual dispatch on main with Pages configured. Smoke the published URL and revert via PR to the last verified build on regression. No automatic production updates, telemetry or private uploads.
-
-Run `python verify_handoff.py` to check local links, required handoff documents and the six lanes. Pass another checkout path to validate the mobile docs.
-
-The personal tools smoke test exercises literal markup, Unicode search and UTF-8 downloads, draft recovery across tool switches and reloads, edits, scoped undo and a narrow panel. To roll back the tools UI, revert the tools change without clearing IndexedDB. The earlier single-note editor displays only the active note. Reinstall the newer build to reach the other notes and task drafts.
-
-Run `python windows_smoke.py` after packaging for desktop window arrangement, text selection, launcher focus, narrow viewport recovery, reload and workspace isolation. The mobile overlay fixture also covers Escape and Close with keyboard focus restoration.
-
-## Independent release checks
-
-- For browser zoom, use a temporary profile at 1280 × 720. Select 200% under Chromium’s Appearance settings. At device scale 1 the page should now see a 640 × 360 CSS viewport and device pixel ratio 2. Try all five dock actions in light, dark and forced-color modes and use Escape after each. [Recorded results](https://github.com/MHughesDev/mac/issues/6#issuecomment-7682637228) cover Chromium on Linux.
-- For [recovery and downgrade](https://github.com/MHughesDev/mac/issues/3#issuecomment-7682636963), serve the legacy build from 16c1562 and the new build on distinct paths under one disposable origin. Restart the browser with the same temporary profile between builds. Verify the old build sees its original note, and the new build still has the recovered draft and both open tools.
+To see the window on Linux without the dev server, run `cargo build -p macos-emulator-app --features custom-protocol` and then `target/debug/macos-emulator-app`. Without `custom-protocol`, a debug build loads `http://127.0.0.1:5173` (`bun run dev`). Set `MACOS_EMULATOR_DATA_DIR` to keep it away from your real data directory.
 
 ## macOS guest agent
 

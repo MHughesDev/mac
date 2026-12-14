@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: the core's commands (app_info, list_devices, device_action) and the core events.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

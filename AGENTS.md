@@ -1,17 +1,24 @@
-# Orbit Desktop session handoff
+# macOS Emulator: agent context
 
-See [START_HERE.md](START_HERE.md) for the first session and six assignment prompts.
+This repository is the **macOS Emulator** (DeviceLab [ADR-0030](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0030-apple-emulators-as-standalone-products.md)). It is a standalone desktop app that runs real macOS: QEMU with OpenCore on Windows, Linux and Intel Macs, and Apple's Virtualization framework on Apple silicon. It also has a headless mode that DeviceLab drives. The PR plan is DeviceLab's [`docs/roadmap/apple-emulators-plan.md`](https://github.com/MHughesDev/device_lab/blob/master/docs/roadmap/apple-emulators-plan.md) (MAC-E1 to MAC-E7). Pick work from it.
 
-Read the [accepted architecture decisions](DECISIONS.md) before changing shared boundaries. They govern implementation direction.
+## Layout
 
+- `core/` (`macos-emulator-core`): everything about devices, including the spec, the lifecycle, the backends (`qemu`, `vz`), the store and the `Emulator` facade.
+- `cli/` (`macos-emulator`): the headless command. `src/devicelab_emu.rs` is where `devicelab-emu/1` goes (MAC-E4).
+- `app/`: the window. It is a Tauri v2 shell in `app/src-tauri` with a React 19 + Vite + TypeScript frontend in `app/src`.
+- `agent/`: the in-guest agent (Swift, `devicelab-guest/1`). It has its own README and CI job.
 
-Start by reading [Vision](VISION.md), [Roadmap](ROADMAP.md), [Architecture](ARCHITECTURE.md), [Integration](INTEGRATION.md), [Design](DESIGN.md), [Compatibility](COMPATIBILITY.md) and [Testing](TESTING.md). Use [Tasks](TASKS.md) for the original ownership boundaries. Select an unclaimed [open issue](https://github.com/MHughesDev/mac/issues?q=is%3Aissue+is%3Aopen). Verify the current issue status before acting. These documents describe future goals as well as shipped behavior.
+## Rules
 
-Own the shared shell, build pipeline, workspace storage, desktop surface and public client contract. The mobile repository owns mobile-specific behavior. Host concerns (host discovery and readiness, device and Simulator lifecycle, admission, agent control, consent and audit) belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). Do not add host code here.
+- **One core.** The window and headless mode are thin clients of `macos-emulator-core`. VM logic never goes in `app/` or `cli/`.
+- **Lifecycle words are DeviceLab's.** The states and events in `core/src/state.rs` mirror DeviceLab's `apps/api/app/lab/fsm.py`. Change them only together with DeviceLab.
+- **Contracts live in DeviceLab** (`docs/api/emulator-protocol.md`, `docs/api/guest-protocol.md`). Change the spec there first, then pin the conformance vectors here.
+- **DeviceLab owns resource allocation in headless mode.** The emulator applies what it is asked for and reports what it actually got.
+- **No macOS and no OSK key in the repository**, not even in tests or fixtures. The user downloads macOS from Apple. The OSK key is asked for once and kept in the OS keychain.
+- **Cross-platform.** The core, the CLI and the app must build on Windows, Linux and macOS. Put platform code behind `cfg`. The `vz` backend is Apple-silicon only.
+- If ADR-0030 or the plan does not settle a design choice, say so in the PR ("DRIFT:") and do not decide it silently.
 
-1. Inspect the checkout, uncommitted changes, current main, issue activity and open PRs. Preserve user work. Use a dedicated worktree if the checkout is occupied. Keep core changes compatible with the pinned mobile client.
-2. Work on a feature branch per issue. Define the expected user outcome and a failing test or reproduction. Keep independent lanes in separate worktrees. The session lead handles shared file conflicts and final integration. Use only available parallel capacity.
-3. Keep public code independent of private products. No private source, account data, credentials, Apple assets or OS images. Preserve saved profile IDs. Keep browser storage local. Do not change host settings, buy infrastructure or install runtimes on someone’s behalf.
-4. Run the README checks and review the rendered workspace. Document observed results, blocked tests, compatibility changes and rollback. Update docs when contracts change. Never claim native functionality from a mock.
-5. Submit all work through PRs with linked issues. Never push directly to main or force-push. Merge your own work after review, required approvals and green applicable checks. Resolve failures without disabling checks. Verify main and the resulting commit. Leave a blocked PR open with the specific reason.
-6. Deploy only by manual dispatch after merge and explicit release instruction. No PR deployment. End the session with merged work, outstanding blockers and next issue links. Never silently close unfinished issues.
+## Workflow
+
+Work on a feature branch and open a PR. PRs merge on green CI: run the checks in [TESTING.md](TESTING.md) first. Never push to `main` and never force-push.
