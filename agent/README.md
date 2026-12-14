@@ -231,10 +231,10 @@ On a Mac with Xcode or a Swift toolchain:
 VERSION=0.1.0 agent/packaging/build-pkg.sh
 ```
 
-It builds release arm64 binaries of the daemon and the helper (DeviceLab macOS VMs run on Apple silicon only) and writes to `agent/out/`:
+It builds release **universal** (arm64 + x86_64) binaries of the daemon and the helper with `swift build --arch arm64 --arch x86_64`, and fails unless `lipo -archs` shows both slices (the arm64 slice serves Apple-silicon VZ guests, the x86_64 slice macOS guests under QEMU) and writes to `agent/out/`:
 
-- `devicelab-guest-agent-<version>-macos-arm64.pkg`
-- `devicelab-guest-agent-<version>-macos-arm64.pkg.sha256`
+- `devicelab-guest-agent-<version>-macos-universal.pkg`
+- `devicelab-guest-agent-<version>-macos-universal.pkg.sha256`
 
 `VERSION` must match `AgentInfo.version` in `Sources/DeviceLabGuestAgent/Health.swift`. Signing is optional and comes from the build machine's keychain, never from this repository: `CODESIGN_IDENTITY` (Developer ID Application, signs both binaries with the hardened runtime), `INSTALLER_IDENTITY` (Developer ID Installer, signs the package) and `NOTARY_PROFILE` (a `notarytool` keychain profile; notarizes and staples). Unset, the package is unsigned, which is fine for testing in a VM.
 
