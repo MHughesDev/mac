@@ -25,6 +25,11 @@ macos-emulator-core.workspace = true
 tauri = { version = "2.13", features = [] }
 serde.workspace = true
 serde_json.workspace = true
+directories.workspace = true
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [features]
 # Serve the built frontend (app/dist) instead of the dev server. `tauri build` turns it on.
