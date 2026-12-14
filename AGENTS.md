@@ -5,7 +5,7 @@ This repository is the **macOS Emulator** (DeviceLab [ADR-0030](https://github.c
 ## Layout
 
 - `core/` (`macos-emulator-core`): everything about devices, including the spec, the lifecycle, the backends (`qemu`, `vz`), the store and the `Emulator` facade.
-- `cli/` (`macos-emulator`): the headless command. `src/devicelab_emu.rs` is where `devicelab-emu/1` goes (MAC-E4).
+- `cli/` (`macos-emulator`): the headless command. `src/devicelab_emu/` serves `devicelab-emu/1` (MAC-E4); `conformance/` is DeviceLab's vectors for it, pinned in `conformance/DEVICELAB_SHA` and refreshed with `cli/scripts/fetch-conformance.sh`.
 - `app/`: the window. It is a Tauri v2 shell in `app/src-tauri` with a React 19 + Vite + TypeScript frontend in `app/src`.
 - `agent/`: the in-guest agent (Swift, `devicelab-guest/1`). It has its own README and CI job.
 
