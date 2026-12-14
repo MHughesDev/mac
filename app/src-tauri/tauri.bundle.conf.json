@@ -3,7 +3,7 @@
   "bundle": {
     "active": true,
     "externalBin": ["binaries/macos-emulator"],
-    "resources": { "stage/qemu/**/*": "qemu/" },
+    "resources": { "stage/qemu": "qemu" },
     "licenseFile": "../../LICENSE",
     "longDescription": "Real macOS in a window on Windows, Linux and Intel Macs (QEMU), and on Apple silicon (Virtualization framework). Also a headless command that DeviceLab drives.",
     "linux": {

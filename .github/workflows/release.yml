@@ -97,7 +97,8 @@ jobs:
         shell: bash
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      SIGN: ${{ github.event_name != 'pull_request' }}
+      # Not called SIGN: linuxdeploy's AppImage plugin reads $SIGN and tries to GPG-sign when it is set at all.
+      RELEASE_SIGNING: ${{ github.event_name != 'pull_request' }}
       NO_STRIP: 'true'
       APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
@@ -174,7 +175,7 @@ jobs:
 
       # --- signing, only on tags and dispatch, only when the secrets are there ---
       - name: Windows signing certificate
-        if: runner.os == 'Windows' && env.SIGN == 'true'
+        if: runner.os == 'Windows' && env.RELEASE_SIGNING == 'true'
         env:
           PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
           PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
@@ -191,7 +192,7 @@ jobs:
           echo "TAURI_EXTRA_CONFIG=$RUNNER_TEMP/sign.conf.json" >> "$GITHUB_ENV"
           echo "Signing with Authenticode."
       - name: macOS signing identity
-        if: runner.os == 'macOS' && env.SIGN == 'true'
+        if: runner.os == 'macOS' && env.RELEASE_SIGNING == 'true'
         env:
           P12: ${{ secrets.MACOS_SIGNING_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
@@ -280,7 +281,7 @@ jobs:
           $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\macOS Emulator'
-          Get-ChildItem $dir | Format-Table Name, Length
+          Get-ChildItem $dir -Recurse -File | Select-Object -First 400 | ForEach-Object { $_.FullName.Substring($dir.Length) }
           foreach ($f in 'macos-emulator.exe', 'macos-emulator-app.exe', 'qemu\qemu-system-x86_64.exe', 'qemu\qemu-img.exe', 'qemu\share\edk2-x86_64-code.fd', 'qemu\share\edk2-i386-vars.fd', 'qemu\licenses\QEMU-COPYING-GPL-2.0.txt', 'qemu\SOURCE.txt') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "$f was not installed in $dir" }
           }
