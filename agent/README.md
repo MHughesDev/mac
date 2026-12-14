@@ -166,6 +166,15 @@ Under QEMU the host reaches the guest the other way round. QEMU's user-mode netw
 
 **Reconnect and backoff.** A failed attempt (the host or the guest network is not there yet, `guestfwd` accepts and then drops because the emulator is not listening) or a dropped connection waits **1 s, 2 s, 4 s, 8 s, then 15 s** between attempts, plus or minus 20% jitter, so the agent never spins and costs at most a connect every 15 s while the host is away. A connection that lasted 30 s or more starts the schedule over at 1 s. A missing or invalid dial-out file is not an error: the agent looks again every 15 s, so DeviceLab may write it after the agent starts. The delays are in `DialBackoff`; the tests drive the loop with a manual clock rather than sleeping.
 
+**What the agent logs** (`/Library/Logs/DeviceLab/guest-agent.log`), to tell the usual situations apart:
+
+| Log line | Meaning |
+|---|---|
+| `dial-out is not configured` | no `guest-dialout` file (normal on a VZ guest); looked at again every 15 s |
+| `dial-out configuration is invalid: ...` | the file is not exactly one `IPv4:PORT` line |
+| `dial-out: cannot connect to ...: connect: Connection refused` or `timed out` | the guest network or the emulator's forward is not up yet; retried per the backoff |
+| `dial-out: connected to ...` then `connection ... ended` at once | `guestfwd` is up but the emulator is not accepting yet, or it refused the `hello`; retried per the backoff |
+
 **The dial-out file**, `/Library/Application Support/DeviceLab/guest-dialout`, next to `guest-token`, which the emulator writes onto the first-boot config drive and the installer or first-boot script copies into place:
 
 ```
@@ -186,7 +195,7 @@ Exactly one `ADDRESS:PORT` line; `ADDRESS` is a dotted-quad IPv4 address (never 
 sudo sh -c 'echo 10.0.2.100:7070 > "/Library/Application Support/DeviceLab/guest-dialout"'
 ```
 
-(the address and port are the `guestfwd` rule shown in DeviceLab's device details), or run the agent once by hand: `sudo /usr/local/libexec/devicelab/devicelab-guest-agent --dial 10.0.2.100:7070`. The token still has to be in `guest-token` (see below). To check from the host that the guest reaches it, run `nc 10.0.2.100 7070` in the guest: a connection that opens and then waits is the forward working; one closed at once means the emulator is not listening yet.
+(the address and port are those of the emulator's `guestfwd` rule; the default is `10.0.2.100:7070`), or run the agent once by hand: `sudo /usr/local/libexec/devicelab/devicelab-guest-agent --dial 10.0.2.100:7070`. The token still has to be in `guest-token` (see below). To check from the host that the guest reaches it, run `nc 10.0.2.100 7070` in the guest: a connection that opens and then waits is the forward working; one closed at once means the emulator is not listening yet.
 
 ## Token
 
