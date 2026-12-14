@@ -29,6 +29,8 @@ tempfile.workspace = true
 flate2.workspace = true
 base64 = "0.22"
 jsonschema = { version = "0.30", default-features = false }
+tungstenite = "0.30.0"
+jpeg-encoder = "0.6.1"
 # The fake GitHub and Apple servers of core/tests/common, which the conformance run points the emulator at.
 num-bigint = "0.4"
 sha2 = "0.10"

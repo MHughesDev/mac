@@ -28,13 +28,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use macos_emulator_core::backend::HostCheck;
-use macos_emulator_core::{DeviceId, Emulator};
+use macos_emulator_core::{BackendKind, DeviceId, Emulator};
 use serde_json::{json, Map, Value};
 
 use super::catalog::{Catalog, Limits};
 use super::device::{Dev, DevState, PState};
 use super::logs::Logs;
-use super::setup::{QemuSetup, SetupFlow};
+use super::setup::{QemuSetup, SetupFlow, VzSetup};
 use super::wire::{self, Envelope, Line, PResult, ProtoError};
 use super::PROTOCOL;
 
@@ -90,6 +90,10 @@ pub(crate) const DEFINED: &[&str] = &[
     "input_key",
     "input_text",
     "input_button",
+    // Revision 1.1's additions: defined by the protocol, not offered here, so they answer `unsupported`.
+    "open_url",
+    "set_location_route",
+    "set_orientation",
 ];
 
 /// What brings the process to an end.
@@ -116,21 +120,24 @@ pub struct ServerConfig {
     /// The emulator's release number (`hello`'s `emulator.version`).
     pub version: String,
     pub host_cpus: u32,
-    /// How often a running setup is asked whether the guest has finished it.
-    pub setup_poll: std::time::Duration,
 }
 
 impl ServerConfig {
-    /// The defaults of the real emulator on `emulator`: the macOS catalog and the interactive setup flow.
+    /// The defaults of the real emulator on `emulator`: the macOS catalog and the setup flow of its backend.
     pub fn new(token: String, emulator: Emulator) -> Self {
+        let kind = emulator.backend_kind();
+        let catalog = Catalog::for_backend(kind, emulator.store().root());
+        let setup: Arc<dyn SetupFlow> = match kind {
+            BackendKind::Qemu => Arc::new(QemuSetup),
+            BackendKind::Vz => Arc::new(VzSetup),
+        };
         ServerConfig {
             token,
             emulator,
-            catalog: Catalog::macos_qemu(),
-            setup: Arc::new(QemuSetup),
+            catalog,
+            setup,
             version: macos_emulator_core::VERSION.to_string(),
             host_cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
-            setup_poll: std::time::Duration::from_secs(3),
         }
     }
 }
@@ -207,7 +214,6 @@ pub(crate) struct Inner {
     catalog: Catalog,
     limits: Limits,
     setup_flow: Arc<dyn SetupFlow>,
-    setup_poll: std::time::Duration,
     version: String,
     host_cpus: u32,
     pub(crate) logs: Logs,
@@ -238,7 +244,7 @@ fn tokens_equal(a: &str, b: &str) -> bool {
 impl Server {
     /// Opens the devices in the emulator's store (each starts `stopped`, or `error` when its files are damaged).
     pub fn new(cfg: ServerConfig) -> Result<Server, String> {
-        let limits = Limits::for_host(cfg.host_cpus);
+        let limits = Limits::for_backend(cfg.emulator.backend_kind(), cfg.host_cpus);
         let inner = Arc::new(Inner {
             token: cfg.token,
             emu: cfg.emulator,
@@ -247,7 +253,6 @@ impl Server {
             setup_flow: cfg.setup,
             version: cfg.version,
             host_cpus: cfg.host_cpus,
-            setup_poll: cfg.setup_poll,
             logs: Logs::new(),
             devices: Mutex::new(BTreeMap::new()),
             conns: Mutex::new(Vec::new()),
@@ -290,9 +295,6 @@ impl Server {
     pub fn start_monitor(&self) {
         let inner = self.inner.clone();
         std::thread::spawn(move || inner.monitor());
-        // Watching setup can wait on the guest, so it has its own thread.
-        let inner = self.inner.clone();
-        std::thread::spawn(move || inner.watch_setup());
     }
 
     /// The hook that marks a device's setup `done`: the installer or first-boot flow has finished (MAC-E3's detector
@@ -333,14 +335,22 @@ impl Inner {
         caps
     }
 
-    /// Whether snapshots of a running device work: QEMU's live `savevm`, which WHPX cannot do.
+    /// Whether snapshots of a running device work: QEMU's live `savevm`, which WHPX cannot do; the Virtualization
+    /// framework's saved machine state, which the helper reports (macOS 14 and later).
     fn snapshot_live(&self) -> bool {
-        self.host().accelerator.as_deref() != Some("whpx")
+        let host = self.host();
+        host.live_snapshots
+            .unwrap_or_else(|| host.accelerator.as_deref() != Some("whpx"))
+    }
+
+    /// Whether the screen is served as `frames` (and input goes through the backend) instead of RFB.
+    pub(crate) fn frames_screen(&self) -> bool {
+        self.emu.backend_kind() == BackendKind::Vz
     }
 
     pub(crate) fn log(&self, device: Option<&str>, level: &'static str, msg: &str) {
         let source = if device.is_some() && level != "info" {
-            "qemu"
+            self.emu.backend_kind().as_str()
         } else {
             "emulator"
         };
@@ -528,21 +538,20 @@ impl Inner {
 
     fn hello_result(&self) -> Value {
         let host = self.host();
-        let images: Vec<Value> = self
-            .catalog
-            .images
+        let all_images = self.catalog.all_images();
+        let images: Vec<Value> = all_images
             .iter()
             .map(|i| {
                 json!({
                     "id": i.id,
                     "os": {"family": "macos", "name": i.name, "version": i.version},
-                    "arch": "x86_64",
-                    "ready": false,
+                    "arch": self.catalog.arch,
+                    "ready": self.catalog.is_ready(i),
                     "setup": if self.setup_flow.automatic(&i.id) { "automatic" } else { "interactive" },
                 })
             })
             .collect();
-        let image_ids: Vec<&str> = self.catalog.images.iter().map(|i| i.id.as_str()).collect();
+        let image_ids: Vec<&str> = all_images.iter().map(|i| i.id.as_str()).collect();
         let models: Vec<Value> = self
             .catalog
             .models
@@ -572,7 +581,7 @@ impl Inner {
                 "accelerator": host.accelerator,
             },
             "capabilities": self.capabilities(),
-            "screens": ["rfb"],
+            "screens": [if self.frames_screen() { "frames" } else { "rfb" }],
             "images": images,
             "models": models,
             "limits": self.limits.to_json(),

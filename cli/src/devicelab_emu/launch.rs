@@ -13,6 +13,22 @@ use super::{Cause, Server, ServerConfig, PROTOCOL};
 /// The environment variable that carries the control token.
 pub const TOKEN_ENV: &str = "DEVICELAB_EMU_TOKEN";
 
+/// The environment variable that picks the backend, for development and tests (`qemu` or `vz`). Without it the host
+/// decides: `vz` on Apple-silicon Macs, `qemu` everywhere else.
+pub const BACKEND_ENV: &str = "MACOS_EMULATOR_BACKEND";
+
+fn backend_kind() -> Result<BackendKind, Failure> {
+    match std::env::var(BACKEND_ENV).ok().as_deref() {
+        None | Some("") => Ok(BackendKind::for_host()),
+        Some("qemu") => Ok(BackendKind::Qemu),
+        Some("vz") => Ok(BackendKind::Vz),
+        Some(other) => fail(
+            EXIT_USAGE,
+            format!("{BACKEND_ENV} must be qemu or vz, not {other:?}"),
+        ),
+    }
+}
+
 /// How the process ends.
 pub const EXIT_OK: u8 = 0;
 pub const EXIT_START: u8 = 1;
@@ -124,13 +140,7 @@ fn serve(opts: Options) -> Result<(), Failure> {
             )
         }
     };
-    let emulator = Emulator::for_host(store);
-    if emulator.backend_kind() == BackendKind::Vz {
-        return fail(
-            EXIT_START,
-            "this build has no Apple Virtualization backend yet; headless mode needs QEMU",
-        );
-    }
+    let emulator = Emulator::new(store, backend_kind()?.instantiate());
     let server = Server::new(ServerConfig::new(token, emulator)).map_err(|e| Failure {
         status: EXIT_START,
         message: e,

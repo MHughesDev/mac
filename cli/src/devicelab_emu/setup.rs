@@ -6,8 +6,12 @@
 //! replaces it: every image is `interactive`, a person finishes the installer on the screen, and
 //! [`Server::finish_setup`](super::server::Server::finish_setup) is the hook that marks it done.
 
+use std::time::Duration;
+
 use macos_emulator_core::backend::qemu::CLEAN_SNAPSHOT;
 use macos_emulator_core::{DeviceId, Emulator, Result};
+
+use super::guest;
 
 /// A device's setup phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -39,16 +43,30 @@ pub trait SetupFlow: Send + Sync {
     /// Whether devices made from this image finish setup without a person: `create` then leaves `setup` `done`.
     fn automatic(&self, image: &str) -> bool;
 
-    /// Installs the OS on a new device whose image is automatic (`create` runs it while the device is `creating`).
-    /// The default has nothing to install.
+    /// Whether `create` installs the OS itself while the device is `creating` (with `progress` events). Default: when
+    /// the image is automatic. The Virtualization framework installs from an IPSW but still needs a person for
+    /// Setup Assistant, so its images are interactive and install.
+    fn installs(&self, image: &str) -> bool {
+        self.automatic(image)
+    }
+
+    /// Installs the OS on a new device (`create` runs it while the device is `creating`, when
+    /// [`installs`](Self::installs)). The default has nothing to install.
     fn install(&self, _emulator: &Emulator, _id: &DeviceId, _progress: Progress<'_>) -> Result<()> {
         Ok(())
     }
 
-    /// Whether the guest says its setup is finished: the guest agent has dialed in and answered `health`. The server
-    /// asks every few seconds while a device runs its setup, and finishes the setup when this is true. The default
-    /// never says so (a person finishes setup through [`Server::finish_setup`](super::server::Server::finish_setup)).
-    fn guest_finished(&self, _emulator: &Emulator, _id: &DeviceId, _guest_token: &str) -> bool {
+    /// Whether a running device whose setup is `in_progress` has finished it: polled by the server every few
+    /// seconds, which then calls [`take_baseline`](Self::take_baseline) and marks `setup` `done`. `guest_channel` is
+    /// the loopback port of the guest agent's byte stream, when the device has one. The default never finishes (the
+    /// hook [`Server::finish_setup`](super::server::Server::finish_setup) does).
+    fn finished(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        _guest_token: &str,
+        _guest_channel: Option<u16>,
+    ) -> bool {
         false
     }
 
@@ -74,9 +92,9 @@ impl SetupFlow for InteractiveSetup {
 
 /// The real QEMU flow (MAC-E3): the person (or DeviceLab's automation) installs macOS on the device's screen, the
 /// provisioning disk puts the guest agent in, and the agent dials out to the emulator over the guest's network
-/// (`guest-dialout`). The first `health` it answers with the device's token means installation and first boot are
-/// done: the `clean` baseline is taken of the running VM, the core marks its own setup `done`, and the server sends
-/// the `setup` event. This is the same signal MAC-E7 uses on the Virtualization framework.
+/// (`guest-dialout`, `10.0.2.100:7070`, relayed by QEMU to the loopback channel). The first `health` it answers with
+/// the device's token means installation and first boot are done: the `clean` baseline is taken of the running VM,
+/// the core marks its own setup `done`, and the server sends the `setup` event. The same signal as [`VzSetup`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QemuSetup;
 
@@ -85,24 +103,74 @@ impl SetupFlow for QemuSetup {
         false
     }
 
-    fn guest_finished(&self, emulator: &Emulator, id: &DeviceId, token: &str) -> bool {
-        let Ok(Some(rt)) = emulator.runtime(id) else {
+    fn finished(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        guest_token: &str,
+        guest_channel: Option<u16>,
+    ) -> bool {
+        let Some(port) = guest_channel else {
             return false;
         };
-        let Some(port) = rt.guest_channel else {
-            return false;
-        };
-        super::guest::call(
+        guest::call(
             port,
-            token,
+            guest_token,
             "health",
             serde_json::json!({}),
-            std::time::Duration::from_secs(2),
+            Duration::from_secs(3),
         )
         .is_ok()
     }
 
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
         emulator.finish_setup_running(id).map(drop)
+    }
+}
+
+/// The setup of a Virtualization device: macOS is installed from an IPSW at `create`; at the first start a person
+/// finishes Setup Assistant and installs the guest agent from the shared folder (its `INSTALL.txt`); the setup is
+/// finished when the agent answers on vsock with the device's guest token. Then the baseline is the `clean`
+/// snapshot (with the VM's memory, taken live), and the token leaves the shared folder.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VzSetup;
+
+impl SetupFlow for VzSetup {
+    fn automatic(&self, _image: &str) -> bool {
+        false
+    }
+
+    fn installs(&self, _image: &str) -> bool {
+        true
+    }
+
+    fn install(&self, emulator: &Emulator, id: &DeviceId, progress: Progress<'_>) -> Result<()> {
+        emulator.install(id, progress)
+    }
+
+    fn finished(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        guest_token: &str,
+        guest_channel: Option<u16>,
+    ) -> bool {
+        let Some(port) = guest_channel else {
+            return false;
+        };
+        guest::call(
+            port,
+            guest_token,
+            "health",
+            serde_json::json!({}),
+            Duration::from_secs(3),
+        )
+        .is_ok()
+    }
+
+    fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
+        emulator.snapshot(id, CLEAN_SNAPSHOT)?;
+        let dir = emulator.store().device_dir(id)?;
+        macos_emulator_core::backend::vz::mark_setup_done(&dir)
     }
 }
