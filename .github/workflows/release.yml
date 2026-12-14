@@ -251,7 +251,8 @@ jobs:
           deb="dist/macOS-Emulator-$VERSION-linux-x64.deb"
           dpkg-deb --info "$deb"
           dpkg-deb -c "$deb" | tee "$RUNNER_TEMP/deb.list"
-          for p in ./usr/bin/macos-emulator ./usr/bin/macos-emulator-app; do grep -q " $p\$" "$RUNNER_TEMP/deb.list" || { echo "$p is not in the .deb"; exit 1; }; done
+          # dpkg-deb -c lists paths without a leading ./ in current versions, with it in older ones.
+          for p in usr/bin/macos-emulator usr/bin/macos-emulator-app; do grep -qE " (\./)?$p\$" "$RUNNER_TEMP/deb.list" || { echo "$p is not in the .deb"; exit 1; }; done
           grep -q 'qemu/bin/qemu-system-x86_64$' "$RUNNER_TEMP/deb.list"
           grep -q 'qemu/bin/qemu-img$' "$RUNNER_TEMP/deb.list"
           grep -q 'qemu/share/qemu/edk2-x86_64-code.fd$' "$RUNNER_TEMP/deb.list"
