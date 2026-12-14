@@ -78,6 +78,12 @@ impl Emulator {
     fn check_spec(&self, spec: &DeviceSpec) -> Result<()> {
         spec.validate()?;
         let kind = self.backend.kind();
+        if !kind.models().iter().any(|m| m.id == spec.model.0) {
+            return Err(Error::InvalidSpec(format!(
+                "the {kind} backend does not offer the model {}",
+                spec.model
+            )));
+        }
         if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
             (kind.max_macos_major(), &spec.image)
         {
