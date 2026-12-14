@@ -10,7 +10,7 @@
       "deb": { "section": "devel", "priority": "optional" }
     },
     "windows": {
-      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "languages": ["English"] }
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "languages": ["English"], "template": "windows/installer.nsi" }
     },
     "macOS": { "minimumSystemVersion": "12.0" }
   }
