@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DeviceEditor } from "./components/DeviceEditor";
-import { DeviceManager } from "./components/DeviceManager";
+import { DeviceManager, type DuplicateView } from "./components/DeviceManager";
 import { Display, type DisplayHandle } from "./components/Display";
 import { RuntimeStrip } from "./components/RuntimeStrip";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -69,6 +69,7 @@ export function App() {
   const [fullscreen, setFs] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState(false);
+  const [duplicating, setDuplicating] = useState<DuplicateView | null>(null);
   const [editor, setEditor] = useState<{ device: Device | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [wizard, setWizard] = useState(false);
@@ -351,13 +352,20 @@ export function App() {
             onSelect={setSelectedId}
             onCreate={() => setEditor({ device: null })}
             onEdit={(d) => setEditor({ device: d })}
+            duplicating={duplicating}
             onDuplicate={(d) =>
               void run(
                 async () => {
-                  const copy = await duplicateDevice(d.id, copyName(d.spec.name, devices.map((x) => x.spec.name), info.limits.name_max_chars));
-                  setSelectedId(copy.id);
+                  const name = copyName(d.spec.name, devices.map((x) => x.spec.name), info.limits.name_max_chars);
+                  setDuplicating({ source: d.spec.name, name, fraction: null });
+                  try {
+                    const copy = await duplicateDevice(d.id, name, (fraction) => setDuplicating({ source: d.spec.name, name, fraction }));
+                    setSelectedId(copy.id);
+                  } finally {
+                    setDuplicating(null);
+                  }
                 },
-                `Duplicated ${d.spec.name}. The copy has the same settings and installs macOS afresh.`,
+                `Duplicated ${d.spec.name}. The copy has its own copy of the disk and no snapshots.`,
               )
             }
             onDelete={(d) =>

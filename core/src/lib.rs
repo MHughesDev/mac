@@ -16,6 +16,7 @@
 
 pub mod backend;
 pub mod device;
+pub mod disk;
 pub mod display;
 pub mod emulator;
 pub mod error;
