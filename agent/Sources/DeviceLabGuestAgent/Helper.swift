@@ -174,7 +174,12 @@ public final class SessionHelper: @unchecked Sendable {
         let register = JSONValue.object([
             "id": .int(0), "method": .string("register"), "params": .object(registerParams),
         ])
-        guard connection.sendAll(LineFramer.frame(register)) else { return .disconnected }
+        // The daemon checks the peer before it reads `register` and may
+        // refuse, and hang up, before the register is written: the write then
+        // fails (EPIPE), but the refusal is already in the receive buffer.
+        // Read it, so the helper reports the refusal (and waits
+        // `refusedRetry`) instead of a plain disconnect.
+        let sent = connection.sendAll(LineFramer.frame(register))
         let watching = WatchFlag()
         defer { watching.stop() }
 
@@ -183,7 +188,10 @@ public final class SessionHelper: @unchecked Sendable {
         var registered = false
         while true {
             let n = connection.receive(into: &buffer)
-            if n <= 0 { return registered ? .disconnected : .refused("the daemon closed the connection") }
+            if n <= 0 {
+                if registered || !sent { return .disconnected }
+                return .refused("the daemon closed the connection")
+            }
             framer.append(buffer[0..<n])
             while true {
                 let line: Data
@@ -198,6 +206,8 @@ public final class SessionHelper: @unchecked Sendable {
                     if let error = message["error"] {
                         return .refused(error["message"]?.stringValue ?? "refused")
                     }
+                    // Unsent register: whatever came is no acceptance of it.
+                    guard sent else { return .disconnected }
                     registered = message["result"]?["ok"] == .bool(true)
                     if registered {
                         log("registered with the daemon: \(offer.methods.joined(separator: ","))"

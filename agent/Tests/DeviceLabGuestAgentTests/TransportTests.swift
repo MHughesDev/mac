@@ -84,6 +84,40 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(try host.readMessage()["error"]?["code"], .string("unknown_method"))
     }
 
+    func testAClosedListenerNeverAcceptsOnAReusedDescriptor() throws {
+        // A server's accept loop can be between "not stopped" and accept()
+        // when it is stopped. The closed listener's descriptor number then
+        // goes to the next socket the process opens (in the tests, the next
+        // test's listener), and an accept() on the stale number would take
+        // that listener's peers. After closeListener, acceptConnection must
+        // fail without touching the descriptor.
+        let old = try SocketListener.unix(path: "/tmp/dlgo-\(UUID().uuidString.prefix(8)).sock")
+        let staleFD = old.fd
+        old.closeListener()
+        // Open listeners until one has the old number (normally the first:
+        // the lowest free number is used).
+        var listeners: [SocketListener] = []
+        defer { listeners.forEach { $0.closeListener() } }
+        var paths: [String] = []
+        for _ in 0..<32 {
+            let path = "/tmp/dlgn-\(UUID().uuidString.prefix(8)).sock"
+            let l = try SocketListener.unix(path: path)
+            listeners.append(l)
+            paths.append(path)
+            if l.fd == staleFD { break }
+        }
+        let reused = try XCTUnwrap(listeners.last)
+        // (Should another thread have taken the number for good, the checks
+        // below still hold; they just prove less.)
+        // Two peers, so a regression shows as a failure, not a hang.
+        let peers = try (0..<2).map { _ in try SocketConnection.connectUnix(path: try XCTUnwrap(paths.last)) }
+        defer { peers.forEach { $0.closeConnection() } }
+        XCTAssertThrowsError(try old.acceptConnection())
+        // The peers are still waiting for their own listener (one accept:
+        // after a stolen peer, a second would block).
+        XCTAssertNotNil(try reused.acceptConnection())
+    }
+
     func testLoopbackTCPTransport() throws {
         let listener = try SocketListener.loopbackTCP(port: 0)
         let port = try XCTUnwrap(listener.boundPort)

@@ -64,92 +64,147 @@ public func ignoreSIGPIPE() {
     _ = sigpipeIgnored
 }
 
+/// Owns one descriptor shared between threads, so that a close can never
+/// race a system call on it. A thread blocked in `recv` or `accept` while
+/// another closes the descriptor is woken by `shutdown`; but a thread that has
+/// checked "not closed" and is just about to call `recv` or `accept` would
+/// otherwise make that call on a descriptor number the system has already
+/// handed to a new socket (in the same process: the next connection, or the
+/// next listener), and read or accept what belongs to it. Each use holds the
+/// gate open (`use`), and the descriptor is closed only once the last use has
+/// ended: by `close()` when nothing uses it, else by that last use.
+final class DescriptorGate: @unchecked Sendable {
+    let fd: Int32
+    private let lock = NSLock()
+    private var closed = false
+    private var users = 0
+
+    init(_ fd: Int32) {
+        self.fd = fd
+    }
+
+    /// Runs `body` with the descriptor, or returns nil once `close()` has
+    /// been called (the descriptor is never touched after that).
+    func use<T>(_ body: (Int32) throws -> T) rethrows -> T? {
+        lock.lock()
+        if closed {
+            lock.unlock()
+            return nil
+        }
+        users += 1
+        lock.unlock()
+        defer {
+            lock.lock()
+            users -= 1
+            let release = closed && users == 0
+            lock.unlock()
+            if release { _ = systemClose(fd) }
+        }
+        return try body(fd)
+    }
+
+    /// Wakes blocked users (`shutdown`) and closes the descriptor once none
+    /// is left. Returns false if it was already closed. Idempotent.
+    @discardableResult
+    func close() -> Bool {
+        lock.lock()
+        if closed {
+            lock.unlock()
+            return false
+        }
+        closed = true
+        let releaseNow = users == 0
+        lock.unlock()
+        _ = shutdown(fd, Int32(SHUT_RDWR))
+        if releaseNow { _ = systemClose(fd) }
+        return true
+    }
+}
+
+/// `close(2)`, by a name that does not clash with the gate's own `close()`.
+private func systemClose(_ fd: Int32) -> Int32 {
+    #if canImport(Darwin)
+    return Darwin.close(fd)
+    #else
+    return Glibc.close(fd)
+    #endif
+}
+
 /// A connected stream socket.
 ///
 /// Safe to use from several threads: `sendAll` calls are serialized (one
-/// whole message at a time), and after `closeConnection()` no call touches the
-/// descriptor again, so a reply that finishes late can never be written to a
-/// descriptor number the system has since reused.
+/// whole message at a time), and no call touches the descriptor after
+/// `closeConnection()`, nor does the descriptor number go back to the system
+/// while a call is still using it (`DescriptorGate`), so a late reply or a
+/// late read can never land on a socket that has since reused the number.
 public final class SocketConnection: Connection {
     public let fd: Int32
-    private let lock = NSLock()
+    private let gate: DescriptorGate
     private let sendLock = NSLock()
-    private var closed = false
 
     public init(fd: Int32) {
         ignoreSIGPIPE()
         self.fd = fd
+        gate = DescriptorGate(fd)
     }
 
     deinit { closeConnection() }
 
-    private var isClosed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return closed
-    }
-
     public func receive(into buffer: inout [UInt8]) -> Int {
-        let fd = self.fd
         while true {
-            if isClosed { return -1 }
-            let n = buffer.withUnsafeMutableBytes { raw in
-                recv(fd, raw.baseAddress, raw.count, 0)
+            // errno is read inside: the gate's bookkeeping may change it.
+            let received = gate.use { fd -> (n: Int, interrupted: Bool) in
+                let n = buffer.withUnsafeMutableBytes { raw in recv(fd, raw.baseAddress, raw.count, 0) }
+                return (n, n < 0 && errno == EINTR)
             }
-            if n < 0 && errno == EINTR { continue }
-            return n
+            guard let received else { return -1 } // closed
+            if received.interrupted { continue }
+            return received.n
         }
     }
 
     public func sendAll(_ data: Data) -> Bool {
         sendLock.lock()
         defer { sendLock.unlock() }
-        if isClosed { return false }
-        let fd = self.fd
-        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
-            guard let base = raw.baseAddress else { return true }
-            var offset = 0
-            while offset < raw.count {
-                let n = send(fd, base + offset, raw.count - offset, 0)
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    return false
+        let sent = gate.use { fd in
+            data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+                guard let base = raw.baseAddress else { return true }
+                var offset = 0
+                while offset < raw.count {
+                    let n = send(fd, base + offset, raw.count - offset, 0)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        return false
+                    }
+                    offset += n
                 }
-                offset += n
+                return true
             }
-            return true
         }
+        return sent ?? false
     }
 
     public func closeConnection() {
-        lock.lock()
-        guard !closed else {
-            lock.unlock()
-            return
-        }
-        closed = true
-        lock.unlock()
-        // Wake a blocked send or receive first, then close the descriptor
-        // once no send is using it.
-        _ = shutdown(fd, Int32(SHUT_RDWR))
-        sendLock.lock()
-        _ = close(fd)
-        sendLock.unlock()
+        // Wakes a blocked send or receive; the descriptor is closed once no
+        // call is using it.
+        gate.close()
     }
 
     /// The peer's uid: `getpeereid` on macOS, `SO_PEERCRED` on Linux. Nil for
     /// sockets that carry no credentials (TCP, vsock).
     public func peerUID() -> UInt32? {
-        #if canImport(Darwin)
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        return getpeereid(fd, &uid, &gid) == 0 ? UInt32(uid) : nil
-        #else
-        var cred = LinuxUcred()
-        var len = socklen_t(MemoryLayout<LinuxUcred>.size)
-        guard getsockopt(fd, SOL_SOCKET, linuxSOPeerCred, &cred, &len) == 0 else { return nil }
-        return cred.uid
-        #endif
+        gate.use { fd -> UInt32? in
+            #if canImport(Darwin)
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            return getpeereid(fd, &uid, &gid) == 0 ? UInt32(uid) : nil
+            #else
+            var cred = LinuxUcred()
+            var len = socklen_t(MemoryLayout<LinuxUcred>.size)
+            guard getsockopt(fd, SOL_SOCKET, linuxSOPeerCred, &cred, &len) == 0 else { return nil }
+            return cred.uid
+            #endif
+        } ?? nil
     }
 
     /// Connects to a Unix socket (the fake host in tests uses this).
@@ -196,34 +251,65 @@ public final class SocketListener: Listener {
     /// The bound TCP port (useful after asking for port 0).
     public private(set) var boundPort: UInt16?
     private let unixPath: String?
-    private let lock = NSLock()
-    private var closed = false
+    private let gate: DescriptorGate
+    /// Wakes a blocked `acceptConnection` on close: `shutdown` does that on
+    /// Linux but not for a listening socket on macOS, and the descriptor
+    /// itself is closed only once that accept has returned.
+    private let wake: (read: Int32, write: Int32)
 
     private init(fd: Int32, endpoint: String, unixPath: String? = nil) {
         ignoreSIGPIPE()
         self.fd = fd
+        gate = DescriptorGate(fd)
         self.endpoint = endpoint
         self.unixPath = unixPath
+        var ends: [Int32] = [-1, -1]
+        if pipe(&ends) == 0 {
+            for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+        } else {
+            ends = [-1, -1]
+        }
+        wake = (ends[0], ends[1])
     }
 
-    deinit { closeListener() }
+    deinit {
+        closeListener()
+        if wake.read >= 0 { _ = systemClose(wake.read) }
+        if wake.write >= 0 { _ = systemClose(wake.write) }
+    }
 
+    /// Throws once `closeListener()` has been called, without touching the
+    /// descriptor: its number may already belong to another socket.
     public func acceptConnection() throws -> Connection {
         while true {
-            let client = accept(fd, nil, nil)
-            if client >= 0 { return SocketConnection(fd: client) }
-            if errno == EINTR { continue }
+            let wakeFD = wake.read
+            let accepted = gate.use { fd -> (client: Int32, error: Int32)? in
+                if wakeFD >= 0 {
+                    var fds = [pollfd(fd: fd, events: Int16(POLLIN), revents: 0),
+                               pollfd(fd: wakeFD, events: Int16(POLLIN), revents: 0)]
+                    let ready = poll(&fds, nfds_t(fds.count), -1)
+                    if ready < 0 { return (-1, errno) }
+                    if fds[1].revents != 0 { return nil } // closed
+                }
+                let client = accept(fd, nil, nil)
+                return (client, client >= 0 ? 0 : errno)
+            }
+            guard let accepted = accepted ?? nil else { throw TransportError(message: "accept: the listener is closed") }
+            if accepted.client >= 0 { return SocketConnection(fd: accepted.client) }
+            if accepted.error == EINTR { continue }
+            errno = accepted.error
             throw TransportError.posix("accept")
         }
     }
 
     public func closeListener() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !closed else { return }
-        closed = true
-        _ = shutdown(fd, Int32(SHUT_RDWR))
-        _ = close(fd)
+        // Wakes a blocked accept; the descriptor is closed once no accept is
+        // using it.
+        guard gate.close() else { return }
+        if wake.write >= 0 {
+            var byte: UInt8 = 1
+            _ = write(wake.write, &byte, 1)
+        }
         if let unixPath { _ = unlink(unixPath) }
     }
 
