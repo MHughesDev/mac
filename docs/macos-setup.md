@@ -123,8 +123,9 @@ Each device gets its own model, serial number, board serial (MLB), ROM and UUID,
 created and kept in `smbios.json`. OpenCore writes them into the SMBIOS tables and NVRAM, and QEMU is given the same
 values (`-smbios`).
 
-- **Model**: `MacPro7,1` by default (`iMac20,1` is also offered). The earlier default `iMacPro1,1` is **not**
-  supported by macOS 26: the guest checks its model. The 2019 Mac Pro is on Apple's macOS 26 list, is the Mac
+- **Model**: `MacPro7,1` by default. `iMac20,1` and `MacBookPro16,1` also run macOS 26; `iMacPro1,1` is offered for
+  macOS 14 and 15 only, and the emulator refuses it with macOS 26 (the guest checks its model). The chosen model is
+  what goes into OpenCore's `PlatformInfo` and QEMU's `-smbios`, with the model's own board id. The 2019 Mac Pro is on Apple's macOS 26 list, is the Mac
   OpenCorePkg's own tooling treats as the "recent Mac" (so Apple's recovery server answers its board with macOS 26),
   and is a headless workstation with no battery or built-in display, which suits a VM.
 - **Never real Apple serials.** Serials are random values in the public *format* (12 characters: plant, year letter,

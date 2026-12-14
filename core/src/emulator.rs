@@ -109,6 +109,23 @@ impl Emulator {
                 spec.model
             )));
         }
+        // The model's own newest macOS (the 2017 iMac Pro stops at 15). Only the QEMU backend has identities to check.
+        if kind == BackendKind::Qemu {
+            if let (Ok(info), crate::spec::ImageRef::Recovery { version }) =
+                (crate::macos::smbios::model_info(&spec.model.0), &spec.image)
+            {
+                let major = version
+                    .split('.')
+                    .next()
+                    .and_then(|m| m.parse::<u32>().ok());
+                if major.is_some_and(|m| m > info.max_macos) {
+                    return Err(Error::InvalidSpec(format!(
+                        "{} runs macOS up to {}, not {version}; pick another model or an older macOS",
+                        spec.model, info.max_macos
+                    )));
+                }
+            }
+        }
         if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
             (kind.max_macos_major(), &spec.image)
         {

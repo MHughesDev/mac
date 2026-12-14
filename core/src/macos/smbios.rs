@@ -40,12 +40,28 @@ pub struct ModelInfo {
     pub max_macos: u32,
 }
 
-/// The models offered. Each is on Apple's supported list for macOS 26, the last release for Intel.
+/// The models offered (the same identifiers as `BackendKind::Qemu.models()`). `max_macos` is the newest release Apple
+/// supports on the model; the 2017 iMac Pro stops at macOS 15, the others run macOS 26, the last release for Intel.
+/// Board identifiers are the ones OpenCorePkg's `macserial` and Apple's own recovery lists use for each model.
 pub const MODELS: &[ModelInfo] = &[
     // The 2019 Mac Pro: the default (see `DeviceModel::default_for`).
     ModelInfo {
         model: "MacPro7,1",
         board_id: "Mac-27AD2F918AE68F61",
+        launch_year: 2019,
+        max_macos: 26,
+    },
+    // The 2017 iMac Pro: the models list's historical default; macOS 26 does not support it.
+    ModelInfo {
+        model: "iMacPro1,1",
+        board_id: "Mac-7BA5B2D9E42DDD94",
+        launch_year: 2017,
+        max_macos: 15,
+    },
+    // The 16-inch 2019 MacBook Pro (a notebook identity; the VM has no battery or lid).
+    ModelInfo {
+        model: "MacBookPro16,1",
+        board_id: "Mac-E1008331FDC96864",
         launch_year: 2019,
         max_macos: 26,
     },
@@ -233,6 +249,28 @@ pub fn parse_mac(mac: &str) -> Option<[u8; 6]> {
 }
 
 #[cfg(test)]
+mod model_list_tests {
+    use super::*;
+
+    #[test]
+    fn every_offered_model_has_an_identity_and_the_other_way_round() {
+        let offered: Vec<String> = crate::BackendKind::Qemu
+            .models()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        let mut known: Vec<String> = MODELS.iter().map(|m| m.model.to_string()).collect();
+        let mut offered_sorted = offered.clone();
+        known.sort();
+        offered_sorted.sort();
+        assert_eq!(known, offered_sorted);
+        // The default is first in the list and is a model macOS 26 runs on.
+        assert_eq!(offered[0], "MacPro7,1");
+        assert_eq!(model_info("MacPro7,1").unwrap().max_macos, 26);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -272,7 +310,12 @@ mod tests {
     #[test]
     fn serials_are_dated_before_the_model_existed() {
         // The year letter decodes to a year before the launch year, so no real unit of this model has the serial.
-        for (model, launch) in [("MacPro7,1", 2019u16), ("iMac20,1", 2020)] {
+        for (model, launch) in [
+            ("MacPro7,1", 2019u16),
+            ("iMac20,1", 2020),
+            ("iMacPro1,1", 2017),
+            ("MacBookPro16,1", 2019),
+        ] {
             for seed in 0..300 {
                 let s = generate(model, seed);
                 let letter = s.serial.as_bytes()[3];
@@ -306,7 +349,7 @@ mod tests {
 
     #[test]
     fn unknown_models_and_bad_macs_are_refused() {
-        let err = Smbios::generate("iMacPro1,1", MAC, &mut SeededEntropy(1)).unwrap_err();
+        let err = Smbios::generate("MacBookAir1,1", MAC, &mut SeededEntropy(1)).unwrap_err();
         assert!(err.to_string().contains("MacPro7,1"), "{err}");
         assert!(Smbios::generate("MacPro7,1", "nope", &mut SeededEntropy(1)).is_err());
         assert!(parse_mac("52:54:00:0f:1e").is_none());
@@ -315,9 +358,9 @@ mod tests {
     }
 
     #[test]
-    fn every_model_supports_macos_26() {
+    fn board_ids_are_well_formed_and_only_the_imac_pro_stops_before_macos_26() {
         for m in MODELS {
-            assert!(m.max_macos >= 26, "{}", m.model);
+            assert!(m.max_macos >= 26 || m.model == "iMacPro1,1", "{}", m.model);
             assert!(m.board_id.starts_with("Mac-") && m.board_id.len() == 20);
         }
     }

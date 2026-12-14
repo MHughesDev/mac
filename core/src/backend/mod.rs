@@ -198,8 +198,8 @@ impl BackendKind {
     pub fn models(self) -> Vec<MacModel> {
         let list: &[(&str, &str)] = match self {
             BackendKind::Qemu => &[
-                ("iMacPro1,1", "iMac Pro (2017)"),
                 ("MacPro7,1", "Mac Pro (2019)"),
+                ("iMacPro1,1", "iMac Pro (2017), up to macOS 15"),
                 ("iMac20,1", "iMac 27-inch (2020)"),
                 ("MacBookPro16,1", "MacBook Pro 16-inch (2019)"),
             ],
