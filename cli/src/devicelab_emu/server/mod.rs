@@ -90,6 +90,10 @@ pub(crate) const DEFINED: &[&str] = &[
     "input_key",
     "input_text",
     "input_button",
+    // Revision 1.1's additions: defined by the protocol, not offered here, so they answer `unsupported`.
+    "open_url",
+    "set_location_route",
+    "set_orientation",
 ];
 
 /// What brings the process to an end.

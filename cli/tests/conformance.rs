@@ -665,6 +665,10 @@ fn variables(hello: &Value, target: &Target) -> HashMap<String, Value> {
     if let Some(b) = buttons.first() {
         v.insert("button".into(), (*b).clone());
     }
+    // Revision 1.1: `shake` is gated by the model's `buttons`, so the variable exists only where the model lists it.
+    if buttons.iter().any(|b| *b == "shake") {
+        v.insert("shake_button".into(), json!("shake"));
+    }
     if let Some(m) = ["home", "power", "volume_up", "volume_down", "shake", "siri"]
         .iter()
         .find(|b| !buttons.iter().any(|x| x == b))
