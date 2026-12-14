@@ -145,7 +145,7 @@ final class RelayTests: XCTestCase {
     func testHelperOfAnotherUserIsRefused() throws {
         allowed.value = getuid() &+ 4242
         let path = hubPath
-        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) })
+        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, uiTree: nil)
         guard case .refused(let why) = helper.runOnce() else {
             return XCTFail("expected a refusal")
         }
@@ -178,7 +178,7 @@ final class RelayTests: XCTestCase {
             // Hand the connection over only once the daemon has hung up.
             _ = hungUp.wait(timeout: .now() + 10)
             return c
-        }, execCwd: dir)
+        }, execCwd: dir, uiTree: nil)
         guard case .refused(let why) = helper.runOnce() else {
             return XCTFail("expected a refusal")
         }
@@ -444,7 +444,7 @@ final class RelayTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
 
         let path = hubPath
-        let second = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir)
+        let second = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir, uiTree: nil)
         let thread = Thread { _ = second.runOnce() }
         thread.start()
         defer { second.stop() }

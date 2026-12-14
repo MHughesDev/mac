@@ -491,7 +491,7 @@ final class AppRelayTests: XCTestCase {
     private func startHelper(apps: AppController?, desktop: DesktopServices? = nil) throws {
         let path = hubPath
         let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: mac.root,
-                                   apps: apps, desktop: desktop)
+                                   apps: apps, desktop: desktop, uiTree: nil)
         helper.start(retry: 0.05, refusedRetry: 0.05)
         self.helper = helper
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5), "helper did not connect")
