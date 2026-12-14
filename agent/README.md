@@ -1,8 +1,8 @@
 # DeviceLab macOS guest agent
 
-`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, copying files in and out, and running commands as the logged-in user; later apps, the accessibility tree, URLs, the clipboard and the display. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
+`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, copying files in and out, running commands as the logged-in user, opening URLs, the clipboard and the display's resolution; later apps and the accessibility tree. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
 
-Status: plan items MAC-4 (skeleton) and MAC-5 (exec and files). It serves `hello`, `health`, `exec`, `push_file` and `pull_file`. It has not yet run inside a real macOS VM.
+Status: plan items MAC-4 (skeleton), MAC-5 (exec and files) and MAC-8 (URL, clipboard, display). It serves `hello`, `health`, `exec`, `push_file`, `pull_file`, `open_url`, `clipboard_get`, `clipboard_set` and `set_display_size`. It has not yet run inside a real macOS VM.
 
 ## Protocol
 
@@ -25,6 +25,9 @@ How this agent applies it:
 | `health` | `health` | `{"ok": true, "uptime_s": int, "session_helper": bool, "message"?: str}` (`uptime_s` and `session_helper` are extra fields hosts may ignore; `message` says which methods wait for the helper when it is not connected) |
 | `push_file`, `pull_file` | `push_file`, `pull_file` (always) | see [Files](#files) |
 | `exec` | `exec`, while the session helper is connected | see [exec](#exec) |
+| `open_url` | `open_url`, while the session helper is connected | `{}`; see [open_url](#open_url) |
+| `clipboard_get`, `clipboard_set` | the same names, while the session helper is connected | `{"text": "…"}` or `{"text": null}`; `{}`; see [Clipboard](#clipboard) |
+| `set_display_size` | `set_display_size`, while the session helper is connected | `{"width", "height"}`, the mode set; see [set_display_size](#set_display_size) |
 
 ## Two processes: the daemon and the session helper
 
@@ -33,12 +36,12 @@ A root LaunchDaemon has no GUI session, and commands should run as the person us
 | Process | Runs as | launchd job | Talks to |
 |---|---|---|---|
 | `devicelab-guest-agent` (the **daemon**) | root, from boot | LaunchDaemon `dev.devicelab.guest-agent` | the host over vsock port 7070; the helper over a Unix socket. Serves `hello`, `health`, `push_file`, `pull_file` itself |
-| `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only. Serves `exec` |
+| `devicelab-guest-session` (the **session helper**) | the logged-in user, in their Aqua session | LaunchAgent `dev.devicelab.guest-session` (`LimitLoadToSessionType` Aqua) | the daemon only. Serves `exec`, `open_url`, `clipboard_get`, `clipboard_set`, `set_display_size` |
 
-This is the split the protocol's "macOS guest internals" section records: the daemon serves what needs no user session (`health`, `push_file`, `pull_file`; later `install_app`, `list_apps`, `set_display_size`), and the helper what needs the user's GUI session (`exec`; later `ui_tree`, `open_url`, the clipboard, `launch_app`, `terminate_app`).
+This is the split the protocol's "macOS guest internals" section records: the daemon serves what needs no user session (`health`, `push_file`, `pull_file`; later `install_app`, `list_apps`), and the helper what needs the user's GUI session (`exec`, `open_url`, the clipboard; later `ui_tree`, `launch_app`, `terminate_app`). One difference: that section puts `set_display_size` in the daemon, but this agent serves it from the helper, because changing the display mode goes through the WindowServer, which Apple does not support from a LaunchDaemon. So it is advertised only while a user is logged in. The section is non-normative (the host only reads `hello`'s capabilities), so the contract is unchanged.
 
 - **The daemon is the only endpoint the host sees** and owns authentication: the token, `hello` and capabilities. The helper never listens on a port, never talks to the host and never sees the token.
-- **The relay.** The daemon listens on `/var/run/devicelab/session.sock`. The helper connects to it (and reconnects every 2 s when the daemon is not there), sends `register` with the methods it serves, and then answers the calls the daemon forwards. The daemon relays `exec` today; MAC-6 to MAC-8 add `launch_app` / `terminate_app`, `ui_tree`, `open_url` and the clipboard the same way. The internal framing reuses the protocol's JSON-lines codec, with the relay's own request ids and the host connection's id (`session`).
+- **The relay.** The daemon listens on `/var/run/devicelab/session.sock`. The helper connects to it (and reconnects every 2 s when the daemon is not there), sends `register` with the methods it serves, and then answers the calls the daemon forwards. The daemon relays `exec`, `open_url`, `clipboard_get`, `clipboard_set` and `set_display_size`; MAC-6 and MAC-7 add `launch_app` / `terminate_app` and `ui_tree` the same way. The internal framing reuses the protocol's JSON-lines codec, with the relay's own request ids and the host connection's id (`session`).
 - **Only the console user.** The socket's directory is created by the daemon, owned by root, mode `0755`; the socket is `0666`, and access control is the peer's uid, read from the kernel (`getpeereid`, `SO_PEERCRED` on Linux): the daemon accepts a helper only if its uid owns `/dev/console` (the user logged in at the screen) and is not root, and drops a connected helper on the next call once its user is no longer at the console (fast user switching). Other users' helpers are refused and retry every 10 s. If two helpers of the console user connect, the newer one replaces the older.
 - **Capabilities follow the helper.** The set belongs to the connection: `hello` lists the relayed methods only while a helper that serves them is connected. At the login window, or before the helper starts, they are left out, and calling one gets `unsupported` with a message saying the user session's helper is not connected. A helper that dies mid-call fails that call with `failed`.
 - **Stale connections are closed.** When the helper connects or disconnects (or is dropped at a user switch), the daemon closes every host connection whose `hello` advertised a different set, so the host reconnects and reads the new one (the protocol allows this). A connection with a call running or a `push_file` half done is closed right after it becomes idle (after the answer that finishes the call or the upload), so no work is cut off. `health`'s extra `session_helper` field shows the helper's state too.
@@ -52,6 +55,29 @@ This is the split the protocol's "macOS guest internals" section records: the da
 - Each program gets its own process group. On a timeout the whole group gets `SIGKILL` and the answer is `timeout` (the partial output is dropped, as the protocol says). A program that exits while a child it left running still holds stdout open is answered 1 s after it exits, with the output so far.
 - A program that cannot start (not found, not executable, `cwd` missing) is `failed`.
 - The whole answer must fit in one 4 MiB message. If a large `max_output` (or output that JSON escapes heavily) would not fit, both streams are cut further and `truncated` is set. When a cut splits a UTF-8 character, the partial character is dropped so text stays text.
+
+## open_url
+
+`open_url` opens `url` with its default handler (`NSWorkspace.open`), as the console user, in their session. Result `{}`.
+
+- `url` must be an absolute URL with a scheme (RFC 3986: a letter, then letters, digits, `+`, `-` or `.`, then `:`), without spaces or control characters; otherwise `bad_params`. The protocol names no allowed schemes ("the default handler"), so any well-formed scheme is accepted: `https:`, `http:`, `mailto:`, `file:`, an app's own scheme.
+- A URL no app opens (no handler for its scheme), or one macOS refuses, is `failed`.
+
+## Clipboard
+
+`clipboard_get` and `clipboard_set` use the general pasteboard (`NSPasteboard.general`) of the console user's session, text only (`public.utf8-plain-text`).
+
+- `clipboard_get` returns `{"text": "…"}`, or `{"text": null}` when the clipboard holds no text (empty, or only an image or files). Text whose answer would not fit in one 4 MiB message is `failed`.
+- `clipboard_set` takes `{"text": "…"}` (required, a string; `""` is allowed), clears the clipboard and puts the text on it. Result `{}`. A missing or non-string `text` is `bad_params`.
+
+## set_display_size
+
+`set_display_size` sets the main display's mode (CoreGraphics `CGConfigureDisplayWithDisplayMode`) to the one nearest `width` x `height` pixels, and returns the mode actually set, in pixels: `{"width", "height"}`. It changes the resolution **inside** the guest, among the modes the VM's virtual display offers; resizing the virtual display itself is a host-side change (DeviceLab's VZ helper), not this method.
+
+- `width` and `height` are integers from 1 to 16384; otherwise `bad_params`.
+- Nearest means: least pixel distance from the asked size, then the asked scale, then the current refresh rate. The optional `dpi` picks the scale: 144 or more asks for a HiDPI (Retina, 2x) mode, less for a 1x mode; without it the current scale is kept. Only modes usable for the desktop count.
+- The mode is set permanently (it stays for that user after logout and reboot). A display with no settable mode, or a configuration CoreGraphics refuses, is `failed`.
+- Served by the helper, so only while a user is logged in (see [the two processes](#two-processes-the-daemon-and-the-session-helper)).
 
 ## Files
 
@@ -128,7 +154,7 @@ swift build
 swift test
 ```
 
-The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. The relay tests run the real daemon (server and hub) and a real session helper over Unix sockets: capabilities with and without the helper, stale connections closed when the helper comes or goes (and not while an upload is half done), a helper of another uid refused, a helper dropped when its user leaves the console, a helper dying mid-call, `exec` through the relay (success, non-zero exit, timeout, binary output) answered out of order, pipelined `push_file` chunks, and an abandoned upload cleaned up when its host connection ends. `exec` and file transfer also have their own tests (process-group kill on timeout, stdin, truncation, chunk and size limits, atomic rename, ownership in user directories). They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener is macOS-only and is not exercised by tests; checking it needs a DeviceLab macOS VM.
+The tests drive the real session and socket transport with a fake host over a Unix socket and loopback TCP: framing, `hello` and authentication failures, per-connection auth, unknown methods, unadvertised capabilities and `health`. The relay tests run the real daemon (server and hub) and a real session helper over Unix sockets: capabilities with and without the helper, stale connections closed when the helper comes or goes (and not while an upload is half done), a helper of another uid refused, a helper dropped when its user leaves the console, a helper dying mid-call, `exec` through the relay (success, non-zero exit, timeout, binary output) answered out of order, pipelined `push_file` chunks, and an abandoned upload cleaned up when its host connection ends. The desktop tests run `open_url`, the clipboard and `set_display_size` through the same daemon and helper with a fake desktop (AppKit and CoreGraphics exist only on macOS): advertised only with a helper that serves them, `unsupported` without one, bad params, a URL that fails to open, an empty clipboard, text too large for one message, and the nearest-mode choice. `exec` and file transfer also have their own tests (process-group kill on timeout, stdin, truncation, chunk and size limits, atomic rename, ownership in user directories). They need no Mac: the library builds on Linux with a Swift 5.9+ toolchain (the CI job `agent` runs them in the `swift:6.0` container). Only the vsock listener and `MacDesktop` (`Sources/DeviceLabGuestAgent/MacDesktop.swift`: `NSWorkspace`, `NSPasteboard`, CoreGraphics display modes) are macOS-only and are not exercised by tests; checking them needs a DeviceLab macOS VM.
 
 Run locally against a token file, with the helper running as you (`--session-allow-uid` replaces the console-user check; for development only):
 
@@ -138,11 +164,13 @@ swift run devicelab-guest-agent --listen tcp:7070 --token-file /tmp/guest-token 
   --session-socket /tmp/dl-session.sock --session-allow-uid "$(id -u)" &
 swift run devicelab-guest-session --connect /tmp/dl-session.sock &
 printf '%s\n' '{"id":1,"method":"hello","params":{"protocol":"devicelab-guest/1","token":"dev-token"}}' \
-  '{"id":2,"method":"exec","params":{"argv":["sw_vers"]}}' | nc 127.0.0.1 7070
+  '{"id":2,"method":"exec","params":{"argv":["sw_vers"]}}' \
+  '{"id":3,"method":"clipboard_set","params":{"text":"hello"}}' \
+  '{"id":4,"method":"clipboard_get","params":{}}' | nc 127.0.0.1 7070
 ```
 
 ## Adding a capability
 
-Later plan items each add one capability: MAC-6 (apps), MAC-7 (the accessibility tree), MAC-8 (URL, clipboard, display). A method the root daemon can serve itself implements `Capability` (a name plus its methods) and is registered in `AgentServer.defaultRegistry()`. A method that needs the user's GUI session goes to the helper: add it to `SessionHelperProtocol.relayedMethods` (`Relay.swift`) and to `SessionHelper.methods` and its dispatch (`Helper.swift`); long-running ones also go in `CapabilityRegistry.concurrentMethods`. Advertise it only when the agent can really serve it (for example, `ui_tree` only with the Accessibility permission granted), and take the method names from the protocol document. `ProtocolMethods.all` in `Capabilities.swift` lists every method the protocol defines; extend it when DeviceLab adds one.
+Later plan items each add one capability: MAC-6 (apps), MAC-7 (the accessibility tree); MAC-8 (URL, clipboard, display) is in. A method the root daemon can serve itself implements `Capability` (a name plus its methods) and is registered in `AgentServer.defaultRegistry()`. A method that needs the user's GUI session goes to the helper: add it to `SessionHelperProtocol.relayedMethods` (`Relay.swift`) and to `SessionHelper.methods` and its dispatch (`Helper.swift`); macOS-only calls go behind a protocol with a Linux test double, as `DesktopServices` (`Desktop.swift`) does for the desktop methods; long-running ones also go in `CapabilityRegistry.concurrentMethods`. Advertise it only when the agent can really serve it (for example, `ui_tree` only with the Accessibility permission granted), and take the method names from the protocol document. `ProtocolMethods.all` in `Capabilities.swift` lists every method the protocol defines; extend it when DeviceLab adds one.
 
 Methods such as `ui_tree`, `open_url` and the clipboard need the logged-in user's GUI session, which a root launchd daemon does not have; they go through the session helper like `exec`. The Accessibility permission for `ui_tree` (MAC-7) then belongs to the helper binary.
