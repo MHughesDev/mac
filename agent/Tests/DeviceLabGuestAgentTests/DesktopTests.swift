@@ -99,7 +99,7 @@ final class DesktopRelayTests: XCTestCase {
 
     private func startHelper(desktop: DesktopServices?) throws {
         let path = hubPath
-        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, desktop: desktop, uiTree: nil)
+        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, apps: nil, desktop: desktop, uiTree: nil)
         helper.start(retry: 0.05, refusedRetry: 0.05)
         self.helper = helper
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5), "helper did not connect")

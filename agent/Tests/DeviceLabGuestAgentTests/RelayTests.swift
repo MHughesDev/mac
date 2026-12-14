@@ -83,7 +83,7 @@ final class RelayTests: XCTestCase {
     private func startHelper(uiTree: UITreeSource? = nil) throws -> SessionHelper {
         let path = hubPath
         let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir,
-                                   uiTree: uiTree, offerPollInterval: 0.05)
+                                   apps: nil, desktop: nil, uiTree: uiTree, offerPollInterval: 0.05)
         helper.start(retry: 0.05, refusedRetry: 0.05)
         self.helper = helper
         let connected = try XCTUnwrap(hub).waitForHelper(timeout: 5)
@@ -145,7 +145,7 @@ final class RelayTests: XCTestCase {
     func testHelperOfAnotherUserIsRefused() throws {
         allowed.value = getuid() &+ 4242
         let path = hubPath
-        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, uiTree: nil)
+        let helper = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, apps: nil, desktop: nil, uiTree: nil)
         guard case .refused(let why) = helper.runOnce() else {
             return XCTFail("expected a refusal")
         }
@@ -178,7 +178,7 @@ final class RelayTests: XCTestCase {
             // Hand the connection over only once the daemon has hung up.
             _ = hungUp.wait(timeout: .now() + 10)
             return c
-        }, execCwd: dir, uiTree: nil)
+        }, execCwd: dir, apps: nil, desktop: nil, uiTree: nil)
         guard case .refused(let why) = helper.runOnce() else {
             return XCTFail("expected a refusal")
         }
@@ -219,7 +219,7 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(binary["result"]?["stdout_b64"], .string("/w=="))
 
         let cwd = try h.call("exec", ["argv": .array(["sh", "-c", "pwd -P"].map { JSONValue.string($0) })])
-        XCTAssertEqual(cwd["result"]?["stdout"], .string(URL(fileURLWithPath: dir).resolvingSymlinksInPath().path + "\n"))
+        XCTAssertEqual(cwd["result"]?["stdout"], .string(realPath(dir) + "\n"))
 
         let missing = try h.call("exec", ["argv": .array([.string("no-such-program-devicelab")])])
         XCTAssertEqual(missing["error"]?["code"], .string("failed"))
@@ -444,7 +444,7 @@ final class RelayTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(hub).waitForHelper(timeout: 5))
 
         let path = hubPath
-        let second = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir, uiTree: nil)
+        let second = SessionHelper(connect: { try SocketConnection.connectUnix(path: path) }, execCwd: dir, apps: nil, desktop: nil, uiTree: nil)
         let thread = Thread { _ = second.runOnce() }
         thread.start()
         defer { second.stop() }

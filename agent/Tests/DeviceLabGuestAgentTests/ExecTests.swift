@@ -102,7 +102,7 @@ final class ExecTests: XCTestCase {
             "cwd": .string(dir.path),
             "env": .object(["DL_TEST": .string("merged")]),
         ])
-        let real = dir.resolvingSymlinksInPath().path
+        let real = realPath(dir.path)
         XCTAssertEqual(r["stdout"], .string("\(real)\nmerged"))
     }
 
@@ -193,4 +193,12 @@ final class ExecTests: XCTestCase {
         XCTAssertNotNil(value["stdout"]?.stringValue)
         XCTAssertNotNil(value["stderr_b64"]?.stringValue)
     }
+}
+
+/// The directory as `pwd -P` prints it. Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var` on
+/// macOS, so it cannot give the answer a process sees; `realpath` can.
+func realPath(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
 }
