@@ -5,12 +5,15 @@
 #   agent/packaging/build-pkg.sh [VERSION]      (default: agent/VERSION)
 #
 # Output (in agent/out/):
-#   devicelab-macos-guest-agent-$VERSION.pkg
-#   devicelab-macos-guest-agent-$VERSION.pkg.sha256
+#   devicelab-guest-agent-$VERSION-macos-universal.pkg
+#   devicelab-guest-agent-$VERSION-macos-universal.pkg.sha256
 #
-# The release workflow (.github/workflows/agent-release.yml) runs this, checks
+# The binaries are universal (arm64 + x86_64): Apple-silicon VMs (VZ) run the arm64 slice, and macOS guests
+# under QEMU (an Intel Mac model) run the x86_64 slice. The script fails if a binary lacks either slice.
+#
+# The release workflow (.github/workflows/release.yml) runs this, checks
 # the result with verify-pkg.py and attaches both files to the GitHub release
-# agent-v$VERSION. DeviceLab pins the .pkg by url and sha256 in its apple_vz
+# v<release>. DeviceLab pins the .pkg by url and sha256 in its apple_vz
 # components.json.
 #
 # Signing is optional and parameterised; no secrets live in this repository.
@@ -42,16 +45,31 @@ if [ "$SOURCE_VERSION" != "$FILE_VERSION" ]; then
 	exit 1
 fi
 
-ARCH=arm64 # DeviceLab macOS VMs run on Apple silicon only
-NAME="devicelab-macos-guest-agent-$VERSION"
+NAME="devicelab-guest-agent-$VERSION-macos-universal"
 OUT="$AGENT/out"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 HELPER_IDENTIFIER=dev.devicelab.guest-session
-swift build --package-path "$AGENT" -c release --arch "$ARCH" --product devicelab-guest-agent
-swift build --package-path "$AGENT" -c release --arch "$ARCH" --product devicelab-guest-session
-BIN_DIR="$(swift build --package-path "$AGENT" -c release --arch "$ARCH" --show-bin-path)"
+swift build --package-path "$AGENT" -c release --arch arm64 --arch x86_64 --product devicelab-guest-agent
+swift build --package-path "$AGENT" -c release --arch arm64 --arch x86_64 --product devicelab-guest-session
+BIN_DIR="$(swift build --package-path "$AGENT" -c release --arch arm64 --arch x86_64 --show-bin-path)"
+
+# Both slices must be there: a missing one would only show up as a guest that cannot start the agent.
+require_universal() {
+	archs="$(lipo -archs "$1")"
+	case " $archs " in
+	*" arm64 "*) ;;
+	*) echo "$1 has no arm64 slice (got: $archs)" >&2; exit 1 ;;
+	esac
+	case " $archs " in
+	*" x86_64 "*) ;;
+	*) echo "$1 has no x86_64 slice (got: $archs)" >&2; exit 1 ;;
+	esac
+	echo "$(basename "$1"): $archs"
+}
+require_universal "$BIN_DIR/devicelab-guest-agent"
+require_universal "$BIN_DIR/devicelab-guest-session"
 
 ROOT="$WORK/root"
 LIBEXEC="$ROOT/usr/local/libexec/devicelab"
@@ -72,6 +90,10 @@ if [ -n "${CODESIGN_IDENTITY:-}" ]; then
 	codesign --force --options runtime --timestamp --identifier "$HELPER_IDENTIFIER" \
 		--sign "$CODESIGN_IDENTITY" "$@" "$LIBEXEC/devicelab-guest-session"
 fi
+
+# Still both slices after signing.
+require_universal "$LIBEXEC/devicelab-guest-agent"
+require_universal "$LIBEXEC/devicelab-guest-session"
 
 pkgbuild --root "$ROOT" --scripts "$HERE/scripts" --identifier "$IDENTIFIER" \
 	--version "$VERSION" --install-location / --ownership recommended "$WORK/component.pkg"

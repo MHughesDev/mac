@@ -382,14 +382,14 @@ jobs:
         run: agent/packaging/build-pkg.sh "$AGENT_VERSION"
       - name: Verify the package and its checksum
         run: |
-          name="devicelab-macos-guest-agent-$AGENT_VERSION"
+          name="devicelab-guest-agent-$AGENT_VERSION-macos-universal"
           python3 agent/packaging/verify-pkg.py "agent/out/$name.pkg" --version "$AGENT_VERSION"
           (cd agent/out && shasum -a 256 -c "$name.pkg.sha256")
           pkgutil --payload-files "agent/out/$name.pkg"
           pkgutil --check-signature "agent/out/$name.pkg" || echo "(unsigned)"
       - name: Smoke test the packaged daemon
         run: |
-          name="devicelab-macos-guest-agent-$AGENT_VERSION"
+          name="devicelab-guest-agent-$AGENT_VERSION-macos-universal"
           work="$RUNNER_TEMP/agent-smoke"
           rm -rf "$work" && mkdir -p "$work"
           pkgutil --expand-full "agent/out/$name.pkg" "$work/pkg"
@@ -437,7 +437,7 @@ jobs:
           PY
       - name: Stage the package for the release
         run: |
-          name="devicelab-macos-guest-agent-$AGENT_VERSION"
+          name="devicelab-guest-agent-$AGENT_VERSION-macos-universal"
           mkdir -p dist
           cp "agent/out/$name.pkg" dist/
       - uses: actions/upload-artifact@v4
@@ -473,7 +473,7 @@ jobs:
         run: packaging/release-assets.sh check dist "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.agent }}"
       - name: Verify the guest agent package once more
         run: |
-          python3 agent/packaging/verify-pkg.py "dist/devicelab-macos-guest-agent-${{ needs.version.outputs.agent }}.pkg" --version "${{ needs.version.outputs.agent }}"
+          python3 agent/packaging/verify-pkg.py "dist/devicelab-guest-agent-${{ needs.version.outputs.agent }}-macos-universal.pkg" --version "${{ needs.version.outputs.agent }}"
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
@@ -520,7 +520,7 @@ jobs:
             echo "| macOS-Emulator-$VERSION-linux-x64.AppImage | other Linux distributions |"
             echo "| macOS-Emulator-$VERSION-macos-x64.dmg | Intel Macs (QEMU) |"
             echo "| macOS-Emulator-$VERSION-macos-arm64.dmg | Apple silicon (Virtualization framework backend: MAC-E7) |"
-            echo "| devicelab-macos-guest-agent-$AGENT.pkg | the guest agent, installed inside a macOS guest |"
+            echo "| devicelab-guest-agent-$AGENT-macos-universal.pkg | the guest agent, installed inside a macOS guest |"
             echo
             echo "The Windows, Linux and Intel Mac installers carry QEMU (GPL-2.0); its licence and source pointer are in the"
             echo "installed \`qemu\` folder (\`SOURCE.txt\`)."

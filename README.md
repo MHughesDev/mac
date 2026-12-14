@@ -105,7 +105,7 @@ Every release is a GitHub release tagged `v<version>` (the version in `Cargo.tom
 | `macOS-Emulator-<version>-linux-x64.AppImage` | other Linux distributions |
 | `macOS-Emulator-<version>-macos-x64.dmg` | Intel Macs, with QEMU |
 | `macOS-Emulator-<version>-macos-arm64.dmg` | Apple silicon (the Virtualization-framework backend, MAC-E7; no QEMU in it) |
-| `devicelab-macos-guest-agent-<agent version>.pkg` | the guest agent, installed inside a macOS guest (`agent/VERSION`, see [agent/README.md](agent/README.md)) |
+| `devicelab-guest-agent-<agent version>-macos-universal.pkg` | the guest agent, installed inside a macOS guest (`agent/VERSION`, see [agent/README.md](agent/README.md)) |
 | `SHA256SUMS` | the checksum of every file above |
 
 `SHA256SUMS` is the output of `sha256sum`: one line per file, `<64 lowercase hex digits>`, two spaces, the file name (no directory), sorted by name. `sha256sum -c SHA256SUMS` and `shasum -a 256 -c SHA256SUMS` read it. The URL of a file is `https://github.com/MHughesDev/mac/releases/download/v<version>/<file name>`; DeviceLab's components pin that URL and the file's sha256 from `SHA256SUMS`. Assets are never replaced once published: a fix is a new version. The names are fixed in `packaging/release-assets.sh`, and the workflow fails if this table and the script disagree.
@@ -133,7 +133,7 @@ The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every
 The builds are unsigned until the maintainer adds signing secrets (below). That is fine to use, but the system warns:
 
 - **Windows (SmartScreen):** "Windows protected your PC" appears for an unsigned installer. Choose **More info**, then **Run anyway**. Check the file against `SHA256SUMS` first (`Get-FileHash .\macOS-Emulator-...-setup.exe`).
-- **macOS (Gatekeeper):** open the dmg and drag the app to Applications. The first time, Control-click the app, choose **Open**, then **Open** again. If macOS says the app is damaged (a quarantined download), run `xattr -dr com.apple.quarantine "/Applications/macOS Emulator.app"`. The guest agent `.pkg` installs with `sudo installer -pkg devicelab-macos-guest-agent-<version>.pkg -target /`.
+- **macOS (Gatekeeper):** open the dmg and drag the app to Applications. The first time, Control-click the app, choose **Open**, then **Open** again. If macOS says the app is damaged (a quarantined download), run `xattr -dr com.apple.quarantine "/Applications/macOS Emulator.app"`. The guest agent `.pkg` installs with `sudo installer -pkg devicelab-guest-agent-<version>-macos-universal.pkg -target /`.
 - **Linux:** `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb`, or `chmod +x` the AppImage and run it.
 
 ### Update notice

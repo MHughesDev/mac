@@ -7,7 +7,7 @@
 #
 # The installers are named  macOS-Emulator-<version>-<os>-<arch>.<ext>:
 #   windows-x64-setup.exe, linux-x64.AppImage, linux-x64.deb, macos-x64.dmg (Intel, with QEMU), macos-arm64.dmg
-# and the guest agent  devicelab-macos-guest-agent-<agent version>.pkg  (its version is agent/VERSION).
+# and the guest agent  devicelab-guest-agent-<agent version>-macos-universal.pkg  (its version is agent/VERSION).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -19,7 +19,7 @@ names() {
     "macOS-Emulator-$v-linux-x64.deb" \
     "macOS-Emulator-$v-macos-x64.dmg" \
     "macOS-Emulator-$v-macos-arm64.dmg" \
-    "devicelab-macos-guest-agent-$a.pkg"
+    "devicelab-guest-agent-$a-macos-universal.pkg"
 }
 
 case "${1:-}" in

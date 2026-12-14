@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Checks a guest agent release package before it is published, or the same package after a download.
 
-Usage: agent/packaging/verify-pkg.py <devicelab-macos-guest-agent-<version>.pkg> [--version X.Y.Z]
+Usage: agent/packaging/verify-pkg.py <devicelab-guest-agent-<version>-macos-universal.pkg> [--version X.Y.Z]
 
 Reads the product archive itself (xar, with its gzip or pbzx cpio payload), so it runs on Linux as well as macOS,
 and checks:
 
-- the file is named devicelab-macos-guest-agent-<MAJOR.MINOR.PATCH>.pkg, and the version is --version if given;
+- the file is named devicelab-guest-agent-<MAJOR.MINOR.PATCH>-macos-universal.pkg, and the version is --version if given;
 - the .sha256 next to it reads '<sha256>  <name>.pkg' and matches the file;
 - the xar table of contents and every file's archived checksum are intact;
 - the archive holds one component package, dev.devicelab.guest-agent, of that version, installed at /, with a
   preinstall and a postinstall script, and the Distribution refers to it;
 - its payload is exactly the install layout in agent/README.md: the daemon and the session helper in
-  /usr/local/libexec/devicelab (arm64 Mach-O executables, mode 0755), the LaunchDaemon and LaunchAgent plists
+  /usr/local/libexec/devicelab (universal arm64 + x86_64 Mach-O executables, mode 0755), the LaunchDaemon and LaunchAgent plists
   (mode 0644, byte for byte the ones in agent/packaging), all owned by root, plus their parent folders;
 - nothing in the payload is under /Library/Application Support/DeviceLab: the token there belongs to DeviceLab,
   and the package must never create or replace it;
@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PACKAGING = Path(__file__).resolve().parent
-NAME_RE = re.compile(r"^devicelab-macos-guest-agent-(\d+\.\d+\.\d+)$")
+NAME_RE = re.compile(r"^devicelab-guest-agent-(\d+\.\d+\.\d+)-macos-universal$")
 IDENTIFIER = "dev.devicelab.guest-agent"
 TOKEN_DIR = "Library/Application Support/DeviceLab"
 
@@ -56,6 +56,8 @@ EXPECTED_SCRIPTS = {
 S_IFMT, S_IFDIR, S_IFREG = 0o170000, 0o040000, 0o100000
 MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_ARM64 = 0x0100000C
+CPU_TYPE_X86_64 = 0x01000007
+FAT_MAGIC = 0xCAFEBABE
 MH_EXECUTE = 2
 
 
@@ -249,11 +251,29 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def is_arm64_executable(data: bytes) -> bool:
+def _thin_executable(data: bytes) -> int | None:
+    """The cputype of a 64-bit Mach-O executable, else None."""
     if len(data) < 16:
-        return False
+        return None
     magic, cputype, _subtype, filetype = struct.unpack("<IiII", data[:16])
-    return magic == MH_MAGIC_64 and cputype == CPU_TYPE_ARM64 and filetype == MH_EXECUTE
+    return cputype if magic == MH_MAGIC_64 and filetype == MH_EXECUTE else None
+
+
+def is_universal_executable(data: bytes) -> bool:
+    """A fat file whose slices are 64-bit executables for exactly arm64 and x86_64 (what lipo makes)."""
+    if len(data) < 8:
+        return False
+    magic, count = struct.unpack(">II", data[:8])
+    if magic != FAT_MAGIC or count == 0 or len(data) < 8 + 20 * count:
+        return False
+    cpus = set()
+    for i in range(count):
+        cputype, _sub, offset, size, _align = struct.unpack(">iIIII", data[8 + 20 * i : 28 + 20 * i])
+        cpu = _thin_executable(data[offset : offset + size])
+        if cpu != cputype:
+            return False
+        cpus.add(cputype)
+    return cpus == {CPU_TYPE_ARM64, CPU_TYPE_X86_64}
 
 
 def verify(pkg: Path, version: str | None) -> list[str]:
@@ -261,7 +281,7 @@ def verify(pkg: Path, version: str | None) -> list[str]:
     stem = pkg.name.removesuffix(".pkg")
     match = NAME_RE.match(stem)
     if not pkg.name.endswith(".pkg") or not match:
-        return [f"{pkg.name}: not named devicelab-macos-guest-agent-<MAJOR.MINOR.PATCH>.pkg"]
+        return [f"{pkg.name}: not named devicelab-guest-agent-<MAJOR.MINOR.PATCH>-macos-universal.pkg"]
     if version and match.group(1) != version:
         errors.append(f"package version {match.group(1)} (from its name) is not {version}")
     version = version or match.group(1)
@@ -399,8 +419,8 @@ def check_payload(entries: list[CpioEntry]) -> list[str]:
         if entry.uid != 0:
             errors.append(f"/{path} is owned by uid {entry.uid}, expected root (pkgbuild --ownership recommended)")
         if source is None:
-            if not is_arm64_executable(entry.data):
-                errors.append(f"/{path} is not an arm64 Mach-O executable")
+            if not is_universal_executable(entry.data):
+                errors.append(f"/{path} is not a universal (arm64 + x86_64) Mach-O executable")
         elif entry.data != source.read_bytes():
             errors.append(f"/{path} differs from agent/packaging/{source.relative_to(PACKAGING)}")
     return errors

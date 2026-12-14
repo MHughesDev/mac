@@ -30,7 +30,7 @@ sys.modules["verify_pkg"] = verify_pkg  # dataclasses look their module up
 spec.loader.exec_module(verify_pkg)
 
 VERSION = "1.2.3"
-NAME = f"devicelab-macos-guest-agent-{VERSION}.pkg"
+NAME = f"devicelab-guest-agent-{VERSION}-macos-universal.pkg"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -38,8 +38,20 @@ NAME = f"devicelab-macos-guest-agent-{VERSION}.pkg"
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def macho(cputype: int = 0x0100000C, filetype: int = 2) -> bytes:
+def thin(cputype: int, filetype: int = 2) -> bytes:
     return struct.pack("<IiII", 0xFEEDFACF, cputype, 0, filetype) + b"\0" * 64
+
+
+def macho(cputypes: tuple[int, ...] = (0x0100000C, 0x01000007), filetype: int = 2) -> bytes:
+    """A fat file (what lipo makes) with one thin slice per cputype."""
+    slices = [thin(c, filetype) for c in cputypes]
+    head = struct.pack(">II", 0xCAFEBABE, len(slices))
+    offset = 8 + 20 * len(slices)
+    table, body = b"", b""
+    for cpu, data in zip(cputypes, slices):
+        table += struct.pack(">iIIII", cpu, 0, offset + len(body), len(data), 14)
+        body += data
+    return head + table + body
 
 
 def cpio_odc(entries: list[tuple[str, int, int, bytes]]) -> bytes:
@@ -237,8 +249,8 @@ class GoodPackage(Case):
 
 class NameVersionAndChecksum(Case):
     def test_bad_name(self) -> None:
-        self.assertError(self.errors(product(), name="devicelab-guest-agent-1.2.3-macos-arm64.pkg"), "not named")
-        self.assertError(self.errors(product(), name="devicelab-macos-guest-agent-1.2.pkg"), "not named")
+        self.assertError(self.errors(product(), name="devicelab-macos-guest-agent-1.2.3.pkg"), "not named")
+        self.assertError(self.errors(product(), name="devicelab-guest-agent-1.2-macos-universal.pkg"), "not named")
 
     def test_version_mismatch_with_the_name(self) -> None:
         self.assertError(self.errors(product(), version="1.2.4"), r"version 1\.2\.3 .* is not 1\.2\.4")
@@ -337,11 +349,11 @@ class Payload(Case):
                    for n, m, u, d in default_payload()]
         self.assertError(self.errors(self.payload(entries)), "mode 4755, expected 0755")
 
-    def test_binary_must_be_arm64_executable(self) -> None:
-        for bad in (macho(cputype=0x01000007), macho(filetype=6), b"#!/bin/sh\n"):
+    def test_binary_must_be_a_universal_executable(self) -> None:
+        for bad in (macho((0x0100000C,)), macho((0x01000007,)), macho(filetype=6), thin(0x0100000C), b"#!/bin/sh\n"):
             entries = [(n, m, u, bad) if n.endswith("devicelab-guest-session") else (n, m, u, d)
                        for n, m, u, d in default_payload()]
-            self.assertError(self.errors(self.payload(entries)), "guest-session is not an arm64 Mach-O")
+            self.assertError(self.errors(self.payload(entries)), "guest-session is not a universal")
 
     def test_plist_must_match_the_repository(self) -> None:
         entries = [(n, m, u, d.replace(b"vsock:7070", b"tcp:7070")) if n.endswith(".plist") else (n, m, u, d)
