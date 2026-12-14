@@ -22,20 +22,28 @@ public final class SessionHelper: @unchecked Sendable {
 
     private let connect: () throws -> Connection
     private let execCwd: String
+    private let apps: AppController?
     private let log: LogSink
     private let lock = NSLock()
     private var connection: Connection?
     private var stopped = false
 
     public init(connect: @escaping () throws -> Connection,
-                execCwd: String = ExecRunner.userHome(), log: @escaping LogSink = { _ in }) {
+                execCwd: String = ExecRunner.userHome(),
+                apps: AppController? = AppControllers.platformDefault(),
+                log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
+        self.apps = apps
         self.log = log
     }
 
-    /// The methods this helper serves; the daemon relays only those.
-    public static let methods = ["exec"]
+    /// The methods this helper serves; the daemon relays only those. The app
+    /// methods (and the internal `running_apps`) need an `AppController`,
+    /// which exists on macOS only.
+    public var methods: [String] {
+        ["exec"] + (apps == nil ? [] : AppMethods.helperMethods)
+    }
 
     private var isStopped: Bool {
         lock.lock()
@@ -104,7 +112,7 @@ public final class SessionHelper: @unchecked Sendable {
             "id": .int(0), "method": .string("register"),
             "params": .object([
                 "version": .string(AgentInfo.version),
-                "methods": .array(Self.methods.map { .string($0) }),
+                "methods": .array(self.methods.map { .string($0) }),
             ]),
         ])
         guard connection.sendAll(LineFramer.frame(register)) else { return .disconnected }
@@ -130,7 +138,7 @@ public final class SessionHelper: @unchecked Sendable {
                         return .refused(error["message"]?.stringValue ?? "refused")
                     }
                     registered = message["result"]?["ok"] == .bool(true)
-                    if registered { log("registered with the daemon: \(Self.methods.joined(separator: ","))") }
+                    if registered { log("registered with the daemon: \(self.methods.joined(separator: ","))") }
                     continue
                 }
                 dispatch(message, on: connection)
@@ -138,7 +146,8 @@ public final class SessionHelper: @unchecked Sendable {
         }
     }
 
-    /// `exec` runs on its own thread, so a long command holds up nothing.
+    /// `exec` and the app methods run on their own threads, so a long command
+    /// or a slow quit holds up nothing.
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -158,6 +167,13 @@ public final class SessionHelper: @unchecked Sendable {
                 respond(Self.run { ExecRunner.result(try ExecRunner.run(try ExecRequest.parse(params), defaultCwd: cwd)) })
             }
             thread.start()
+        case _ where AppMethods.helperMethods.contains(method):
+            guard let apps else {
+                respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
+                return
+            }
+            // terminate_app waits for the app to quit; launch_app for LaunchServices.
+            Thread { respond(Self.run { try AppMethods.handle(method, params, controller: apps) }) }.start()
         default:
             respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
         }

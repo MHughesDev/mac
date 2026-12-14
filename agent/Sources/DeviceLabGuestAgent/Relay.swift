@@ -9,9 +9,9 @@ import Glibc
 //
 // The root LaunchDaemon is the only vsock endpoint and owns authentication.
 // It serves what needs no user session itself (`health`, `push_file`,
-// `pull_file`). Methods that need the logged-in user's GUI session (`exec`,
-// which runs as that user; later `ui_tree`, `open_url`, the clipboard,
-// `launch_app` / `terminate_app`) are served by a per-user
+// `pull_file`, `install_app`, `list_apps`). Methods that need the logged-in
+// user's GUI session (`exec`, which runs as that user; `launch_app` /
+// `terminate_app`; later `ui_tree`, `open_url`, the clipboard) are served by a per-user
 // LaunchAgent, `devicelab-guest-session`, which connects to the daemon over a
 // local Unix socket. The daemon checks the peer's uid and accepts only the
 // console user, then relays those methods to it.
@@ -25,6 +25,9 @@ import Glibc
 //
 // `id`s here are the relay's own, not the host's; `session` names the host
 // connection a call came from (for logs and per-connection state later).
+// Besides the relayed protocol methods, the daemon asks the helper one
+// question of its own, `running_apps` (for `list_apps`), with `session` 0
+// or the host connection that called `list_apps`.
 
 /// What the daemon's capability registry needs from the relay. The hub
 /// implements it; tests may fake it.
@@ -43,9 +46,17 @@ public enum SessionHelperProtocol {
     public static let defaultSocketPath = "/var/run/devicelab/session.sock"
 
     /// The methods the daemon relays to the helper (DeviceLab
-    /// `guest-protocol.md`, "macOS guest internals"). MAC-6..MAC-8 extend it
-    /// (`launch_app`, `terminate_app`, `ui_tree`, `open_url`, `clipboard_*`).
-    public static let relayedMethods = ["exec"]
+    /// `guest-protocol.md`, "macOS guest internals"). MAC-7 and MAC-8 extend
+    /// it (`ui_tree`, `open_url`, `clipboard_*`).
+    public static let relayedMethods = ["exec", "launch_app", "terminate_app"]
+
+    /// The daemon's own question to the helper for `list_apps`: which apps
+    /// run in the user session. Internal to the relay, never a protocol
+    /// method: the host cannot call it (it gets `unknown_method`).
+    public static let runningAppsMethod = "running_apps"
+
+    /// Relay methods the daemon calls for itself; never advertised.
+    public static let internalMethods = [runningAppsMethod]
 
     /// The relay's own wait for a helper answer, beyond which the call fails
     /// with `timeout` (the host has given up by then). `exec` gets its
@@ -60,6 +71,7 @@ public enum SessionHelperProtocol {
             }
             return t + 30
         }
+        if method == "launch_app" { return 90 }
         return 120
     }
 
@@ -220,7 +232,7 @@ public final class SessionHelperHub: SessionRelay, @unchecked Sendable {
             guard case .array(let items) = value else { return nil }
             return items.compactMap(\.stringValue)
         } ?? []
-        link.methods = Set(offered).intersection(SessionHelperProtocol.relayedMethods)
+        link.methods = Set(offered).intersection(SessionHelperProtocol.relayedMethods + SessionHelperProtocol.internalMethods)
         let version = register["version"]?.stringValue ?? "?"
         guard connection.sendAll(LineFramer.frame(Response.result(id: 0, .object(["ok": .bool(true)])))) else {
             connection.closeConnection()
