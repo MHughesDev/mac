@@ -9,12 +9,18 @@ import DeviceLabGuestAgent
 import Foundation
 
 let usage = """
-    usage: devicelab-guest-agent [--listen ENDPOINT] [--token-file PATH]
+    usage: devicelab-guest-agent [--listen ENDPOINT|none] [--dial ADDRESS:PORT | --dial-file PATH|none]
+                                 [--token-file PATH]
                                  [--session-socket PATH|none] [--session-allow-uid UID]
            devicelab-guest-agent --version
 
       --listen      vsock:PORT (default vsock:\(GuestProtocol.defaultVsockPort), macOS only),
                     unix:PATH or tcp:PORT (127.0.0.1 only; for tests)
+                    none turns the listener off (dial-out only)
+      --dial        connect OUT to ADDRESS:PORT (an IPv4 address) and serve the protocol on that
+                    connection, retrying with backoff; for a guest under QEMU, which has no vsock
+      --dial-file   read ADDRESS:PORT from this file before every attempt
+                    (default \(GuestProtocol.defaultDialOutPath); a missing file means no dial-out); none disables
       --token-file  the per-device token DeviceLab provisions
                     (default \(GuestProtocol.defaultTokenPath), mode 0600)
       --session-socket  where the session helper connects
@@ -36,6 +42,8 @@ let logSink: LogSink = { message in
 }
 
 var listenSpec = "vsock:\(GuestProtocol.defaultVsockPort)"
+var dialSpec: DialTarget?
+var dialFile: String? = GuestProtocol.defaultDialOutPath
 var tokenPath = GuestProtocol.defaultTokenPath
 var sessionSocket = SessionHelperProtocol.defaultSocketPath
 var allowUID: UInt32?
@@ -53,6 +61,13 @@ while !args.isEmpty {
     case "--listen":
         guard !args.isEmpty else { fail("--listen needs a value") }
         listenSpec = args.removeFirst()
+    case "--dial":
+        guard !args.isEmpty else { fail("--dial needs a value") }
+        do { dialSpec = try DialTarget.parse(args.removeFirst()) } catch { fail("bad --dial: \(error)") }
+    case "--dial-file":
+        guard !args.isEmpty else { fail("--dial-file needs a value") }
+        let value = args.removeFirst()
+        dialFile = value == "none" ? nil : value
     case "--token-file":
         guard !args.isEmpty else { fail("--token-file needs a value") }
         tokenPath = args.removeFirst()
@@ -68,6 +83,7 @@ while !args.isEmpty {
 }
 
 func makeListener(_ spec: String) throws -> Listener {
+    if spec == "none" { return IdleListener() }
     guard let colon = spec.firstIndex(of: ":") else { fail("bad --listen \(spec)") }
     let scheme = String(spec[..<colon])
     let value = String(spec[spec.index(after: colon)...])
@@ -112,19 +128,40 @@ func makeHub(_ path: String) -> SessionHelperHub? {
     }
 }
 
+let dialEnabled = dialSpec != nil || dialFile != nil
+
+/// The listener, or (when dial-out is on and the listener cannot start, as under QEMU where the guest has no
+/// vsock) nothing: the agent then serves over dial-out alone.
+let listener: Listener
 do {
-    let listener = try makeListener(listenSpec)
-    let hub = makeHub(sessionSocket)
-    let server = AgentServer(
-        listener: listener,
-        registry: AgentServer.defaultRegistry(relay: hub),
-        tokens: FileTokenSource(path: tokenPath),
+    listener = try makeListener(listenSpec)
+} catch {
+    guard dialEnabled else { fail("cannot listen on \(listenSpec): \(error)") }
+    logSink("cannot listen on \(listenSpec): \(error); serving over dial-out only")
+    listener = IdleListener()
+}
+let hub = makeHub(sessionSocket)
+let server = AgentServer(
+    listener: listener,
+    registry: AgentServer.defaultRegistry(relay: hub),
+    tokens: FileTokenSource(path: tokenPath),
+    log: logSink
+)
+hub?.onChange = { [server] in server.capabilitiesChanged() }
+logSink("\(AgentInfo.name) \(AgentInfo.version) starting; token file \(tokenPath)")
+hub?.start()
+if dialEnabled {
+    let fixed = dialSpec
+    let file = dialFile
+    let client = DialOutClient(
+        server: server,
+        target: {
+            if let fixed { return .target(fixed) }
+            guard let file else { return .missing }
+            return DialConfigFile.read(path: file)
+        },
         log: logSink
     )
-    hub?.onChange = { [server] in server.capabilitiesChanged() }
-    logSink("\(AgentInfo.name) \(AgentInfo.version) starting; token file \(tokenPath)")
-    hub?.start()
-    server.serve()
-} catch {
-    fail("cannot listen on \(listenSpec): \(error)")
+    client.start()
 }
+server.serve()

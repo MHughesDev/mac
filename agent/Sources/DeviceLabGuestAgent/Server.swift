@@ -90,6 +90,12 @@ public final class AgentServer: @unchecked Sendable {
         listener.closeListener()
     }
 
+    /// Serves a connection the caller opened (dial-out) until the peer hangs up or the session closes it. Blocks.
+    /// Authentication is the same as for an accepted connection: nothing is served before a valid `hello`.
+    public func serve(connection: Connection) {
+        run(connection)
+    }
+
     /// Serves one connection until the peer hangs up or the session asks to
     /// close it.
     func run(_ connection: Connection) {
