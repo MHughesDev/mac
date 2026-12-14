@@ -147,9 +147,9 @@ jobs:
       - run: swift test --package-path agent
   vz-helper:
     # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS. It runs on an
-    # Intel runner because Apple-silicon runner capacity is scarce; the Virtualization headers exist there, so both
-    # the native (x86_64) and the arm64 cross build compile the real code. A hosted runner cannot boot a VM, and on
-    # Intel `probe` reports that virtualization is unsupported; the job only asserts that it runs and reports.
+    # Intel runner because Apple-silicon runner capacity is scarce; the Virtualization headers exist there, so the
+    # arm64 cross build compiles the real code (the helper is Apple-silicon only: its Mac platform classes are
+    # arm64-only). A hosted runner cannot boot a VM.
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -164,11 +164,9 @@ jobs:
           bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
           codesign --force -s - --entitlements vz-helper/vz-helper.entitlements "$bin"
           codesign -d --entitlements - "$bin"
-      - name: Build natively and run the offline commands
+      - name: The binary is arm64 only
         run: |
-          swift build -c release --package-path vz-helper
-          bin="$(swift build -c release --package-path vz-helper --show-bin-path)/vz-helper"
-          "$bin" --version
-          out="$("$bin" probe)"
-          echo "$out"
-          echo "$out" | grep -q '"save_restore"'
+          bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
+          test "$(lipo -archs "$bin")" = "arm64"
+      # Not run here: an arm64 binary cannot execute on an Intel runner. `vz-helper probe` and the VM paths need an
+      # Apple-silicon Mac (hardware verification, by hand).
