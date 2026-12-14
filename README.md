@@ -32,7 +32,7 @@ The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macO
 | Path | What it is |
 | --- | --- |
 | `core/` | `macos-emulator-core`, the Rust core. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two backends, `qemu` (`core/src/backend/qemu/`) and `vz` (a stub until MAC-E7), the device store in a per-user data directory, the `Emulator` facade that both clients call, and a small VNC client for the device's screen (`core/src/rfb.rs`). |
-| `cli/` | `macos-emulator`, the headless command. `--headless` prints the version. It will serve `devicelab-emu/1`: `cli/src/devicelab_emu.rs` is the stub, and DeviceLab is specifying the protocol now (DL-E1). |
+| `cli/` | `macos-emulator`, the headless command. `--headless` serves [`devicelab-emu/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/emulator-protocol.md) (`cli/src/devicelab_emu/`); `--protocols` says so in one JSON line. `cli/conformance/` holds DeviceLab's conformance vectors, pinned to a device_lab commit, and `cli/tests/conformance.rs` plays them. See [Headless mode](#headless-mode). |
 | `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). For now it has placeholders for the display, the toolbar and the device manager, wired to the core. |
 | `agent/` | The in-guest macOS agent, a Swift launchd daemon that speaks [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). See [agent/README.md](agent/README.md). |
 
@@ -79,6 +79,18 @@ cd app && bun install && bun run tauri dev
 ```
 
 `bun run tauri build` (in `app/`) builds a release binary. Installers (NSIS, AppImage and deb, dmg) are MAC-E6. All the checks are in [TESTING.md](TESTING.md).
+
+## Headless mode
+
+`macos-emulator --headless --data-dir DIR [--token-file PATH] [--port N]` is the command DeviceLab runs (it finds it with `macos-emulator --protocols`). The control token is in `DEVICELAB_EMU_TOKEN` or in the file `--token-file` names, never on the command line. The emulator listens on `127.0.0.1` only, writes one ready line (`{"protocol":"devicelab-emu/1","host":"127.0.0.1","port":N}`) to standard output, and ends, stopping its devices, on `shutdown`, end of standard input or SIGTERM (CTRL_BREAK on Windows). Exit status: 0 a normal end, 1 it could not start (port taken, bad data directory, unreadable token file, QEMU or its firmware missing), 2 a usage error (unknown option, no token or two, a malformed token). Logs go to standard error and to `logs`.
+
+What it serves, against the emulator protocol:
+
+- **Capabilities:** `snapshot_save`, `snapshot_restore`, `snapshot_list`, `snapshot_delete`, `snapshot_live` (not under WHPX, which cannot save a running VM), `set_display`, `input_pointer`, `input_key`, `input_text`. Not served: `input_button`, `input_touch`, `set_rotation`, `clipboard_*` and the extended controls.
+- **Screen:** `rfb`, QEMU's own VNC server on loopback with a password new at every start. The input methods send RFB key and pointer events over the same server.
+- **Images:** `macos-26`, `macos-15`, `macos-14`, `macos-13`, all `interactive` until MAC-E3 (a person finishes the installer on the screen). The seam is `SetupFlow` (`cli/src/devicelab_emu/setup.rs`): an image whose flow says `automatic` is `done` after `create`, and `Server::finish_setup(device)` marks an interactive one `done` and takes its `clean` baseline.
+- **Guest channel:** `guest_connect` relays to a virtio-serial port named `com.devicelab.guest`, which QEMU serves as a loopback TCP socket (`-chardev socket,...,host=127.0.0.1,server=on`). QEMU's vsock device is Linux-only and a macOS guest has no vsock driver, so this is the one channel that works on Windows, Linux and Intel Macs. This PR provides the host side only: macOS has no stock driver for either device, so how the in-guest agent (which listens on vsock port 7070 today, see `agent/README.md`) reaches the port is for MAC-E3 and the agent to settle. On Apple silicon (MAC-E7) it will be vsock. One connection to the channel at a time. The guest token DeviceLab gives `create` is kept in `guest-token` (0600) in the device's directory and never sent anywhere.
+- **Devices:** DeviceLab chooses the device id. Each device's directory has the core's `device.json` and the protocol layer's `emu.json`. Every device is `stopped` when the process starts. The core's `quarantined` (a failed reset) is reported as `error`, and `deleting` is never shown.
 
 ## Plan
 

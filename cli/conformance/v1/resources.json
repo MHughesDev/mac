@@ -1,0 +1,981 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "resources",
+  "description": "The spec at create: never more than asked, limits, null limits, images, models, displays.",
+  "vectors": [
+    {
+      "name": "applied-never-more-than-asked",
+      "description": "What the device gets is at most what was asked, resource by resource (null where the emulator does not bound it).",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "applied": {
+                      "cpus": {
+                        "$any_of": [
+                          null,
+                          {
+                            "$range": {
+                              "max": {
+                                "$var": "cpus"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "memory_mb": {
+                        "$any_of": [
+                          null,
+                          {
+                            "$range": {
+                              "max": {
+                                "$var": "memory_mb"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "disk_gb": {
+                        "$any_of": [
+                          null,
+                          {
+                            "$range": {
+                              "max": {
+                                "$var": "disk_gb"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "display": {
+                        "width": {
+                          "$range": {
+                            "max": {
+                              "$var": "width"
+                            }
+                          }
+                        },
+                        "height": {
+                          "$range": {
+                            "max": {
+                              "$var": "height"
+                            }
+                          }
+                        },
+                        "rotation": 0
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "cpus": {
+                      "$any_of": [
+                        null,
+                        {
+                          "$range": {
+                            "max": {
+                              "$var": "cpus"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "memory_mb": {
+                      "$any_of": [
+                        null,
+                        {
+                          "$range": {
+                            "max": {
+                              "$var": "memory_mb"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "disk_gb": {
+                      "$any_of": [
+                        null,
+                        {
+                          "$range": {
+                            "max": {
+                              "$var": "disk_gb"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "display-defaults-to-the-model",
+      "description": "Without display, the spec takes the model's display.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "spec": {
+                      "display": {
+                        "width": {
+                          "$var": "width"
+                        },
+                        "height": {
+                          "$var": "height"
+                        },
+                        "scale": {
+                          "$var": "scale"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cpus-zero",
+      "description": "cpus 0 gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": 0,
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "memory-fraction",
+      "description": "A memory_mb with a fraction gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": 4096.5,
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "disk-missing",
+      "description": "A spec without disk_gb gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cpus-boolean",
+      "description": "true is not a CPU count: bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": true,
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "spec-not-object",
+      "description": "A spec that is not an object gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": "big",
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-image",
+      "description": "An image id the emulator does not have gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "no-such-image-0",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-model",
+      "description": "A model id the emulator does not have gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "no-such-model-0",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cpus-over-max",
+      "description": "More CPUs than limits.cpus.max gets bad_params.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "over_cpus"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "over_cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "memory-over-max",
+      "description": "More memory than limits.memory_mb.max gets bad_params.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "over_memory_mb"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "over_memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "disk-under-min",
+      "description": "Less disk than limits.disk_gb.min gets bad_params.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "under_disk_gb"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "under_disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixed-display-mismatch",
+      "description": "On a model with a fixed display, another display gets bad_params.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "wrong_display"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  },
+                  "display": {
+                    "$var": "wrong_display"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "display-over-max",
+      "description": "A display wider than limits.display allows gets bad_params.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "over_width"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  },
+                  "display": {
+                    "width": {
+                      "$var": "over_width"
+                    },
+                    "height": {
+                      "$var": "height"
+                    }
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "display-zero",
+      "description": "A display of width 0 gets bad_params.",
+      "spec": "#resources",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  },
+                  "display": {
+                    "width": 0,
+                    "height": 100
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unbounded-resource-reports-null",
+      "description": "A resource the emulator does not bound takes any whole number and applied reports null.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "unbounded_cpus"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "unbounded_cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "spec": {
+                      "cpus": {
+                        "$var": "unbounded_cpus"
+                      }
+                    },
+                    "applied": {
+                      "cpus": null
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "smaller-display-applied",
+      "description": "On a resizable model, a smaller display than the model's is applied, never larger than asked.",
+      "spec": "#resources",
+      "requires": {
+        "variables": [
+          "smaller_display"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "image": "{{image}}",
+                  "model": "{{model}}",
+                  "cpus": {
+                    "$var": "cpus"
+                  },
+                  "memory_mb": {
+                    "$var": "memory_mb"
+                  },
+                  "disk_gb": {
+                    "$var": "disk_gb"
+                  },
+                  "display": {
+                    "$var": "smaller_display"
+                  }
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "applied": {
+                      "display": {
+                        "width": {
+                          "$range": {
+                            "max": {
+                              "$var": "smaller_width"
+                            }
+                          }
+                        },
+                        "height": {
+                          "$range": {
+                            "max": {
+                              "$var": "smaller_height"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -40,6 +40,9 @@ pub const VARS_FILE: &str = "efi-vars.qcow2";
 pub const PID_FILE: &str = "qemu.pid";
 /// The guest's serial console.
 pub const SERIAL_FILE: &str = "serial.log";
+/// The name of the virtio-serial port the guest agent's channel is on (`/dev/virtio-ports/<name>` on Linux guests;
+/// a macOS guest needs a driver that exposes it).
+pub const GUEST_CHANNEL_NAME: &str = "com.devicelab.guest";
 
 /// Everything the machine definition depends on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +58,9 @@ pub struct MachineConfig {
     pub firmware_code: PathBuf,
     pub display: DisplaySpec,
     pub qmp: QmpEndpoint,
+    /// A loopback TCP port QEMU listens on for the host side of the guest channel (a virtio-serial port in the
+    /// guest). `None`: the device has no channel.
+    pub guest_channel: Option<u16>,
 }
 
 /// The CPU model macOS gets, the same under every accelerator. Haswell is the oldest Intel generation with AVX2,
@@ -119,7 +125,8 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
         cfg.display.width,
         cfg.display.height
     );
-    let vnc = format!("{LOOPBACK}:0,to={VNC_DISPLAY_MAX},password=on");
+    // share=ignore: every client shares the screen whatever its ClientInit asks (DeviceLab holds several).
+    let vnc = format!("{LOOPBACK}:0,to={VNC_DISPLAY_MAX},password=on,share=ignore");
     let qmp = match &cfg.qmp {
         QmpEndpoint::Unix(path) => format!(
             "unix:{},server=on,wait=off",
@@ -157,6 +164,21 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
     push(&["-device", "usb-kbd,bus=xhci.0"]);
     push(&["-device", "usb-tablet,bus=xhci.0"]);
     push(&["-device", &vga]);
+    if let Some(port) = cfg.guest_channel {
+        // One byte stream to the guest agent, as a virtio-serial port; QEMU serves it on loopback TCP, which works
+        // the same on Linux, Windows and macOS hosts.
+        push(&[
+            "-chardev",
+            &format!("socket,id=devicelab-guest,host={LOOPBACK},port={port},server=on,wait=off"),
+        ]);
+        push(&["-device", "virtio-serial-pci,id=devicelab-serial"]);
+        push(&[
+            "-device",
+            &format!(
+                "virtserialport,chardev=devicelab-guest,name={GUEST_CHANNEL_NAME},bus=devicelab-serial.0"
+            ),
+        ]);
+    }
     push(&["-display", "none"]);
     push(&["-vnc", &vnc]);
     push(&["-qmp", &qmp]);
@@ -180,6 +202,7 @@ mod tests {
             firmware_code: PathBuf::from("/fw/OVMF,CODE.fd"),
             display: DisplaySpec::default(),
             qmp,
+            guest_channel: None,
         }
     }
 
@@ -247,7 +270,10 @@ mod tests {
             let joined = args.join(" ");
             assert!(!joined.contains("0.0.0.0"), "{joined}");
             assert!(!joined.contains("hostfwd"), "{joined}");
-            assert_eq!(after(&args, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+            assert_eq!(
+                after(&args, "-vnc"),
+                ["127.0.0.1:0,to=99,password=on,share=ignore"]
+            );
             let q = after(&args, "-qmp")[0];
             match qmp {
                 QmpEndpoint::Tcp(_) => assert_eq!(q, "tcp:127.0.0.1:4444,server=on,wait=off"),
@@ -256,6 +282,26 @@ mod tests {
             assert_eq!(after(&args, "-display"), ["none"]);
             assert_eq!(after(&args, "-monitor"), ["none"]);
         }
+    }
+
+    #[test]
+    fn the_guest_channel_is_a_loopback_virtio_serial_port() {
+        let mut c = cfg(QmpEndpoint::Tcp(4444));
+        assert!(!build_args(&c).join(" ").contains("virtio-serial"));
+        c.guest_channel = Some(5555);
+        let args = build_args(&c);
+        assert_eq!(
+            after(&args, "-chardev"),
+            ["socket,id=devicelab-guest,host=127.0.0.1,port=5555,server=on,wait=off"]
+        );
+        let devices = after(&args, "-device");
+        assert!(devices.contains(&"virtio-serial-pci,id=devicelab-serial"));
+        assert!(devices.contains(&"virtserialport,chardev=devicelab-guest,name=com.devicelab.guest,bus=devicelab-serial.0"));
+        let joined = args.join(" ");
+        assert!(
+            !joined.contains("0.0.0.0") && !joined.contains("hostfwd"),
+            "{joined}"
+        );
     }
 
     #[test]

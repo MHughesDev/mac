@@ -205,6 +205,27 @@ impl RfbClient {
         Ok(())
     }
 
+    /// The screen's size in pixels as the server announced it at login.
+    pub fn size(&self) -> (u16, u16) {
+        (self.framebuffer.width, self.framebuffer.height)
+    }
+
+    /// Presses (`down`) or releases a key. `keysym` is an X11 keysym, as RFB's KeyEvent carries it.
+    pub fn key_event(&mut self, keysym: u32, down: bool) -> Result<()> {
+        let mut msg = vec![4u8, u8::from(down), 0, 0];
+        msg.extend_from_slice(&keysym.to_be_bytes());
+        self.write(&msg)
+    }
+
+    /// Moves the pointer to `(x, y)` with `buttons` held (bit 0 left, bit 1 middle, bit 2 right, bits 3 and 4 the
+    /// wheel up and down): one PointerEvent.
+    pub fn pointer_event(&mut self, buttons: u8, x: u16, y: u16) -> Result<()> {
+        let mut msg = vec![5u8, buttons];
+        msg.extend_from_slice(&x.to_be_bytes());
+        msg.extend_from_slice(&y.to_be_bytes());
+        self.write(&msg)
+    }
+
     /// Asks for the whole screen (or only what changed, when `incremental`) and reads until one framebuffer update
     /// has arrived. Bells, clipboard text and colour-map messages in between are skipped.
     pub fn update(&mut self, incremental: bool) -> Result<&Framebuffer> {
@@ -283,6 +304,40 @@ mod tests {
         // Only the first 8 bytes of the password count.
         assert_eq!(vnc_auth_response("password-longer", &challenge), want);
         assert_ne!(vnc_auth_response("passwore", &challenge), want);
+    }
+
+    #[test]
+    fn input_events_are_rfb_messages() {
+        use std::net::TcpListener;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.write_all(b"RFB 003.008\n").unwrap();
+            let mut v = [0u8; 12];
+            s.read_exact(&mut v).unwrap();
+            s.write_all(&[1, SEC_NONE]).unwrap();
+            let mut t = [0u8; 1];
+            s.read_exact(&mut t).unwrap();
+            s.write_all(&0u32.to_be_bytes()).unwrap();
+            s.read_exact(&mut t).unwrap();
+            let mut init = vec![0, 8, 0, 6];
+            init.extend_from_slice(&[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
+            init.extend_from_slice(&1u32.to_be_bytes());
+            init.push(b'x');
+            s.write_all(&init).unwrap();
+            let mut got = vec![0u8; 20 + 8 + 8 + 6];
+            s.read_exact(&mut got).unwrap();
+            got
+        });
+        let mut c = RfbClient::connect("127.0.0.1", port, None, Duration::from_secs(5)).unwrap();
+        assert_eq!(c.size(), (8, 6));
+        c.key_event(0xff0d, true).unwrap();
+        c.pointer_event(0b101, 3, 4).unwrap();
+        let got = server.join().unwrap();
+        // SetPixelFormat (20 bytes) and SetEncodings (8) come first.
+        assert_eq!(&got[28..36], &[4, 1, 0, 0, 0, 0, 0xff, 0x0d]);
+        assert_eq!(&got[36..42], &[5, 0b101, 0, 3, 0, 4]);
     }
 
     #[test]

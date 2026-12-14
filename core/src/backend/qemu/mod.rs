@@ -49,7 +49,10 @@ use self::config::{QemuConfig, QmpTransport, QEMU_IMG, QEMU_SYSTEM};
 use self::img::{QemuImg, SnapshotOp};
 use self::machine::{MachineConfig, DISK_FILE, PID_FILE, VARS_FILE};
 use self::qmp::{Qmp, QmpEndpoint};
-use super::{Applied, Backend, BackendKind, RuntimeInfo, SnapshotInfo, VncEndpoint};
+use super::{
+    Applied, Backend, BackendKind, HostCheck, RuntimeInfo, SnapshotInfo, StopOptions, VmExit,
+    VncEndpoint,
+};
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::spec::ImageRef;
@@ -83,6 +86,8 @@ pub struct QemuBackend {
     /// The QEMU processes this backend started, by device id. A QEMU left by an earlier run of the emulator is not
     /// here; it is reached through `runtime.json` instead.
     children: Mutex<HashMap<String, Child>>,
+    /// How a QEMU this backend started ended on its own, until [`Backend::take_exit`] takes it.
+    exits: Mutex<HashMap<String, VmExit>>,
 }
 
 impl Default for QemuBackend {
@@ -102,6 +107,7 @@ impl QemuBackend {
             config,
             accel: OnceLock::new(),
             children: Mutex::new(HashMap::new()),
+            exits: Mutex::new(HashMap::new()),
         }
     }
 
@@ -208,8 +214,17 @@ impl QemuBackend {
             if let Some(child) = children.get_mut(&key) {
                 match child.try_wait() {
                     Ok(None) => return true,
-                    _ => {
+                    other => {
                         children.remove(&key);
+                        let exit = match other {
+                            Ok(Some(status)) if status.success() => VmExit::Clean,
+                            Ok(Some(status)) => VmExit::Crashed(format!("QEMU exited ({status})")),
+                            _ => VmExit::Unknown,
+                        };
+                        self.exits
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(key, exit);
                         return false;
                     }
                 }
@@ -244,13 +259,24 @@ impl QemuBackend {
     /// Ends QEMU: the ACPI power button first when `graceful`, then `quit`, then a kill. Then clears the runtime
     /// files. Succeeds at once when QEMU is not running.
     fn shut_down(&self, device: &Device, dir: &Path, graceful: bool) -> Result<()> {
+        self.shut_down_within(device, dir, graceful, self.config.powerdown_timeout)
+    }
+
+    /// [`shut_down`](Self::shut_down) with `powerdown` as the time the guest has after the power button.
+    fn shut_down_within(
+        &self,
+        device: &Device,
+        dir: &Path,
+        graceful: bool,
+        powerdown: Duration,
+    ) -> Result<()> {
         if self.is_alive(device, dir) {
             let mut gone = false;
             if graceful {
                 if let Ok(mut q) = self.qmp(dir) {
                     if q.execute("system_powerdown", None, CONNECT_TIMEOUT).is_ok() {
                         drop(q);
-                        gone = self.wait_exit(device, dir, self.config.powerdown_timeout);
+                        gone = self.wait_exit(device, dir, powerdown);
                     }
                 }
             }
@@ -356,6 +382,7 @@ impl QemuBackend {
     }
 
     /// After QMP answers: the VNC password, the VNC port, and what the VM actually got.
+    #[allow(clippy::too_many_arguments)]
     fn finish_start(
         &self,
         img: &QemuImg,
@@ -364,6 +391,7 @@ impl QemuBackend {
         endpoint: &QmpEndpoint,
         choice: &AccelChoice,
         mut notes: Vec<String>,
+        guest_channel: Option<u16>,
     ) -> Result<QemuRuntime> {
         let t = CONNECT_TIMEOUT;
         let mut q = Qmp::connect(endpoint, t)?;
@@ -434,6 +462,7 @@ impl QemuBackend {
                     port,
                     password,
                 }),
+                guest_channel,
                 pid,
                 notes,
                 started_at: now(),
@@ -561,6 +590,10 @@ impl Backend for QemuBackend {
     fn start(&self, device: &Device, dir: &Path) -> Result<()> {
         // A restart (from `quarantined`, or `error` with QEMU still up) ends the old QEMU first.
         self.shut_down(device, dir, false)?;
+        self.exits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&device.id.0);
         let qemu = self.config.tool(QEMU_SYSTEM)?;
         let img = self.img()?;
         let firmware = self.config.firmware()?;
@@ -591,10 +624,22 @@ impl Backend for QemuBackend {
             firmware_code: absolute(&firmware.code),
             display: device.spec.display,
             qmp: arg_ep,
+            guest_channel: Some(
+                process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
+            ),
         };
+        let guest_channel = cfg.guest_channel;
         let args = machine::build_args(&cfg);
         self.spawn_and_wait(device, dir, &qemu, &args, &connect_ep)?;
-        match self.finish_start(&img, device, dir, &connect_ep, &choice, notes) {
+        match self.finish_start(
+            &img,
+            device,
+            dir,
+            &connect_ep,
+            &choice,
+            notes,
+            guest_channel,
+        ) {
             Ok(rt) => {
                 if let Err(e) = Self::save_runtime(dir, &rt) {
                     self.reap(device);
@@ -613,6 +658,44 @@ impl Backend for QemuBackend {
 
     fn stop(&self, device: &Device, dir: &Path) -> Result<()> {
         self.shut_down(device, dir, true)
+    }
+
+    fn stop_with(&self, device: &Device, dir: &Path, opts: StopOptions) -> Result<()> {
+        let powerdown = opts.timeout.unwrap_or(self.config.powerdown_timeout);
+        self.shut_down_within(device, dir, !opts.force, powerdown)
+    }
+
+    fn take_exit(&self, device: &Device) -> Option<VmExit> {
+        self.exits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&device.id.0)
+    }
+
+    fn check(&self) -> HostCheck {
+        let mut check = HostCheck::default();
+        let problem = [QEMU_SYSTEM, QEMU_IMG]
+            .iter()
+            .find_map(|t| self.config.tool(t).err())
+            .or_else(|| self.config.firmware().err());
+        match problem {
+            Some(e) => check.problem = Some(e.to_string()),
+            None => check.accelerator = self.accelerator().ok().map(|c| c.accel.as_str().into()),
+        }
+        check
+    }
+
+    fn health(&self, device: &Device, dir: &Path) -> Result<Option<String>> {
+        if !self.is_alive(device, dir) {
+            return Ok(Some("QEMU is not running.".into()));
+        }
+        let status = self
+            .qmp(dir)
+            .and_then(|mut q| q.execute("query-status", None, CONNECT_TIMEOUT));
+        Ok(match status {
+            Ok(_) => None,
+            Err(e) => Some(format!("QEMU's monitor does not answer: {e}")),
+        })
     }
 
     fn reset(&self, device: &Device, dir: &Path, running: bool) -> Result<()> {
@@ -715,7 +798,7 @@ impl Backend for QemuBackend {
 /// Snapshot names go onto HMP command lines, so only a safe set of characters is allowed.
 pub fn validate_snapshot_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
-        && name.len() <= 64
+        && name.len() <= 128
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
@@ -723,7 +806,7 @@ pub fn validate_snapshot_name(name: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidSpec(format!(
-            "snapshot names are 1 to 64 letters, digits, '-', '_' or '.'; {name:?} is not"
+            "snapshot names are 1 to 128 letters, digits, '-', '_' or '.'; {name:?} is not"
         )))
     }
 }
@@ -783,7 +866,7 @@ mod tests {
         for good in ["clean", "before-update_2.1", &"x".repeat(64)] {
             validate_snapshot_name(good).unwrap();
         }
-        for bad in ["", "a b", "x;quit", "naïve", "a\nb", &"x".repeat(65)] {
+        for bad in ["", "a b", "x;quit", "naïve", "a\nb", &"x".repeat(129)] {
             assert!(validate_snapshot_name(bad).is_err(), "{bad:?}");
         }
     }

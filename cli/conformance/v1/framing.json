@@ -1,0 +1,180 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "framing",
+  "description": "JSON lines on the control connection: one message per line, empty lines ignored, any write boundaries, the 4 MiB cap.",
+  "vectors": [
+    {
+      "name": "two-requests-in-one-write",
+      "description": "Two lines in one write are two requests; each gets its own response, in any order.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{}}\n{\"id\":2,\"method\":\"health\",\"params\":{}}\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            },
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request-split-across-writes",
+      "description": "A line that arrives in two writes is one request, answered once its newline arrives.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "note": "no newline yet: no response",
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"hea"
+              }
+            ],
+            "newline": false
+          },
+          "expect": []
+        },
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "lth\",\"params\":{}}\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty-lines-ignored",
+      "description": "Empty lines are ignored: only the request after them is answered.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "\n\n{\"id\":1,\"method\":\"health\",\"params\":{}}\n"
+              }
+            ],
+            "newline": false
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "message-at-the-limit-is-answered",
+      "description": "A message of exactly 4 MiB (newline excluded) is answered; the unknown parameter is ignored.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{\"pad\":\""
+              },
+              {
+                "repeat": "a",
+                "count": 4194258
+              },
+              {
+                "text": "\"}}"
+              }
+            ],
+            "expect_size": 4194304
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "oversized-message-closes",
+      "description": "A message over 4 MiB is not answered: the emulator closes the connection.",
+      "spec": "#messages",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\",\"params\":{\"pad\":\""
+              },
+              {
+                "repeat": "a",
+                "count": 4194259
+              },
+              {
+                "text": "\"}}"
+              }
+            ],
+            "expect_size": 4194305
+          },
+          "expect": [],
+          "then_closed": true
+        }
+      ]
+    }
+  ]
+}

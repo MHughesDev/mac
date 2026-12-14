@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MHughesDev/device_lab/docs/api/emulator-protocol-conformance/v1/schemas/controls.schema.json",
+  "title": "devicelab-emu/1 extended controls: the params of each method",
+  "description": "Normative (docs/api/emulator-protocol.md, Extended controls). One definition per method, `device` included. A request whose params do not validate against its method's definition gets bad_params. Parameters a definition does not name are ignored, so no definition forbids extra keys.",
+  "$defs": {
+    "device": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+    "bundle_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$"},
+    "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+    "set_location": {
+      "type": "object",
+      "required": ["device", "latitude", "longitude"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "latitude": {"type": "number", "minimum": -90, "maximum": 90},
+        "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+        "altitude": {"type": "number"},
+        "accuracy": {"type": "number", "minimum": 0}
+      }
+    },
+    "set_network": {
+      "type": "object",
+      "required": ["device", "preset"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "preset": {"enum": ["full", "wifi", "lte", "3g", "edge", "offline"]}
+      }
+    },
+    "set_appearance": {
+      "type": "object",
+      "required": ["device", "appearance"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "appearance": {"enum": ["light", "dark"]}
+      }
+    },
+    "set_battery": {
+      "type": "object",
+      "required": ["device", "level", "state"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "level": {"$ref": "#/$defs/percent"},
+        "state": {"enum": ["charging", "discharging", "charged"]}
+      }
+    },
+    "push_notification": {
+      "type": "object",
+      "description": "The payload is also at most 4096 bytes as compact JSON (UTF-8), which a schema cannot say.",
+      "required": ["device", "bundle_id", "payload"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "bundle_id": {"$ref": "#/$defs/bundle_id"},
+        "payload": {"type": "object", "required": ["aps"], "properties": {"aps": {"type": "object"}}}
+      }
+    },
+    "set_permission": {
+      "type": "object",
+      "required": ["device", "bundle_id", "service", "action"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "bundle_id": {"$ref": "#/$defs/bundle_id"},
+        "service": {
+          "enum": ["all", "calendar", "contacts", "contacts-limited", "location", "location-always", "photos",
+                   "photos-add", "media-library", "microphone", "motion", "reminders", "siri"]
+        },
+        "action": {"enum": ["grant", "revoke", "reset"]}
+      }
+    },
+    "set_status_bar": {
+      "type": "object",
+      "required": ["device"],
+      "properties": {"device": {"$ref": "#/$defs/device"}},
+      "oneOf": [
+        {"required": ["clear"], "properties": {"clear": {"const": true}}, "not": {"required": ["override"]}},
+        {
+          "required": ["override"],
+          "not": {"required": ["clear"]},
+          "properties": {
+            "override": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "time": {"type": "string", "minLength": 1, "maxLength": 64},
+                "data_network": {"enum": ["hide", "wifi", "3g", "4g", "lte", "lte-a", "lte+", "5g", "5g+", "5g-uwb", "5g-uc"]},
+                "wifi_mode": {"enum": ["searching", "failed", "active"]},
+                "wifi_bars": {"type": "integer", "minimum": 0, "maximum": 3},
+                "cellular_mode": {"enum": ["notSupported", "searching", "failed", "active"]},
+                "cellular_bars": {"type": "integer", "minimum": 0, "maximum": 4},
+                "operator_name": {"type": "string", "maxLength": 64},
+                "battery_state": {"enum": ["charging", "charged", "discharging"]},
+                "battery_level": {"$ref": "#/$defs/percent"}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "biometric": {
+      "type": "object",
+      "required": ["device", "action"],
+      "properties": {
+        "device": {"$ref": "#/$defs/device"},
+        "action": {"enum": ["enroll", "unenroll", "match", "nonmatch"]}
+      }
+    },
+    "clipboard_get": {
+      "type": "object",
+      "required": ["device"],
+      "properties": {"device": {"$ref": "#/$defs/device"}}
+    },
+    "clipboard_set": {
+      "type": "object",
+      "description": "The text is also at most 1 MiB as UTF-8, which a schema cannot say exactly.",
+      "required": ["device", "text"],
+      "properties": {"device": {"$ref": "#/$defs/device"}, "text": {"type": "string"}}
+    }
+  }
+}

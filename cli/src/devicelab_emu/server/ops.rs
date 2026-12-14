@@ -1,0 +1,612 @@
+//! The methods that act on one device and answer when done or at once: `health`, `logs`, `screen`,
+//! `guest_connect`, the snapshots, `set_display` and the input methods.
+
+use std::sync::{Arc, MutexGuard};
+use std::time::Duration;
+
+use macos_emulator_core::backend::StopOptions;
+use macos_emulator_core::rfb::RfbClient;
+use serde_json::{json, Map, Value};
+
+use super::{Inner, Req};
+use crate::devicelab_emu::catalog;
+use crate::devicelab_emu::device::{Dev, DevState, Display, PState};
+use crate::devicelab_emu::guest::{self, Bridge};
+use crate::devicelab_emu::input::{self, PointerAction, Press};
+use crate::devicelab_emu::time;
+use crate::devicelab_emu::wire::{as_int, PResult, ProtoError};
+
+/// What a blocking method produces: its result, and the events that follow it.
+pub(crate) type Outcome = (PResult<Value>, Vec<(&'static str, Value)>);
+
+/// How long one call to the guest agent may take.
+const GUEST_CALL: Duration = Duration::from_secs(15);
+
+/// The prefix of a protocol snapshot's name in the core, which keeps the core's own `clean` baseline out of reach.
+const SNAP: &str = "dl.";
+
+fn valid_snapshot_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    (1..=64).contains(&b.len())
+        && b[0].is_ascii_alphanumeric()
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+impl Inner {
+    /// Runs `f` on its own thread with the device marked busy, and answers with its result when done: the response
+    /// first, then the events, all under the device's lock so nothing else about the device comes between.
+    pub(super) fn run_blocking<F>(
+        self: &Arc<Self>,
+        dev: &Arc<Dev>,
+        mut g: MutexGuard<'_, DevState>,
+        rq: &mut Req,
+        f: F,
+    ) -> PResult<Value>
+    where
+        F: FnOnce(&Arc<Inner>, &Arc<Dev>) -> Outcome + Send + 'static,
+    {
+        g.busy = true;
+        drop(g);
+        rq.replied = true;
+        // What this connection started earlier runs now: the answer to this request may be waited for.
+        rq.flush();
+        let (inner, dev, conn, id) = (self.clone(), dev.clone(), rq.conn.clone(), rq.id);
+        std::thread::spawn(move || {
+            let (result, events) = f(&inner, &dev);
+            let mut g = dev.lock();
+            inner.respond(&conn, Some(id), result);
+            for (event, data) in events {
+                inner.emit(event, data);
+            }
+            g.busy = false;
+            drop(g);
+            dev.cv.notify_all();
+        });
+        Ok(Value::Null)
+    }
+
+    // ----- health and logs ------------------------------------------------------------------------------------
+
+    pub(super) fn m_health(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        if rq.p.get("device").is_none() {
+            let h = self.host();
+            return Ok(match &h.problem {
+                None => json!({"ok": true}),
+                Some(m) => json!({"ok": false, "message": m}),
+            });
+        }
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "be health-checked"));
+        }
+        drop(g);
+        Ok(match self.emu.device_health(&Self::core_id(&id)) {
+            Ok(None) => json!({"ok": true}),
+            Ok(Some(m)) => json!({"ok": false, "message": self.logs.redact(&m)}),
+            Err(e) => json!({"ok": false, "message": self.logs.redact(&e.to_string())}),
+        })
+    }
+
+    pub(super) fn m_logs(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let p = rq.p;
+        let since =
+            match p.get("since") {
+                None => None,
+                Some(v) => Some(v.as_str().and_then(time::parse_rfc3339).ok_or_else(|| {
+                    ProtoError::bad_params("since must be an RFC 3339 timestamp")
+                })?),
+            };
+        let limit = match p.get("limit") {
+            None => 200,
+            Some(v) => as_int(v)
+                .filter(|n| (1..=1000).contains(n))
+                .ok_or_else(|| ProtoError::bad_params("limit must be 1 to 1000"))?
+                as usize,
+        };
+        let device = if p.get("device").is_some() {
+            let id = Self::device_param(p)?;
+            self.find(&id)?;
+            Some(id)
+        } else {
+            None
+        };
+        let (entries, more) = self.logs.query(device.as_deref(), since, limit);
+        Ok(json!({"entries": entries, "more": more}))
+    }
+
+    // ----- screen and guest bridge ----------------------------------------------------------------------------
+
+    pub(super) fn m_screen(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        match rq.p.get("kind") {
+            None => {}
+            Some(Value::String(k)) if k == "rfb" => {}
+            Some(Value::String(k)) if k == "frames" => {
+                return Err(ProtoError::unsupported(
+                    "this emulator serves its screen as rfb",
+                ))
+            }
+            Some(_) => return Err(ProtoError::bad_params("kind must be rfb or frames")),
+        }
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "show its screen"));
+        }
+        let vnc =
+            g.rt.as_ref()
+                .and_then(|r| r.vnc.clone())
+                .ok_or_else(|| ProtoError::failed("the device has no screen"))?;
+        let fallback = g.applied.display;
+        drop(g);
+        // The size in the descriptor is the framebuffer's, as the server says it.
+        let (width, height) = RfbClient::connect(
+            &vnc.host,
+            vnc.port,
+            Some(&vnc.password),
+            Duration::from_secs(5),
+        )
+        .map(|c| {
+            let (w, h) = c.size();
+            (u32::from(w), u32::from(h))
+        })
+        .unwrap_or((fallback.width, fallback.height));
+        Ok(json!({
+            "kind": "rfb",
+            "host": "127.0.0.1",
+            "port": vnc.port,
+            "password": vnc.password,
+            "width": width,
+            "height": height,
+        }))
+    }
+
+    pub(super) fn m_guest_connect(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let mut g = self.lock_idle(&dev, rq);
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "open the guest bridge"));
+        }
+        if g.bridge.is_none() {
+            let channel =
+                g.rt.as_ref()
+                    .and_then(|r| r.guest_channel)
+                    .ok_or_else(|| ProtoError::failed("the device has no guest channel"))?;
+            let bridge = Bridge::start(channel).map_err(|e| {
+                ProtoError::failed(format!("the guest bridge could not listen: {e}"))
+            })?;
+            g.bridge = Some(bridge);
+        }
+        let port = g.bridge.as_ref().map_or(0, |b| b.port);
+        Ok(json!({"transport": "vsock-lines", "host": "127.0.0.1", "port": port}))
+    }
+
+    // ----- snapshots --------------------------------------------------------------------------------------------
+
+    fn snapshot_name(p: &Map<String, Value>) -> PResult<String> {
+        p.get("name")
+            .and_then(Value::as_str)
+            .filter(|n| valid_snapshot_name(n))
+            .map(String::from)
+            .ok_or_else(|| {
+                ProtoError::bad_params("name must be 1 to 64 characters from A-Z a-z 0-9 . _ -, starting with a letter or digit")
+            })
+    }
+
+    fn snapshot_created(secs: u64) -> String {
+        time::rfc3339(secs as i64 * 1_000_000)
+    }
+
+    pub(super) fn m_snapshot_save(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let name = Self::snapshot_name(rq.p)?;
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        match g.state {
+            PState::Stopped => {}
+            PState::Running if self.snapshot_live() => {}
+            _ => return Err(Self::state_error(&g, "be snapshotted")),
+        }
+        self.run_blocking(&dev, g, rq, move |inner, _| {
+            let cid = Self::core_id(&id);
+            let core = format!("{SNAP}{name}");
+            inner.log(Some(&id), "info", &format!("Saving snapshot {name}."));
+            let result = inner
+                .emu
+                .snapshot(&cid, &core)
+                .and_then(|()| inner.emu.snapshots(&cid));
+            match result {
+                Ok(list) => {
+                    let created = list.iter().find(|s| s.name == core).map_or_else(
+                        || time::rfc3339(time::now_micros()),
+                        |s| Self::snapshot_created(s.created_at),
+                    );
+                    (Ok(json!({"name": name, "created": created})), vec![])
+                }
+                Err(e) => (Err(ProtoError::failed(e.to_string())), vec![]),
+            }
+        })
+    }
+
+    pub(super) fn m_snapshot_restore(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let name = Self::snapshot_name(rq.p)?;
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        match g.state {
+            PState::Stopped => {}
+            PState::Running if self.snapshot_live() => {}
+            _ => return Err(Self::state_error(&g, "be restored")),
+        }
+        let cid = Self::core_id(&id);
+        let core = format!("{SNAP}{name}");
+        let found = self
+            .emu
+            .snapshots(&cid)
+            .map_err(|e| ProtoError::failed(e.to_string()))?
+            .into_iter()
+            .find(|s| s.name == core)
+            .ok_or_else(|| ProtoError::not_found(format!("there is no snapshot {name}")))?;
+        let running = g.state == PState::Running;
+        self.run_blocking(&dev, g, rq, move |inner, dev| {
+            inner.log(Some(&id), "info", &format!("Restoring snapshot {name}."));
+            let result;
+            if running {
+                // The VM's memory comes back with a live snapshot; one taken while stopped holds only the disk, so
+                // the VM is booted afresh from it.
+                {
+                    let mut g = dev.lock();
+                    g.input = None;
+                }
+                if found.includes_memory {
+                    result = inner.emu.restore_snapshot(&cid, &core);
+                } else {
+                    result = inner
+                        .emu
+                        .stop_with(&cid, StopOptions::FORCE)
+                        .and_then(|_| inner.emu.restore_snapshot(&cid, &core))
+                        .and_then(|()| inner.emu.start(&cid).map(|_| ()));
+                    if result.is_ok() {
+                        let rt = inner.emu.runtime(&cid).ok().flatten();
+                        let mut g = dev.lock();
+                        g.teardown();
+                        if let Some(rt) = &rt {
+                            inner
+                                .logs
+                                .add_secret(rt.vnc.as_ref().map_or("", |v| v.password.as_str()));
+                        }
+                        g.rt = rt;
+                    }
+                }
+            } else {
+                result = inner.emu.restore_snapshot(&cid, &core);
+            }
+            match result {
+                Ok(()) => (Ok(json!({})), vec![]),
+                Err(e) => (Err(ProtoError::failed(e.to_string())), vec![]),
+            }
+        })
+    }
+
+    pub(super) fn m_snapshot_list(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        if g.state != PState::Stopped {
+            return Err(Self::state_error(&g, "list its snapshots"));
+        }
+        drop(g);
+        let mut list = self
+            .emu
+            .snapshots(&Self::core_id(&id))
+            .map_err(|e| ProtoError::failed(e.to_string()))?;
+        list.sort_by_key(|s| s.created_at);
+        let snapshots: Vec<Value> = list
+            .iter()
+            .filter_map(|s| {
+                let name = s.name.strip_prefix(SNAP)?;
+                Some(json!({"name": name, "created": Self::snapshot_created(s.created_at)}))
+            })
+            .collect();
+        Ok(json!({"snapshots": snapshots}))
+    }
+
+    pub(super) fn m_snapshot_delete(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let name = Self::snapshot_name(rq.p)?;
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        if g.state != PState::Stopped {
+            return Err(Self::state_error(&g, "have a snapshot deleted"));
+        }
+        let cid = Self::core_id(&id);
+        let core = format!("{SNAP}{name}");
+        let exists = self
+            .emu
+            .snapshots(&cid)
+            .map_err(|e| ProtoError::failed(e.to_string()))?
+            .iter()
+            .any(|s| s.name == core);
+        if !exists {
+            return Err(ProtoError::not_found(format!(
+                "there is no snapshot {name}"
+            )));
+        }
+        self.run_blocking(&dev, g, rq, move |inner, _| {
+            match inner.emu.delete_snapshot(&cid, &core) {
+                Ok(()) => (Ok(json!({})), vec![]),
+                Err(e) => (Err(ProtoError::failed(e.to_string())), vec![]),
+            }
+        })
+    }
+
+    // ----- set_display ------------------------------------------------------------------------------------------
+
+    pub(super) fn m_set_display(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let p = rq.p;
+        let int = |key: &str| {
+            p.get(key)
+                .and_then(as_int)
+                .ok_or_else(|| ProtoError::bad_params(format!("{key} must be a whole number")))
+        };
+        let (w, h) = (int("width")?, int("height")?);
+        let scale = match p.get("scale") {
+            None => None,
+            Some(v) => Some(
+                as_int(v)
+                    .filter(|s| (1..=3).contains(s))
+                    .ok_or_else(|| ProtoError::bad_params("scale must be 1, 2 or 3"))?,
+            ),
+        };
+        let id = Self::device_param(p)?;
+        let dev = self.find(&id)?;
+        let mut g = self.lock_idle(&dev, rq);
+        let scale = scale.unwrap_or(i64::from(g.display.scale));
+        let (w, h, scale) = catalog::check_display(w, h, scale, &self.limits)?;
+        let asked = Display {
+            width: w,
+            height: h,
+            scale,
+        };
+        match g.state {
+            PState::Stopped => {
+                self.emu
+                    .set_display(&Self::core_id(&id), super::lifecycle::display_spec(asked))
+                    .map_err(|e| ProtoError::failed(e.to_string()))?;
+                g.display = asked;
+                g.applied.display = asked;
+                let shown = asked.json(true);
+                return Ok(json!({"display": shown}));
+            }
+            PState::Running => {}
+            _ => return Err(Self::state_error(&g, "change its display")),
+        }
+        let channel = g.rt.as_ref().and_then(|r| r.guest_channel);
+        let token = g.guest_token.clone();
+        self.run_blocking(&dev, g, rq, move |inner, dev| {
+            let Some(channel) = channel else {
+                return (
+                    Err(ProtoError::failed("the device has no guest channel")),
+                    vec![],
+                );
+            };
+            let called = guest::call(
+                channel,
+                &token,
+                "set_display_size",
+                json!({"width": w, "height": h}),
+                GUEST_CALL,
+            );
+            match called {
+                Err(why) => {
+                    let why = inner.logs.redact(&why);
+                    inner.log(Some(&id), "warning", &format!("set_display: {why}"));
+                    (
+                        Err(ProtoError::failed(format!(
+                            "the guest did not change its display: {why}"
+                        ))),
+                        vec![],
+                    )
+                }
+                Ok(v) => {
+                    // The guest picks the nearest mode it has; what is reported is never more than was asked.
+                    let got_w = v
+                        .get("width")
+                        .and_then(as_int)
+                        .map_or(w, |n| (n.max(1) as u32).min(w));
+                    let got_h = v
+                        .get("height")
+                        .and_then(as_int)
+                        .map_or(h, |n| (n.max(1) as u32).min(h));
+                    let now = Display {
+                        width: got_w,
+                        height: got_h,
+                        scale,
+                    };
+                    let _ = inner
+                        .emu
+                        .set_display(&Self::core_id(&id), super::lifecycle::display_spec(asked));
+                    let mut g = dev.lock();
+                    g.display = asked;
+                    g.applied.display = now;
+                    g.input = None;
+                    let shown = now.json(true);
+                    (
+                        Ok(json!({"display": shown})),
+                        vec![("display", json!({"device": id, "display": shown}))],
+                    )
+                }
+            }
+        })
+    }
+
+    // ----- input ------------------------------------------------------------------------------------------------
+
+    pub(super) fn m_input(self: &Arc<Self>, method: &str, rq: &mut Req) -> PResult<Value> {
+        enum Op {
+            Pointer(input::Pointer),
+            Key(input::Key),
+            Text(String),
+        }
+        let op = match method {
+            "input_pointer" => Op::Pointer(input::parse_pointer(rq.p)?),
+            "input_key" => Op::Key(input::parse_key(rq.p)?),
+            _ => Op::Text(input::parse_text(rq.p)?),
+        };
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let mut g = self.lock_idle(&dev, rq);
+        if let Op::Pointer(pt) = &op {
+            let d = g.applied.display;
+            if pt.x >= d.width || pt.y >= d.height {
+                return Err(ProtoError::bad_params(format!(
+                    "the point ({}, {}) is outside the {}x{} screen",
+                    pt.x, pt.y, d.width, d.height
+                )));
+            }
+        }
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "take input"));
+        }
+        // One session per device, made when first used and again after a failure.
+        for attempt in 0..2 {
+            if g.input.is_none() {
+                let vnc =
+                    g.rt.as_ref()
+                        .and_then(|r| r.vnc.clone())
+                        .ok_or_else(|| ProtoError::failed("the device has no screen"))?;
+                let client = RfbClient::connect(
+                    &vnc.host,
+                    vnc.port,
+                    Some(&vnc.password),
+                    Duration::from_secs(5),
+                )
+                .map_err(|e| {
+                    ProtoError::failed(format!("the input session could not open: {e}"))
+                })?;
+                g.input = Some(client);
+                g.buttons = 0;
+            }
+            let st: &mut DevState = &mut g;
+            let client = st.input.as_mut().expect("just made");
+            let sent = match &op {
+                Op::Pointer(pt) => send_pointer(client, &mut st.buttons, pt),
+                Op::Key(k) => send_key(client, k),
+                Op::Text(t) => send_text(client, t),
+            };
+            match sent {
+                Ok(()) => return Ok(json!({})),
+                Err(e) if attempt == 1 => {
+                    return Err(ProtoError::failed(format!(
+                        "the input was not delivered: {e}"
+                    )))
+                }
+                Err(_) => g.input = None,
+            }
+        }
+        Ok(json!({}))
+    }
+}
+
+type Sent = macos_emulator_core::Result<()>;
+
+fn pause() {
+    std::thread::sleep(Duration::from_millis(15));
+}
+
+fn send_pointer(c: &mut RfbClient, buttons: &mut u8, p: &input::Pointer) -> Sent {
+    for m in &p.modifiers {
+        c.key_event(*m, true)?;
+    }
+    let (x, y) = (p.x as u16, p.y as u16);
+    let result = (|| -> Sent {
+        match p.action {
+            PointerAction::Move => c.pointer_event(*buttons, x, y)?,
+            PointerAction::Down => {
+                *buttons |= p.button;
+                c.pointer_event(*buttons, x, y)?;
+            }
+            PointerAction::Up => {
+                *buttons &= !p.button;
+                c.pointer_event(*buttons, x, y)?;
+            }
+            PointerAction::Click | PointerAction::DoubleClick => {
+                let times = if p.action == PointerAction::Click {
+                    1
+                } else {
+                    2
+                };
+                c.pointer_event(*buttons, x, y)?;
+                for _ in 0..times {
+                    c.pointer_event(*buttons | p.button, x, y)?;
+                    pause();
+                    c.pointer_event(*buttons, x, y)?;
+                    pause();
+                }
+            }
+            PointerAction::Scroll => {
+                c.pointer_event(*buttons, x, y)?;
+                // The wheel is buttons 4 (up) and 5 (down) in RFB; the scroll's `dy` is positive downwards.
+                for (n, up, down) in [
+                    (p.dy, input::WHEEL_UP, input::WHEEL_DOWN),
+                    (p.dx, input::WHEEL_LEFT, input::WHEEL_RIGHT),
+                ] {
+                    let bit = if n < 0 { up } else { down };
+                    for _ in 0..n.unsigned_abs() {
+                        c.pointer_event(*buttons | bit, x, y)?;
+                        c.pointer_event(*buttons, x, y)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    for m in p.modifiers.iter().rev() {
+        let _ = c.key_event(*m, false);
+    }
+    result
+}
+
+fn send_key(c: &mut RfbClient, k: &input::Key) -> Sent {
+    match k.press {
+        Press::Down => c.key_event(k.keysym, true),
+        Press::Up => c.key_event(k.keysym, false),
+        Press::Press => {
+            for m in &k.modifiers {
+                c.key_event(*m, true)?;
+            }
+            let result = c.key_event(k.keysym, true).and_then(|()| {
+                pause();
+                c.key_event(k.keysym, false)
+            });
+            for m in k.modifiers.iter().rev() {
+                let _ = c.key_event(*m, false);
+            }
+            result
+        }
+    }
+}
+
+fn send_text(c: &mut RfbClient, text: &str) -> Sent {
+    for ch in text.chars() {
+        let sym = if ch == '\n' {
+            0xff0d
+        } else {
+            input::char_keysym(ch)
+        };
+        let shift = input::needs_shift(ch);
+        if shift {
+            c.key_event(input::shift_sym(), true)?;
+        }
+        c.key_event(sym, true)?;
+        c.key_event(sym, false)?;
+        if shift {
+            c.key_event(input::shift_sym(), false)?;
+        }
+    }
+    Ok(())
+}

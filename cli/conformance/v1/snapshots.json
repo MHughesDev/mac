@@ -1,0 +1,950 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-emu-conformance/1",
+  "protocol": "devicelab-emu/1",
+  "area": "snapshots",
+  "description": "The optional snapshot methods: save, list, restore, delete; states and names.",
+  "vectors": [
+    {
+      "name": "snapshot-round-trip",
+      "description": "Save, list, restore and delete a snapshot of a stopped device.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "name": "base",
+                  "created": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$includes_text": [
+                          "T"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "snapshot_list",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "snapshots": [
+                    {
+                      "name": "base",
+                      "created": {
+                        "$all_of": [
+                          {
+                            "$type": "string"
+                          },
+                          {
+                            "$includes_text": [
+                              "T"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "snapshot_restore",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "snapshot_delete",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 6,
+              "method": "snapshot_list",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 6,
+                "result": {
+                  "snapshots": []
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-save-replaces",
+      "description": "Saving under a name that exists replaces it.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "name": "base",
+                  "created": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$includes_text": [
+                          "T"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "name": "base",
+                  "created": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$includes_text": [
+                          "T"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "snapshot_list",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "snapshots": {
+                    "$len": {
+                      "min": 1,
+                      "max": 1
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-while-running",
+      "description": "Without snapshot_live, snapshot_save and snapshot_restore on a running device get invalid_state.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete"
+        ],
+        "capabilities_absent": [
+          "snapshot_live"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "name": "base",
+                  "created": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$includes_text": [
+                          "T"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "running"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "snapshot_restore",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "running"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-live",
+      "description": "With snapshot_live, save and restore work on a running device, which stays running; list and delete still need it stopped.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete",
+          "snapshot_live"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "start; the device ends up running",
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "start",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "state": "starting",
+                  "applied": {
+                    "$type": "object"
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "running",
+                  "previous": "starting"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "name": "base",
+                  "created": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$includes_text": [
+                          "T"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 4,
+              "method": "snapshot_restore",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 4,
+                "result": {
+                  "$eq": {}
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 5,
+              "method": "snapshot_list",
+              "params": {
+                "device": "{{device}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 5,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "running"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 6,
+              "method": "snapshot_delete",
+              "params": {
+                "device": "{{device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 6,
+                "error": {
+                  "code": "invalid_state",
+                  "message": {
+                    "$type": "string"
+                  },
+                  "details": {
+                    "state": "running"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "note": "still running",
+          "send": {
+            "request": {
+              "id": 7,
+              "method": "list",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 7,
+                "result": {
+                  "devices": {
+                    "$not": {
+                      "$each": {
+                        "$not": {
+                          "id": "{{device}}",
+                          "state": "running"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-restore-unknown",
+      "description": "Restoring a snapshot that does not exist gets not_found.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete"
+        ]
+      },
+      "steps": [
+        {
+          "note": "create; the device ends up stopped",
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "create",
+              "params": {
+                "device": "{{device}}",
+                "spec": {
+                  "$var": "spec"
+                },
+                "guest_token": "{{guest_token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "device": {
+                    "$all_of": [
+                      {
+                        "$schema": "schemas/device.schema.json"
+                      },
+                      {
+                        "id": "{{device}}",
+                        "state": "creating"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "event": {
+                "event": "state",
+                "data": {
+                  "device": "{{device}}",
+                  "state": "stopped",
+                  "previous": "creating"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "snapshot_restore",
+              "params": {
+                "device": "{{device}}",
+                "name": "nope"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "not_found",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-bad-name",
+      "description": "A snapshot name that does not match the pattern gets bad_params.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities": [
+          "snapshot_save",
+          "snapshot_restore",
+          "snapshot_list",
+          "snapshot_delete"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{missing_device}}",
+                "name": "../escape"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "snapshot-unsupported",
+      "description": "An emulator without snapshots answers unsupported.",
+      "spec": "#snapshots",
+      "requires": {
+        "capabilities_absent": [
+          "snapshot_save"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "snapshot_save",
+              "params": {
+                "device": "{{missing_device}}",
+                "name": "base"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
