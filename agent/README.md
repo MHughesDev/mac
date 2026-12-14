@@ -22,7 +22,7 @@ How this agent applies it:
 | Method | Capability | Result |
 |---|---|---|
 | `hello` | (always served) | the handshake above |
-| `health` | `health` | `{"ok": true, "uptime_s": int, "session_helper": bool, "message"?: str, "unavailable"?: {method: reason}}` (`uptime_s`, `session_helper` and `unavailable` are extra fields hosts may ignore; `message` says which methods wait for the helper when it is not connected, or why a connected helper cannot serve one, such as `ui_tree` without the Accessibility permission) |
+| `health` | `health` | `{"ok": bool, "uptime_s": int, "session_helper": bool, "message"?: str, "unavailable"?: {method: reason}}` (`uptime_s`, `session_helper` and `unavailable` are extra fields hosts may ignore; `message` says which methods wait for the helper when it is not connected, or why a connected helper cannot serve one, such as `ui_tree` without the Accessibility permission. `ok` is false only in that last case; with no helper connected it stays true) |
 | `push_file`, `pull_file` | `push_file`, `pull_file` (always) | see [Files](#files) |
 | `exec` | `exec`, while the session helper is connected | see [exec](#exec) |
 | `open_url` | `open_url`, while the session helper is connected | `{}`; see [open_url](#open_url) |
@@ -91,7 +91,7 @@ This is the split the protocol's "macOS guest internals" section records: the da
 - **Fields.** `name` is `AXTitle`, else `AXDescription` (for `statictext`, its text). `value` is `AXValue` when it is text or a number; checkboxes, radio buttons and switches report their state as `checked` (`true`, `false` or `"mixed"`) instead. `focused` (the app's focused element; for windows, its focused window), `enabled` (`AXEnabled`, default true), and `selected` / `expanded` when the element has `AXSelected` / `AXExpanded`.
 - **Bounds** are `[x, y, w, h]` in pixels of the screen, origin top left: `AXPosition` and `AXSize` (points, from the top left of the main display) times the main display's backing scale factor, read from its current display mode (pixel width over point width). Edges are rounded, so adjacent elements stay adjacent; an element without a position or size has `bounds: null`. Only the main display is read (a DeviceLab VM has one).
 - **Secure fields.** A password field (`AXSecureTextField`, which AppKit reports as the subrole of an `AXTextField`) is a `textbox` with `secure: true`, `value: null`, no children and `filled` (from `AXNumberOfCharacters`). The reader never asks for its value, and the mapping drops one regardless.
-- **Without the permission** `ui_tree` is not in `hello`'s capabilities, a call gets `unsupported` with a message naming the missing Accessibility permission, and `health`'s `message` and `unavailable` say so (`ok` stays true: `exec` and the file methods still work).
+- **Without the permission** `ui_tree` is not in `hello`'s capabilities, a call gets `unsupported` with a message naming the missing Accessibility permission, and `health` returns `ok: false` with the reason in `message` (and the extra `unavailable` map), as the protocol's `health` describes: a missing permission is a configuration problem someone can fix. The other methods keep working. (A missing helper, with nobody logged in, is normal at the login window and keeps `ok: true`.)
 
 The reader (`AXReader.swift`) is compiled only on macOS and only copies AX attributes into a plain snapshot; mapping that snapshot to the unified tree (`UITree.swift`: roles, pixels, secure fields, caps) is platform-independent and tested on Linux with golden files.
 

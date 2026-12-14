@@ -235,6 +235,7 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(named["result"]?["app"], .string("com.apple.TextEdit"))
 
         let health = try h.call("health")["result"]
+        XCTAssertEqual(health?["ok"], .bool(true))
         XCTAssertNil(health?["message"])
         XCTAssertNil(health?["unavailable"])
     }
@@ -247,7 +248,8 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(reply["error"]?["code"], .string("unsupported"))
         XCTAssertEqual(reply["error"]?["message"], .string(Self.noPermission))
         let health = try h.call("health")["result"]
-        XCTAssertEqual(health?["ok"], .bool(true))
+        // A fixable configuration problem: the protocol's ok false.
+        XCTAssertEqual(health?["ok"], .bool(false))
         XCTAssertEqual(health?["session_helper"], .bool(true))
         XCTAssertTrue(health?["message"]?.stringValue?.contains("Accessibility") ?? false)
         XCTAssertEqual(health?["unavailable"], .object(["ui_tree": .string(Self.noPermission)]))
