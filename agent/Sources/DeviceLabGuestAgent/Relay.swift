@@ -10,8 +10,8 @@ import Glibc
 // The root LaunchDaemon is the only vsock endpoint and owns authentication.
 // It serves what needs no user session itself (`health`, `push_file`,
 // `pull_file`). Methods that need the logged-in user's GUI session (`exec`,
-// which runs as that user; later `ui_tree`, `open_url`, the clipboard,
-// `launch_app` / `terminate_app`) are served by a per-user
+// which runs as that user; `open_url`, the clipboard and
+// `set_display_size`; later `ui_tree`, `launch_app` / `terminate_app`) are served by a per-user
 // LaunchAgent, `devicelab-guest-session`, which connects to the daemon over a
 // local Unix socket. The daemon checks the peer's uid and accepts only the
 // console user, then relays those methods to it.
@@ -43,9 +43,10 @@ public enum SessionHelperProtocol {
     public static let defaultSocketPath = "/var/run/devicelab/session.sock"
 
     /// The methods the daemon relays to the helper (DeviceLab
-    /// `guest-protocol.md`, "macOS guest internals"). MAC-6..MAC-8 extend it
-    /// (`launch_app`, `terminate_app`, `ui_tree`, `open_url`, `clipboard_*`).
-    public static let relayedMethods = ["exec"]
+    /// `guest-protocol.md`, "macOS guest internals"). MAC-6 and MAC-7 extend
+    /// it (`launch_app`, `terminate_app`, `ui_tree`). MAC-8 adds `open_url`,
+    /// the clipboard and `set_display_size` (see `Desktop.swift`).
+    public static let relayedMethods = ["exec"] + Desktop.allMethods
 
     /// The relay's own wait for a helper answer, beyond which the call fails
     /// with `timeout` (the host has given up by then). `exec` gets its

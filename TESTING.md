@@ -51,10 +51,10 @@ Run `python windows_smoke.py` after packaging for desktop window arrangement, te
 
 ## macOS guest agent
 
-The guest agent in `agent/` has its own Swift tests (framing, `hello` and authentication, unknown and unserved methods, `health`, over a fake host on a Unix socket and loopback TCP; the daemon-to-session-helper relay, `exec` and file transfer, with a real helper over Unix sockets). They need a Swift 5.9+ toolchain, not a Mac:
+The guest agent in `agent/` has its own Swift tests (framing, `hello` and authentication, unknown and unserved methods, `health`, over a fake host on a Unix socket and loopback TCP; the daemon-to-session-helper relay, `exec`, file transfer, and `open_url`, the clipboard and `set_display_size` with a fake desktop, with a real helper over Unix sockets). They need a Swift 5.9+ toolchain, not a Mac:
 
 ```sh
 cd agent && swift build && swift test
 ```
 
-The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent and the `.pkg` (`agent/packaging/build-pkg.sh`) need macOS; check them inside a DeviceLab macOS VM.
+The `agent` job runs them in the `swift:6.0-noble` container. The vsock listener, the console-user check, the LaunchAgent, the AppKit and CoreGraphics calls behind `open_url`, the clipboard and `set_display_size` (`MacDesktop.swift`, not compiled on Linux) and the `.pkg` (`agent/packaging/build-pkg.sh`) need macOS; check them inside a DeviceLab macOS VM.

@@ -22,20 +22,34 @@ public final class SessionHelper: @unchecked Sendable {
 
     private let connect: () throws -> Connection
     private let execCwd: String
+    private let desktop: DesktopServices?
     private let log: LogSink
     private let lock = NSLock()
     private var connection: Connection?
     private var stopped = false
 
+    /// `desktop` serves `open_url`, the clipboard and `set_display_size`
+    /// (AppKit and CoreGraphics on macOS; nil on Linux, where the helper
+    /// serves only `exec`; tests pass a double).
     public init(connect: @escaping () throws -> Connection,
-                execCwd: String = ExecRunner.userHome(), log: @escaping LogSink = { _ in }) {
+                execCwd: String = ExecRunner.userHome(),
+                desktop: DesktopServices? = Desktop.platformDefault(),
+                log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
+        self.desktop = desktop
         self.log = log
     }
 
     /// The methods this helper serves; the daemon relays only those.
-    public static let methods = ["exec"]
+    public static let baseMethods = ["exec"]
+
+    /// What this helper registers with the daemon: `exec`, plus the desktop
+    /// methods its `DesktopServices` can serve.
+    public var methods: [String] {
+        let desktopMethods = desktop?.methods ?? []
+        return Self.baseMethods + Desktop.allMethods.filter { desktopMethods.contains($0) }
+    }
 
     private var isStopped: Bool {
         lock.lock()
@@ -104,7 +118,7 @@ public final class SessionHelper: @unchecked Sendable {
             "id": .int(0), "method": .string("register"),
             "params": .object([
                 "version": .string(AgentInfo.version),
-                "methods": .array(Self.methods.map { .string($0) }),
+                "methods": .array(methods.map { .string($0) }),
             ]),
         ])
         guard connection.sendAll(LineFramer.frame(register)) else { return .disconnected }
@@ -130,7 +144,7 @@ public final class SessionHelper: @unchecked Sendable {
                         return .refused(error["message"]?.stringValue ?? "refused")
                     }
                     registered = message["result"]?["ok"] == .bool(true)
-                    if registered { log("registered with the daemon: \(Self.methods.joined(separator: ","))") }
+                    if registered { log("registered with the daemon: \(methods.joined(separator: ","))") }
                     continue
                 }
                 dispatch(message, on: connection)
@@ -139,6 +153,8 @@ public final class SessionHelper: @unchecked Sendable {
     }
 
     /// `exec` runs on its own thread, so a long command holds up nothing.
+    /// The desktop methods are quick and answered in order, on this thread
+    /// (the main thread in `devicelab-guest-session`, which AppKit prefers).
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -158,6 +174,11 @@ public final class SessionHelper: @unchecked Sendable {
                 respond(Self.run { ExecRunner.result(try ExecRunner.run(try ExecRequest.parse(params), defaultCwd: cwd)) })
             }
             thread.start()
+        case _ where Desktop.allMethods.contains(method):
+            guard let desktop, desktop.methods.contains(method) else {
+                return respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
+            }
+            respond(Self.run { try Desktop.handle(method, params, with: desktop) })
         default:
             respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
         }

@@ -2,7 +2,8 @@
 //
 // A LaunchAgent loaded in the logged-in user's Aqua session. It connects to
 // the root daemon (devicelab-guest-agent) over a local Unix socket and serves
-// the methods that need that user: `exec` (as the user) and the file methods.
+// the methods that need that user's GUI session: `exec` (as the user),
+// `open_url`, `clipboard_get`, `clipboard_set` and `set_display_size`.
 // It never listens on a port, never talks to the host and never sees the
 // device token; the daemon authenticates every call it relays.
 
