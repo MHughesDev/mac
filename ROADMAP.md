@@ -25,12 +25,10 @@ Milestones are ordered by evidence, with no promised dates. Read [current eviden
 
 - [Prototype an opt-in local control adapter](https://github.com/MHughesDev/mac/issues/9) — Prove pause, expiry, revocation and takeover reject queued input across two independent sessions.
 
-## [M4 · Application research](https://github.com/MHughesDev/mac/milestone/4)
+## [M4 · Application research](https://github.com/MHughesDev/mac/milestone/4) (retired)
 
-**Exit demonstration.** Demonstrate one unchanged owned Mac executable under controlled conditions or publish the precise blocker.
+Retired by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr). The binary-compatibility research behind [issue #10](https://github.com/MHughesDev/mac/issues/10) was [archived](COMPATIBILITY.md#archived-binary-compatibility-research) outside this repository. Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`).
 
-- [Prove an owned Mac binary can run unchanged](https://github.com/MHughesDev/mac/issues/10) — Compare the identical binary on macOS and Windows x64 with virtualization off. Record unsupported operations and stop on them. A documented blocker closes the investigation only.
+## Beyond M3
 
-## Beyond M4
-
-Expand measured application coverage one workflow at a time. Prioritize everyday productivity, document handling and accessibility before specialized graphics and proprietary services. Require a separate decision record for third-party execution, hardware emulation or a bootable distribution. Continue delivering the usable browser environment even if the runtime research fails. A negative result must be preserved with its reproducer and cannot be advertised as support.
+Expand the browser environment one workflow at a time. Prioritize everyday productivity, document handling and accessibility before specialized graphics and proprietary services. A browser workflow is not native application support and cannot be advertised as such.
