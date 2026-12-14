@@ -27,7 +27,7 @@ plist = "1"
 # The FAT volumes on the OpenCore and provisioning disks, written without mounting anything.
 fatfs = "0.3"
 # The OSK key lives in the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service).
-keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 num-bigint = "0.4"
 
 # QMP on Windows is an AF_UNIX socket (QEMU 7.1 and later), as on Linux and macOS.
