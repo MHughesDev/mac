@@ -804,9 +804,9 @@ impl RfbClient {
     /// Pixels are 3 bytes, `[red, green, blue]`, for our 32-bit depth-24 format.
     fn read_tight(&mut self, rect: Rect) -> Result<()> {
         let [control] = self.read_exact::<1>()?;
-        for i in 0..4 {
+        for (i, stream) in self.tight.iter_mut().enumerate() {
             if control & (1 << i) != 0 {
-                self.tight[i] = None;
+                *stream = None;
             }
         }
         let kind = control >> 4;
@@ -915,11 +915,11 @@ impl RfbClient {
                     let mut up_left = [0u8; 3];
                     for px in 0..w {
                         let mut rgb = [0u8; 3];
-                        for c in 0..3 {
+                        for (c, out) in rgb.iter_mut().enumerate() {
                             let pred = (i32::from(left[c]) + i32::from(prev[px][c])
                                 - i32::from(up_left[c]))
                             .clamp(0, 255);
-                            rgb[c] = data[(py * w + px) * 3 + c].wrapping_add(pred as u8);
+                            *out = data[(py * w + px) * 3 + c].wrapping_add(pred as u8);
                         }
                         up_left = prev[px];
                         prev[px] = rgb;
