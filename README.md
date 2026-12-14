@@ -2,7 +2,7 @@
 
 Real macOS in a window on Windows, Linux and macOS, and a headless mode that DeviceLab drives.
 
-**Status: skeleton (MAC-E1).** The repository has the app's structure: the desktop window, the core crate, the headless command and the guest agent. It cannot run macOS yet. The QEMU backend is MAC-E2 and getting macOS is MAC-E3. See [the plan](#plan).
+**Status: QEMU backend (MAC-E2).** The core runs a VM under QEMU: the machine macOS needs, KVM/WHPX/HVF acceleration with a TCG fallback, qcow2 disks, start, stop, reset, snapshots and resource limits, and a VNC screen on loopback. It cannot run macOS yet: a device boots the UEFI firmware alone until OpenCore and the macOS download arrive (MAC-E3). The window is still a placeholder (MAC-E5). See [the plan](#plan).
 
 ## What it is
 
@@ -31,12 +31,33 @@ The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macO
 
 | Path | What it is |
 | --- | --- |
-| `core/` | `macos-emulator-core`, the Rust core. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two planned backends, `qemu` and `vz` (both stubs for now), the device store in a per-user data directory, and the `Emulator` facade that both clients call. |
+| `core/` | `macos-emulator-core`, the Rust core. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two backends, `qemu` (`core/src/backend/qemu/`) and `vz` (a stub until MAC-E7), the device store in a per-user data directory, the `Emulator` facade that both clients call, and a small VNC client for the device's screen (`core/src/rfb.rs`). |
 | `cli/` | `macos-emulator`, the headless command. `--headless` prints the version. It will serve `devicelab-emu/1`: `cli/src/devicelab_emu.rs` is the stub, and DeviceLab is specifying the protocol now (DL-E1). |
 | `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). For now it has placeholders for the display, the toolbar and the device manager, wired to the core. |
 | `agent/` | The in-guest macOS agent, a Swift launchd daemon that speaks [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). See [agent/README.md](agent/README.md). |
 
 The data directory holds one folder per device under `devices/`. It is `%LOCALAPPDATA%\macOS Emulator` on Windows, `~/Library/Application Support/macOS Emulator` on macOS and `~/.local/share/macos-emulator` on Linux. `MACOS_EMULATOR_DATA_DIR` or `--data-dir` overrides it.
+
+## QEMU
+
+On Windows, Linux and Intel Macs the emulator runs devices with [QEMU](https://www.qemu.org/) 8 or newer, which you install yourself:
+
+- **Linux:** `sudo apt install qemu-system-x86 qemu-utils ovmf` (or your distribution's packages). For speed, your user needs `/dev/kvm` (the `kvm` group). macOS also needs `kvm.ignore_msrs=1`; the device's runtime notes say so when it is off.
+- **Windows:** the QEMU installer from qemu.org. For speed, turn on **Windows Hypervisor Platform** in Windows Features.
+- **Intel Mac:** `brew install qemu`. HVF is used when the Mac supports it.
+
+Without an accelerator the device still runs, emulated (TCG), and reports `slow: true` with the reason. The emulator finds `qemu-system-x86_64` and `qemu-img` on `PATH`, and the UEFI firmware (OVMF) in the usual places. These environment variables override that:
+
+| Variable | What |
+| --- | --- |
+| `MACOS_EMULATOR_QEMU_DIR` | The directory that holds `qemu-system-x86_64` and `qemu-img` |
+| `MACOS_EMULATOR_FIRMWARE_CODE`, `MACOS_EMULATOR_FIRMWARE_VARS` | The UEFI firmware code and the template of each device's variables (both needed) |
+| `MACOS_EMULATOR_ACCEL` | Force `kvm`, `whpx`, `hvf` or `tcg` |
+| `MACOS_EMULATOR_QEMU_CPU` | Override the `-cpu` value |
+
+What a device runs on: a q35 machine, a Haswell-class Intel CPU (`Haswell-noTSX`, vendor GenuineIntel), an AHCI disk, a vmxnet3 NIC on QEMU's user-mode network, a USB keyboard and tablet, and a VGA display at the device's resolution. QMP, QEMU's control channel, is a Unix socket in the device's folder (a loopback TCP port on Windows). The screen is QEMU's VNC server on 127.0.0.1 with a fresh random password each start. Nothing listens on any other address. A running device reports what it actually got: the accelerator, the CPUs, the memory and the disk size, the VNC endpoint, and notes such as CPUs clamped to the host's count.
+
+Stop presses the ACPI power button, then asks QEMU to quit, then kills it. Snapshots are `savevm`/`loadvm`/`delvm` while running (with memory; not under WHPX, which cannot save a running VM) and `qemu-img snapshot` while stopped (disks only). Reset returns to the snapshot named `clean` when there is one, and otherwise gives the device a blank disk and fresh UEFI variables.
 
 ## Build and run
 
@@ -63,9 +84,9 @@ cd app && bun install && bun run tauri dev
 
 | PR | What |
 | --- | --- |
-| MAC-E1 | This skeleton: the Tauri app, the core crate, the headless command and CI. Orbit is retired. |
-| MAC-E2 | The QEMU core: OpenCore, a q35 machine with virtio disk and network and a VNC display, WHPX/KVM/HVF, create/boot/stop/reset/snapshot, resource limits. |
-| MAC-E3 | Getting macOS: the recovery download from Apple, the install flow, first-boot provisioning of the guest agent, the OSK key in the keychain. |
+| MAC-E1 | The skeleton: the Tauri app, the core crate, the headless command and CI. Orbit is retired. |
+| MAC-E2 | The QEMU backend: a q35 machine with an AHCI disk, a vmxnet3 NIC and a VNC display, WHPX/KVM/HVF with a TCG fallback, create/boot/stop/reset/snapshot, resource limits. |
+| MAC-E3 | Getting macOS: OpenCore, the recovery download from Apple, the install flow, first-boot provisioning of the guest agent, the OSK key in the keychain. |
 | MAC-E4 | Headless mode serving `devicelab-emu/1`, passing DeviceLab's conformance vectors. |
 | MAC-E5 | The window: the display with scaling and HiDPI, the toolbar, the device manager, the settings. |
 | MAC-E6 | Packaging and releases, with the guest agent `.pkg` built in the same release. |

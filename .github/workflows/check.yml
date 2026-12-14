@@ -50,6 +50,33 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+  qemu:
+    # The QEMU backend against real QEMU (core/tests/real_qemu.rs): boots the OVMF firmware, logs in to the VNC
+    # screen and reads the framebuffer, snapshots the running VM and stops it. KVM when the runner has it, else TCG.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: QEMU and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf
+      - name: Let this user open /dev/kvm when the runner has it
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          else
+            echo "No /dev/kvm on this runner: the test runs under TCG"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p macos-emulator-core --locked --test real_qemu -- --nocapture
+        env:
+          MACOS_EMULATOR_REAL_QEMU: "1"
   rust-check:
     # The whole workspace, window included, compiles on Windows and macOS too.
     strategy:

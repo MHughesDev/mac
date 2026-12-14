@@ -1,0 +1,602 @@
+//! The QEMU backend's whole lifecycle, through the `Emulator` facade, against a fake QEMU: no QEMU needed.
+//!
+//! This binary is its own fake. Run by cargo, it copies itself into a temporary directory as
+//! `qemu-system-x86_64` and `qemu-img` and runs the tests below with the backend pointed at that directory; run under
+//! one of those names, it acts as that program (`fake_system`, `fake_img`). The tests run one at a time, since they
+//! steer the fake through environment variables its processes inherit.
+
+mod fake_img;
+mod fake_system;
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use macos_emulator_core::backend::qemu::config::{exe_name, Firmware, QemuConfig, QmpTransport};
+use macos_emulator_core::backend::qemu::{QemuBackend, CLEAN_SNAPSHOT};
+use macos_emulator_core::rfb::RfbClient;
+use macos_emulator_core::{
+    BackendKind, Device, DeviceSpec, DeviceState, DeviceStore, Emulator, Error, ImageRef,
+};
+
+use fake_img::FakeImage;
+
+fn main() {
+    let mut args = std::env::args();
+    let argv0 = args.next().unwrap_or_default();
+    let stem = Path::new(&argv0)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let rest: Vec<String> = args.collect();
+    if stem.starts_with("qemu-system") {
+        return fake_system::main(rest);
+    }
+    if stem.starts_with("qemu-img") {
+        return fake_img::main(rest);
+    }
+
+    type Test = (&'static str, fn());
+    let tests: &[Test] = &[
+        ("full_lifecycle", full_lifecycle),
+        (
+            "stop_escalates_to_quit_then_kill",
+            stop_escalates_to_quit_then_kill,
+        ),
+        (
+            "a_failed_start_reports_qemu_and_leaves_error",
+            a_failed_start_reports_qemu_and_leaves_error,
+        ),
+        (
+            "qmp_that_never_opens_times_out",
+            qmp_that_never_opens_times_out,
+        ),
+        ("tcp_qmp_works_too", tcp_qmp_works_too),
+        (
+            "reset_returns_to_the_clean_snapshot",
+            reset_returns_to_the_clean_snapshot,
+        ),
+        ("cpus_are_clamped_to_the_host", cpus_are_clamped_to_the_host),
+        (
+            "quarantined_devices_restart_or_reset",
+            quarantined_devices_restart_or_reset,
+        ),
+        (
+            "a_qemu_left_by_an_earlier_run_is_stopped",
+            a_qemu_left_by_an_earlier_run_is_stopped,
+        ),
+        (
+            "the_disk_grows_but_never_shrinks",
+            the_disk_grows_but_never_shrinks,
+        ),
+        (
+            "a_disk_image_becomes_a_backing_file",
+            a_disk_image_becomes_a_backing_file,
+        ),
+        (
+            "missing_qemu_is_reported_and_nothing_is_kept",
+            missing_qemu_is_reported_and_nothing_is_kept,
+        ),
+        (
+            "snapshot_names_and_unknown_snapshots",
+            snapshot_names_and_unknown_snapshots,
+        ),
+    ];
+    let filter: Option<String> = rest.iter().find(|a| !a.starts_with('-')).cloned();
+    if rest.iter().any(|a| a == "--list") {
+        for (name, _) in tests {
+            println!("{name}: test");
+        }
+        return;
+    }
+    let mut failed = Vec::new();
+    let mut ran = 0;
+    for (name, test) in tests {
+        if filter.as_deref().is_some_and(|f| !name.contains(f)) {
+            continue;
+        }
+        ran += 1;
+        std::env::remove_var("FAKE_QEMU_SCENARIO");
+        let result = std::panic::catch_unwind(test);
+        std::env::remove_var("FAKE_QEMU_SCENARIO");
+        match result {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(_) => {
+                println!("test {name} ... FAILED");
+                failed.push(*name);
+            }
+        }
+    }
+    println!(
+        "\ntest result: {}. {} passed; {} failed",
+        if failed.is_empty() { "ok" } else { "FAILED" },
+        ran - failed.len(),
+        failed.len()
+    );
+    if !failed.is_empty() {
+        println!("failures: {failed:?}");
+        std::process::exit(1);
+    }
+}
+
+// ----- harness ---------------------------------------------------------------------------------------------------
+
+/// The directory holding the fake programs and firmware, made once per run.
+fn fake_dir() -> &'static Path {
+    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let me = std::env::current_exe().unwrap();
+        for name in ["qemu-system-x86_64", "qemu-img"] {
+            std::fs::copy(&me, dir.path().join(exe_name(name))).unwrap();
+        }
+        std::fs::write(dir.path().join("code.fd"), vec![0u8; 4096]).unwrap();
+        std::fs::write(dir.path().join("vars.fd"), vec![0u8; 1024]).unwrap();
+        dir
+    })
+    .path()
+}
+
+fn config() -> QemuConfig {
+    let dir = fake_dir();
+    QemuConfig {
+        qemu_dir: Some(dir.to_path_buf()),
+        firmware: Some(Firmware {
+            code: dir.join("code.fd"),
+            vars_template: dir.join("vars.fd"),
+        }),
+        accel: None,
+        start_timeout: Duration::from_secs(10),
+        powerdown_timeout: Duration::from_secs(2),
+        quit_timeout: Duration::from_secs(2),
+        ..Default::default()
+    }
+}
+
+struct Harness {
+    _tmp: tempfile::TempDir,
+    store: DeviceStore,
+    emu: Emulator,
+}
+
+impl Drop for Harness {
+    /// No fake QEMU outlives its test, even a failed one.
+    fn drop(&mut self) {
+        std::env::remove_var("FAKE_QEMU_SCENARIO");
+        for d in self.emu.list().unwrap_or_default() {
+            if self.emu.runtime(&d.id).ok().flatten().is_some() {
+                let _ = self.emu.stop(&d.id);
+            }
+        }
+    }
+}
+
+fn harness_with(cfg: QemuConfig) -> Harness {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = DeviceStore::open(tmp.path()).unwrap();
+    let emu = Emulator::new(store.clone(), Box::new(QemuBackend::with_config(cfg)));
+    Harness {
+        _tmp: tmp,
+        store,
+        emu,
+    }
+}
+
+fn harness() -> Harness {
+    harness_with(config())
+}
+
+fn spec() -> DeviceSpec {
+    let mut s = DeviceSpec::new("Fake Mac", BackendKind::Qemu);
+    s.cpus = 1;
+    s
+}
+
+impl Harness {
+    fn dir(&self, d: &Device) -> PathBuf {
+        self.store.device_dir(&d.id).unwrap()
+    }
+    fn qmp_log(&self, d: &Device) -> Vec<String> {
+        std::fs::read_to_string(self.dir(d).join("fake-qemu.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+    fn tools_log(&self, d: &Device) -> String {
+        std::fs::read_to_string(self.dir(d).join("fake-tools.log")).unwrap_or_default()
+    }
+    fn argv(&self, d: &Device) -> Vec<String> {
+        serde_json::from_slice(&std::fs::read(self.dir(d).join("fake-qemu.argv")).unwrap()).unwrap()
+    }
+    fn disk(&self, d: &Device) -> FakeImage {
+        FakeImage::load(&self.dir(d).join("disk.qcow2")).expect("a fake qcow2 disk")
+    }
+    fn state(&self, d: &Device) -> DeviceState {
+        self.emu.get(&d.id).unwrap().state
+    }
+}
+
+fn scenario(s: &str) {
+    std::env::set_var("FAKE_QEMU_SCENARIO", s);
+}
+
+fn arg_after<'a>(argv: &'a [String], flag: &str) -> Vec<&'a str> {
+    argv.windows(2)
+        .filter(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+        .collect()
+}
+
+// ----- tests -----------------------------------------------------------------------------------------------------
+
+fn full_lifecycle() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    assert_eq!(d.state, DeviceState::Stopped);
+    let dir = h.dir(&d);
+    assert_eq!(h.disk(&d).virtual_size, 80 << 30);
+    assert!(
+        FakeImage::load(&dir.join("efi-vars.qcow2")).is_some(),
+        "UEFI variables as qcow2"
+    );
+    assert_eq!(h.emu.runtime(&d.id).unwrap(), None);
+
+    assert_eq!(h.emu.start(&d.id).unwrap().state, DeviceState::Running);
+    let rt = h.emu.runtime(&d.id).unwrap().expect("runtime info");
+    assert_eq!(rt.accelerator, "tcg");
+    assert!(rt.slow);
+    assert!(
+        rt.accelerator_reason.contains("slow"),
+        "{}",
+        rt.accelerator_reason
+    );
+    assert_eq!(
+        (rt.applied.cpus, rt.applied.memory_mib, rt.applied.disk_gib),
+        (1, 8192, 80)
+    );
+    assert!(rt.pid.is_some());
+    let vnc = rt.vnc.clone().unwrap();
+    assert_eq!(vnc.host, "127.0.0.1");
+    assert_eq!(vnc.password.len(), 8);
+
+    // The machine QEMU was given.
+    let argv = h.argv(&d);
+    assert_eq!(arg_after(&argv, "-machine"), ["q35"]);
+    assert_eq!(arg_after(&argv, "-accel"), ["tcg,thread=multi"]);
+    assert_eq!(arg_after(&argv, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+    assert_eq!(
+        arg_after(&argv, "-smp"),
+        ["cpus=1,sockets=1,cores=1,threads=1"]
+    );
+    assert!(!argv.join(" ").contains("0.0.0.0"));
+
+    // The password is set before anything reads the VNC endpoint.
+    let log = h.qmp_log(&d);
+    let pos = |what: &str| {
+        log.iter()
+            .position(|l| l == what)
+            .unwrap_or_else(|| panic!("{what} in {log:?}"))
+    };
+    assert!(pos("set_password vnc") < pos("query-vnc"), "{log:?}");
+
+    // The screen: the right password logs in and reads the framebuffer; a wrong one is refused.
+    let t = Duration::from_secs(5);
+    let mut c = RfbClient::connect(&vnc.host, vnc.port, Some(&vnc.password), t).unwrap();
+    let fb = c.update(false).unwrap();
+    assert_eq!(
+        (fb.width, fb.height),
+        (fake_system::FB_W, fake_system::FB_H)
+    );
+    assert!(!fb.is_blank());
+    drop(c);
+    assert!(RfbClient::connect(&vnc.host, vnc.port, Some("nope"), t).is_err());
+
+    // Snapshots while running: savevm, loadvm, delvm.
+    h.emu.snapshot(&d.id, "s1").unwrap();
+    let snaps = h.emu.snapshots(&d.id).unwrap();
+    assert_eq!(snaps.len(), 1);
+    assert!(snaps[0].includes_memory);
+    h.emu.restore_snapshot(&d.id, "s1").unwrap();
+    h.emu.delete_snapshot(&d.id, "s1").unwrap();
+    assert!(h.emu.snapshots(&d.id).unwrap().is_empty());
+    let log = h.qmp_log(&d);
+    for want in ["hmp savevm s1", "hmp loadvm s1", "hmp delvm s1"] {
+        assert!(log.iter().any(|l| l == want), "{want} in {log:?}");
+    }
+
+    // Stop: the guest honours the power button, so QEMU is never told to quit.
+    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+    let log = h.qmp_log(&d);
+    assert!(log.iter().any(|l| l == "system_powerdown"));
+    assert!(!log.iter().any(|l| l == "quit"), "{log:?}");
+    assert_eq!(h.emu.runtime(&d.id).unwrap(), None);
+    assert!(!dir.join("runtime.json").exists());
+
+    // Snapshots while stopped: qemu-img, disks only.
+    h.emu.snapshot(&d.id, "off").unwrap();
+    let snaps = h.emu.snapshots(&d.id).unwrap();
+    assert!(!snaps[0].includes_memory);
+    h.emu.snapshot(&d.id, "off").unwrap();
+    assert_eq!(
+        h.emu.snapshots(&d.id).unwrap().len(),
+        1,
+        "the same name replaces"
+    );
+    h.emu.restore_snapshot(&d.id, "off").unwrap();
+    assert!(h.tools_log(&d).contains("snapshot -a off"));
+
+    // Reset without a clean snapshot: a blank disk, snapshots gone.
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+    assert!(h.emu.snapshots(&d.id).unwrap().is_empty());
+
+    h.emu.delete(&d.id).unwrap();
+    assert!(h.emu.list().unwrap().is_empty());
+}
+
+fn stop_escalates_to_quit_then_kill() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    scenario("ignore_powerdown");
+    h.emu.start(&d.id).unwrap();
+    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+    let log = h.qmp_log(&d);
+    let p = log
+        .iter()
+        .position(|l| l == "system_powerdown")
+        .expect("powerdown first");
+    let q = log.iter().position(|l| l == "quit").expect("then quit");
+    assert!(p < q);
+
+    let _ = std::fs::remove_file(h.dir(&d).join("fake-qemu.log"));
+    scenario("ignore_powerdown,ignore_quit");
+    h.emu.start(&d.id).unwrap();
+    let pid = h.emu.runtime(&d.id).unwrap().unwrap().pid.unwrap();
+    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+    assert!(h.qmp_log(&d).iter().any(|l| l == "quit"));
+    assert_eq!(h.emu.runtime(&d.id).unwrap(), None, "pid {pid} was killed");
+}
+
+fn a_failed_start_reports_qemu_and_leaves_error() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    scenario("exit_at_start");
+    let err = h.emu.start(&d.id).unwrap_err().to_string();
+    assert!(
+        err.contains("failed to initialize kvm"),
+        "QEMU's own message: {err}"
+    );
+    assert_eq!(h.state(&d), DeviceState::Error);
+    assert!(!h.dir(&d).join("runtime.json").exists());
+    scenario("");
+    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+    assert_eq!(h.emu.start(&d.id).unwrap().state, DeviceState::Running);
+    h.emu.stop(&d.id).unwrap();
+}
+
+fn qmp_that_never_opens_times_out() {
+    let h = harness_with(QemuConfig {
+        start_timeout: Duration::from_secs(1),
+        ..config()
+    });
+    let d = h.emu.create(spec()).unwrap();
+    scenario("no_qmp");
+    let err = h.emu.start(&d.id).unwrap_err().to_string();
+    assert!(err.contains("QMP did not answer"), "{err}");
+    assert_eq!(h.state(&d), DeviceState::Error);
+    // The hung QEMU was killed with the failed start.
+    let pid: u32 = std::fs::read_to_string(h.dir(&d).join("qemu.pid"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    assert!(pid == 0 || !process_alive(pid), "pid {pid} still alive");
+}
+
+fn process_alive(pid: u32) -> bool {
+    if cfg!(target_os = "linux") {
+        // A zombie is dead for this purpose.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|s| !s.contains(") Z "))
+            .unwrap_or(false)
+    } else {
+        false
+    }
+}
+
+fn tcp_qmp_works_too() {
+    let h = harness_with(QemuConfig {
+        qmp: QmpTransport::Tcp,
+        ..config()
+    });
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let argv = h.argv(&d);
+    let qmp = arg_after(&argv, "-qmp")[0];
+    assert!(
+        qmp.starts_with("tcp:127.0.0.1:") && qmp.ends_with(",server=on,wait=off"),
+        "{qmp}"
+    );
+    h.emu.snapshot(&d.id, "t").unwrap();
+    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
+}
+
+fn reset_returns_to_the_clean_snapshot() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    h.emu.snapshot(&d.id, CLEAN_SNAPSHOT).unwrap();
+    h.emu.snapshot(&d.id, "later").unwrap();
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Running);
+    assert!(h.qmp_log(&d).iter().any(|l| l == "hmp loadvm clean"));
+    assert_eq!(
+        h.emu.snapshots(&d.id).unwrap().len(),
+        2,
+        "reset keeps the snapshots"
+    );
+    h.emu.stop(&d.id).unwrap();
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+    assert!(h.tools_log(&d).contains("snapshot -a clean"));
+}
+
+fn cpus_are_clamped_to_the_host() {
+    let h = harness();
+    let mut s = spec();
+    s.cpus = 64;
+    let d = h.emu.create(s).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let host = std::thread::available_parallelism().unwrap().get() as u32;
+    let rt = h.emu.runtime(&d.id).unwrap().unwrap();
+    assert_eq!(rt.applied.cpus, host.min(64));
+    if host < 64 {
+        assert!(
+            rt.notes.iter().any(|n| n.contains("64 CPUs asked for")),
+            "{:?}",
+            rt.notes
+        );
+    }
+    h.emu.stop(&d.id).unwrap();
+}
+
+fn quarantined_devices_restart_or_reset() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let quarantine = || {
+        let mut q = h.emu.get(&d.id).unwrap();
+        q.state = DeviceState::Quarantined;
+        h.store.save(&q).unwrap();
+    };
+    // A restart replaces the running QEMU.
+    quarantine();
+    let old = h.emu.runtime(&d.id).unwrap().unwrap();
+    assert_eq!(h.emu.start(&d.id).unwrap().state, DeviceState::Running);
+    let new = h.emu.runtime(&d.id).unwrap().unwrap();
+    assert_ne!(old.pid, new.pid);
+    assert_ne!(
+        old.vnc.unwrap().password,
+        new.vnc.unwrap().password,
+        "a fresh password each start"
+    );
+    // A reset of a quarantined device ends stopped, with its QEMU gone.
+    quarantine();
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+    assert_eq!(h.emu.runtime(&d.id).unwrap(), None);
+}
+
+fn a_qemu_left_by_an_earlier_run_is_stopped() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    // A second emulator over the same data directory (as after the window was closed and opened again).
+    let emu2 = Emulator::new(
+        h.store.clone(),
+        Box::new(QemuBackend::with_config(config())),
+    );
+    let rt = emu2.runtime(&d.id).unwrap().expect("sees the running VM");
+    assert!(rt.vnc.is_some());
+    assert!(emu2.start(&d.id).is_err(), "running already");
+    assert_eq!(emu2.stop(&d.id).unwrap().state, DeviceState::Stopped);
+    assert_eq!(h.emu.runtime(&d.id).unwrap(), None);
+}
+
+fn the_disk_grows_but_never_shrinks() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    let mut grown = h.emu.get(&d.id).unwrap();
+    grown.spec.disk_gib = 100;
+    h.store.save(&grown).unwrap();
+    h.emu.start(&d.id).unwrap();
+    assert_eq!(h.emu.runtime(&d.id).unwrap().unwrap().applied.disk_gib, 100);
+    assert!(h.tools_log(&d).contains("resize"));
+    h.emu.stop(&d.id).unwrap();
+
+    let mut shrunk = h.emu.get(&d.id).unwrap();
+    shrunk.spec.disk_gib = 40;
+    h.store.save(&shrunk).unwrap();
+    let err = h.emu.start(&d.id).unwrap_err().to_string();
+    assert!(err.contains("cannot shrink"), "{err}");
+    assert_eq!(h.disk(&d).virtual_size, 100 << 30);
+}
+
+fn a_disk_image_becomes_a_backing_file() {
+    let h = harness();
+    let image = h.store.root().join("my-mac.qcow2");
+    FakeImage::new(40 << 30).save(&image);
+    let mut s = spec();
+    s.image = ImageRef::Disk {
+        path: image.clone(),
+    };
+    let d = h.emu.create(s).unwrap();
+    let disk = h.disk(&d);
+    let (backing, format) = disk.backing.expect("an overlay");
+    assert_eq!(Path::new(&backing), std::fs::canonicalize(&image).unwrap());
+    assert_eq!(format, "qcow2");
+    assert_eq!(disk.virtual_size, 80 << 30);
+    assert_eq!(
+        FakeImage::load(&image).unwrap().virtual_size,
+        40 << 30,
+        "untouched"
+    );
+
+    FakeImage::new(200 << 30).save(&image);
+    let mut s = spec();
+    s.image = ImageRef::Disk { path: image };
+    let err = h.emu.create(s).unwrap_err();
+    assert!(matches!(err, Error::InvalidSpec(_)), "{err}");
+    assert_eq!(
+        h.emu.list().unwrap().len(),
+        1,
+        "the refused device is not kept"
+    );
+}
+
+fn missing_qemu_is_reported_and_nothing_is_kept() {
+    let empty = tempfile::tempdir().unwrap();
+    let h = harness_with(QemuConfig {
+        qemu_dir: Some(empty.path().to_path_buf()),
+        ..config()
+    });
+    let err = h.emu.create(spec()).unwrap_err();
+    assert!(matches!(err, Error::MissingTool { .. }), "{err}");
+    assert!(
+        err.to_string().contains("qemu-system-x86_64 was not found"),
+        "{err}"
+    );
+    assert!(h.emu.list().unwrap().is_empty());
+}
+
+fn snapshot_names_and_unknown_snapshots() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    let err = h.emu.snapshot(&d.id, "x; quit").unwrap_err();
+    assert!(matches!(err, Error::InvalidSpec(_)), "{err}");
+    let err = h
+        .emu
+        .restore_snapshot(&d.id, "nope")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no snapshot named nope"), "{err}");
+    h.emu.start(&d.id).unwrap();
+    let err = h
+        .emu
+        .delete_snapshot(&d.id, "nope")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no snapshot named nope"), "{err}");
+    // A disks-only snapshot cannot be loaded into a running VM.
+    h.emu.stop(&d.id).unwrap();
+    h.emu.snapshot(&d.id, "off").unwrap();
+    h.emu.start(&d.id).unwrap();
+    let err = h
+        .emu
+        .restore_snapshot(&d.id, "off")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("taken while stopped"), "{err}");
+    assert_eq!(
+        h.state(&d),
+        DeviceState::Running,
+        "snapshot errors leave the state alone"
+    );
+    h.emu.stop(&d.id).unwrap();
+}

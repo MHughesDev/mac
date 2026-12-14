@@ -20,11 +20,24 @@ What the tests cover:
 - **The state machine** follows DeviceLab's lab FSM, including invalid transitions, quarantine, and the words as they serialize.
 - **The device spec** has limits and a stable JSON shape.
 - **The store** saves, lists and removes devices atomically, refuses ids that are not UUIDs, and reports corrupt records.
-- **The `Emulator` facade** runs the whole lifecycle against a fake backend, handles failures (start goes to `error`, a failed reset to `quarantined`) and keeps nothing after a failed create. The stub backends change nothing.
-- **The backend stubs** answer `not implemented`, and exactly one backend is available on each host.
+- **The `Emulator` facade** runs the whole lifecycle against a fake backend, handles failures (start goes to `error`, a failed reset to `quarantined`) and keeps nothing after a failed create. The `vz` stub changes nothing.
+- **The `vz` stub** answers `not implemented`, and exactly one backend is available on each host.
+- **The QEMU backend, unit by unit:** the machine definition (q35, CPU model per accelerator, AHCI, vmxnet3, USB tablet and keyboard, VGA memory for the display, every drive naming its format, loopback-only listeners, VNC with a password), accelerator choice and the TCG fallback with its reason, finding the QEMU programs and the firmware, snapshot names, and the VNC client (DES known answer).
+- **The QEMU backend against a fake QEMU** (`core/tests/qemu_fake/`): the test binary copies itself in as `qemu-system-x86_64` and `qemu-img` and acts as a scripted QMP server, a small VNC server and a qcow2 tool. Through the `Emulator` facade it covers create, start (runtime info, the password set before the VNC port is read, the VNC login), snapshots running and stopped, stop by power button, then `quit`, then kill, a QEMU that fails at start or never opens QMP, QMP over TCP, reset to the `clean` snapshot or to a blank disk, CPUs clamped to the host, a QEMU left by an earlier run, the disk growing but never shrinking, a disk image as a backing file, and QEMU missing. Run it alone with `cargo test -p macos-emulator-core --test qemu_fake`.
 - **`macos-emulator`** is run as a built binary: `--version`, and `--headless` printing the version and exiting with status 3 because `devicelab-emu/1` is not implemented yet.
 
-The `rust` job runs these on ubuntu-latest. The `rust-check` job runs `cargo check --workspace --all-targets --locked` on windows-latest and macos-latest, so the window builds on all three platforms.
+The `rust` job runs these on ubuntu-latest.
+
+## The QEMU backend against real QEMU
+
+`core/tests/real_qemu.rs` boots the OVMF firmware under real QEMU (no macOS), logs in to the VNC screen with the device's password, waits for a framebuffer the firmware drew at the device's resolution, takes, restores and deletes a snapshot of the running VM, stops it, and resets and deletes the device. It is skipped unless `MACOS_EMULATOR_REAL_QEMU=1`:
+
+```sh
+sudo apt-get install qemu-system-x86 qemu-utils ovmf
+MACOS_EMULATOR_REAL_QEMU=1 cargo test -p macos-emulator-core --test real_qemu -- --nocapture
+```
+
+The `qemu` job runs it on ubuntu-24.04, with KVM when the runner exposes `/dev/kvm` and TCG otherwise; the log names the accelerator. Booting macOS itself needs OpenCore (MAC-E3) and real hardware checks: KVM on Linux, WHPX on Windows, HVF on an Intel Mac. The `rust-check` job runs `cargo check --workspace --all-targets --locked` on windows-latest and macos-latest, so the window builds on all three platforms.
 
 ## Frontend
 

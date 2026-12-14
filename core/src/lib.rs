@@ -4,20 +4,24 @@
 //! (`app/`) and the headless mode that DeviceLab drives (`macos-emulator --headless`, `cli/`). Neither client
 //! holds VM logic of its own.
 //!
-//! What is here (MAC-E1): the device spec, the lifecycle state machine (DeviceLab's lifecycle words), the
-//! [`Backend`](backend::Backend) trait with its two planned backends as stubs (`qemu` and `vz`), the per-user
-//! device store, and the [`Emulator`] facade that ties them together. No backend runs a VM yet: QEMU with
-//! OpenCore is MAC-E2, the Virtualization-framework backend for Apple silicon is MAC-E7.
+//! What is here: the device spec, the lifecycle state machine (DeviceLab's lifecycle words), the
+//! [`Backend`](backend::Backend) trait with its two backends, the per-user device store, the [`Emulator`] facade
+//! that ties them together, and a small RFB (VNC) client for the device's screen ([`rfb`]).
+//!
+//! - The `qemu` backend (MAC-E2) runs the VM: machine definition, acceleration, disks, lifecycle, snapshots and
+//!   resource limits. OpenCore and getting macOS are MAC-E3.
+//! - The `vz` backend, Apple's Virtualization framework on Apple silicon, is a stub until MAC-E7.
 
 pub mod backend;
 pub mod device;
 pub mod emulator;
 pub mod error;
+pub mod rfb;
 pub mod spec;
 pub mod state;
 pub mod store;
 
-pub use backend::{Backend, BackendKind};
+pub use backend::{Applied, Backend, BackendKind, RuntimeInfo, SnapshotInfo, VncEndpoint};
 pub use device::{Device, DeviceId};
 pub use emulator::Emulator;
 pub use error::{Error, Result};

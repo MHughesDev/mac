@@ -16,6 +16,8 @@ This repository is the **macOS Emulator** (DeviceLab [ADR-0030](https://github.c
 - **Contracts live in DeviceLab** (`docs/api/emulator-protocol.md`, `docs/api/guest-protocol.md`). Change the spec there first, then pin the conformance vectors here.
 - **DeviceLab owns resource allocation in headless mode.** The emulator applies what it is asked for and reports what it actually got.
 - **No macOS and no OSK key in the repository**, not even in tests or fixtures. The user downloads macOS from Apple. The OSK key is asked for once and kept in the OS keychain.
+- **Loopback only.** Nothing the emulator starts listens on anything but 127.0.0.1 (or a Unix socket): QEMU's VNC (always with a password) and QMP. The rules for QEMU's command line are at the top of `core/src/backend/qemu/machine.rs`; its tests check them.
+- **Every writable QEMU drive is qcow2**, or `savevm` stops working.
 - **Cross-platform.** The core, the CLI and the app must build on Windows, Linux and macOS. Put platform code behind `cfg`. The `vz` backend is Apple-silicon only.
 - If ADR-0030 or the plan does not settle a design choice, say so in the PR ("DRIFT:") and do not decide it silently.
 
