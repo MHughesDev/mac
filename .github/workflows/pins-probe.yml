@@ -1,0 +1,14 @@
+name: Pins probe
+on:
+  pull_request:
+    paths: ['.github/workflows/pins-probe.yml']
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "== weilnetz w64"; curl -fsSL https://qemu.weilnetz.de/w64/ | grep -o 'qemu-w64-setup-[0-9]*\.exe' | sort -u | tail -6
+          echo "== qemu.org"; curl -fsSL https://download.qemu.org/ | grep -o 'qemu-[0-9][0-9.]*\.tar\.xz"' | sort -uV | tail -8
+      - run: |
+          curl -fsSL -o q.tar.xz https://download.qemu.org/qemu-10.1.0.tar.xz && sha256sum q.tar.xz || true
+          curl -fsSL -o q2.tar.xz https://download.qemu.org/qemu-10.2.0.tar.xz && sha256sum q2.tar.xz || true
