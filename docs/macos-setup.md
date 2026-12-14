@@ -154,9 +154,11 @@ as `guest-dialout` (one line, `ADDRESS:PORT`); both scripts copy it next to `gue
 relay port is on 127.0.0.1.
 
 The emulator takes the package from `MACOS_EMULATOR_AGENT_PKG`, else from `<data dir>/cache/agent/*.pkg`. Without
-one the disk carries the token and scripts only, and says so in its `README.txt`. **The agent's current
-`build-pkg.sh` builds arm64 only**, which an x86_64 guest under QEMU cannot run: an x86_64 (or universal) package is
-needed before this path installs anything on Windows, Linux or an Intel Mac.
+one the disk carries the token and scripts only, and says so in its `README.txt`. The agent's release package is
+universal (`devicelab-guest-agent-<version>-macos-universal.pkg`, with a `.sha256` beside it), so the same file runs in
+an x86_64 guest under QEMU. Put it in `<data dir>/cache/agent/` (or point `MACOS_EMULATOR_AGENT_PKG` at it); the
+emulator copies it to the disk as `DeviceLabGuestAgent.pkg`. It does not download the agent yet (see "Not verified
+here").
 
 ## Headless mode
 
