@@ -12,7 +12,7 @@
 //!   `set_display_size` the fake guest agent receives.
 //! - A `-chardev socket,id=devicelab-guest,...,server=on` is the guest channel: the fake listens on its port and
 //!   answers `devicelab-guest/1` as a minimal agent holding the token in `guest-token` (`hello`, `health`,
-//!   `set_display_size`; scenario `no_guest` leaves the channel with nobody behind it).
+//!   `set_display_size`, `open_url`; scenario `no_guest` leaves the channel with nobody behind it).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -562,11 +562,15 @@ fn serve_guest(st: &State, conn: TcpStream) -> std::io::Result<()> {
                 json!({"id": id, "result": {
                     "protocol": "devicelab-guest/1",
                     "guest": {"name": "devicelab-guest-agent", "version": "fake"},
-                    "capabilities": ["set_display_size"]}})
+                    "capabilities": ["open_url", "set_display_size"]}})
             }
             ("hello", true) => err("bad_params", "already said hello"),
             (_, false) => err("unauthorized", "say hello first"),
             ("health", true) => json!({"id": id, "result": {"ok": true}}),
+            ("open_url", true) => match params["url"].as_str() {
+                Some(u) if u.contains(':') => json!({"id": id, "result": {}}),
+                _ => err("bad_params", "url"),
+            },
             ("set_display_size", true) => {
                 let w16 = |k: &str| params[k].as_u64().map(|v| v.min(4096) as u16);
                 match (w16("width"), w16("height")) {

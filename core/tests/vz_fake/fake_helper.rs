@@ -351,11 +351,15 @@ fn serve_guest(conn: TcpStream) -> std::io::Result<()> {
                 json!({"id": id, "result": {
                     "protocol": "devicelab-guest/1",
                     "guest": {"name": "devicelab-guest-agent", "version": "fake"},
-                    "capabilities": ["set_display_size"]}})
+                    "capabilities": ["open_url", "set_display_size"]}})
             }
             ("hello", true) => err("bad_params", "already said hello"),
             (_, false) => err("unauthorized", "say hello first"),
             ("health", true) => json!({"id": id, "result": {"ok": true}}),
+            ("open_url", true) => match params["url"].as_str() {
+                Some(u) if u.contains(':') => json!({"id": id, "result": {}}),
+                _ => err("bad_params", "url"),
+            },
             _ => err("unknown_method", "no such method"),
         };
         writeln!(w, "{reply}")?;
