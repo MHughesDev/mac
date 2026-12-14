@@ -40,6 +40,8 @@ One independently stoppable worker per native session. Reserve memory and CPU be
 
 ## MAC-07 · Independent application compatibility research
 
+**Superseded 2026-12-14 by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr).** The research left this repository and was archived at commit [`46c700d`](https://github.com/MHughesDev/mac/tree/46c700d20cf2e4de3f994ac55c164086a18c03d7/research). Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`). The original text is kept below for history.
+
 Use a separate Rust crate and process outside the distributed shell. Begin with an owned ARM64 Mach-O counter fixture, a bounded non-JIT interpreter and software rendering. Work from documented interfaces with provenance records. Limit memory, operations and time. Support only fixture-required operations and reject unknown instructions and dependencies explicitly. No user-supplied programs until an independent isolation review passes.
 
 Prove a native Mac reference run and the same SHA-256 on Windows x64 with virtualization off, with identical state transitions for a randomized sequence of clicks and text input. A separate web implementation cannot satisfy that gate. If feasibility fails, publish missing capabilities and stop scope expansion. Consider acceleration, wider APIs and Linux after this gate. No Apple system image redistribution or assumptions about third-party licensing.
@@ -72,4 +74,4 @@ Follow the [review sequence](INTEGRATION.md#change-sequence). Test the candidate
 
 [Browser checks](TESTING.md) exercise the shared shell. Host integration still requires a fresh installation, an offline restart, simultaneous editing on two devices of the same family and one of the other family, independent restart and removal, blocked external navigation, denied access after takeover and rollback with drafts intact. Record the host OS, Chromium build, pins and results for each tested combination. A browser preview alone cannot satisfy these checks.
 
-Native Simulator operation requires its own compatible host and runtime. Keep all [application research](COMPATIBILITY.md#isolated-arm64-experiment) outside both browser bundles. The [MAC-07 gate](#mac-07--independent-application-compatibility-research) requires the exact owned binary, input and output evidence and a verified physical test environment. Recompiled source, selected functions, purpose-built bridges and hosted CI each have narrower evidence limits. None establishes general compatibility.
+Native Simulator operation requires its own compatible host and runtime. The binary-compatibility research under [MAC-07](#mac-07--independent-application-compatibility-research) is superseded and [archived](COMPATIBILITY.md#archived-binary-compatibility-research). A browser bundle establishes no native compatibility.
