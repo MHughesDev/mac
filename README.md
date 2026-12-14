@@ -108,7 +108,7 @@ Every release is a GitHub release tagged `v<version>` (the version in `Cargo.tom
 | `devicelab-guest-agent-<agent version>-macos-universal.pkg` | the guest agent, installed inside a macOS guest (`agent/VERSION`, see [agent/README.md](agent/README.md)) |
 | `SHA256SUMS` | the checksum of every file above |
 
-`SHA256SUMS` is the output of `sha256sum`: one line per file, `<64 lowercase hex digits>`, two spaces, the file name (no directory), sorted by name. `sha256sum -c SHA256SUMS` and `shasum -a 256 -c SHA256SUMS` read it. The URL of a file is `https://github.com/MHughesDev/mac/releases/download/v<version>/<file name>`; DeviceLab's components pin that URL and the file's sha256 from `SHA256SUMS`. Assets are never replaced once published: a fix is a new version. The names are fixed in `packaging/release-assets.sh`, and the workflow fails if this table and the script disagree.
+`SHA256SUMS` is the output of `sha256sum`: one line per file, `<64 lowercase hex digits>`, two spaces, the file name (no directory), sorted by name. `sha256sum -c SHA256SUMS` and `shasum -a 256 -c SHA256SUMS` read it. The URL of a file is `https://github.com/MHughesDev/mac/releases/download/v<version>/<file name>`; DeviceLab's components pin that URL and the file's sha256 from `SHA256SUMS`. (The guest agent package is also inside every installer, in an `agent` folder beside `qemu`, and the emulator finds it there; DeviceLab does not need to pin it.) Assets are never replaced once published: a fix is a new version. The names are fixed in `packaging/release-assets.sh`, and the workflow fails if this table and the script disagree.
 
 ### Where the command is installed
 
@@ -122,9 +122,13 @@ DeviceLab finds the headless `macos-emulator` where its [emulator protocol](http
 
 The AppImage is not a place DeviceLab looks: set the path in DeviceLab's settings or use the `.deb`.
 
+### The guest agent package in the installers
+
+Every installer also carries the guest agent `.pkg` of the same release (built by the release's `agent` job): `agent\` beside the program on Windows, `/usr/lib/macOS Emulator/agent/` on Linux, `Contents/Resources/agent/` in the macOS app. At startup the app and the headless command point `MACOS_EMULATOR_AGENT_PKG` at it unless it is already set, which is how the guest setup finds the package; DeviceLab sets nothing. The workflow checks the file is in each installer.
+
 ### QEMU in the installers
 
-The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `qemu-img`, their libraries and the UEFI firmware), so nothing else needs installing. The emulator uses it unless `MACOS_EMULATOR_QEMU_DIR` names another (the bundled folder is `qemu` beside the program on Windows, `/usr/lib/macOS Emulator/qemu/bin` on Linux, `Contents/Resources/qemu/bin` in the app on macOS). Apple silicon uses the Virtualization framework and carries no QEMU. (TODO with MAC-E7: the Apple-silicon dmg must also carry the `vz-helper` and the guest agent package; see the TODO in `release.yml`.)
+The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `qemu-img`, their libraries and the UEFI firmware), so nothing else needs installing. The emulator uses it unless `MACOS_EMULATOR_QEMU_DIR` names another (the bundled folder is `qemu` beside the program on Windows, `/usr/lib/macOS Emulator/qemu/bin` on Linux, `Contents/Resources/qemu/bin` in the app on macOS). Apple silicon uses the Virtualization framework and carries no QEMU. (TODO with MAC-E7: the Apple-silicon dmg must also carry the `vz-helper`; see the TODO in `release.yml`.)
 
 The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every download is checked against them and the build stops on a mismatch. Linux and macOS build QEMU from the pinned source release (`packaging/qemu/stage-unix.sh`); Windows unpacks the pinned QEMU for Windows installer by Stefan Weil (`packaging/qemu/stage-windows.sh`), which is QEMU 7.1 or newer (the core's QMP uses AF_UNIX there). QEMU is GPL-2.0: each installer includes its licence texts in `qemu/licenses/` and `qemu/SOURCE.txt`, which points to the corresponding source (a pinned URL and checksum, and the recipe).
 
@@ -164,6 +168,7 @@ The signing paths have not run yet (no certificates exist); check the first sign
 ```sh
 packaging/qemu/stage-unix.sh app/src-tauri/stage/qemu      # Linux or macOS; stage-windows.sh on Windows (Git Bash)
 packaging/stage-app.sh                                      # the headless command, as Tauri's sidecar
+agent/packaging/build-pkg.sh && mkdir -p app/src-tauri/stage/agent && cp agent/out/*.pkg app/src-tauri/stage/agent/   # on a Mac; any .pkg will do for a trial build
 cd app && bun install --frozen-lockfile && bun run tauri build --bundles deb --config src-tauri/tauri.bundle.conf.json
 ```
 

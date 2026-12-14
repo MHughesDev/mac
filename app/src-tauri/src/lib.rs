@@ -509,8 +509,8 @@ fn open_emulator() -> (Result<Emulator, String>, WindowSettings) {
 
 /// Starts the window.
 pub fn run() {
-    // An installed copy carries its own QEMU (MAC-E6): use it unless MACOS_EMULATOR_QEMU_DIR says otherwise.
-    macos_emulator_core::bundled::use_bundled_qemu();
+    // An installed copy carries its own QEMU and guest agent package (MAC-E6): used unless MACOS_EMULATOR_QEMU_DIR / MACOS_EMULATOR_AGENT_PKG say otherwise.
+    macos_emulator_core::bundled::use_bundled_resources();
     let (emulator, settings) = open_emulator();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

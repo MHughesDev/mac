@@ -1,6 +1,6 @@
 # DeviceLab macOS guest agent
 
-`devicelab-guest-agent` runs **inside** a DeviceLab macOS VM (the `apple_vz` engine) and lets DeviceLab reach into the guest: a health check, copying files in and out, running commands as the logged-in user, installing, listing, launching and quitting apps, opening URLs, the clipboard, the display's resolution and the accessibility tree. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
+`devicelab-guest-agent` runs **inside** a macOS VM of the macOS Emulator (on QEMU or the Virtualization framework) and lets DeviceLab reach into the guest: a health check, copying files in and out, running commands as the logged-in user, installing, listing, launching and quitting apps, opening URLs, the clipboard, the display's resolution and the accessibility tree. It is the in-guest half of [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): this repository owns only code that runs in the guest; everything on the host side (devices, lifecycle, the screen, admission, agent access, audit) is DeviceLab's.
 
 Status: plan items MAC-4 (skeleton), MAC-5 (exec and files), MAC-6 (apps), MAC-7 (the accessibility tree) and MAC-8 (URL, clipboard, display). It serves `hello`, `health`, `exec`, `push_file`, `pull_file`, `install_app`, `list_apps`, `launch_app`, `terminate_app`, `open_url`, `clipboard_get`, `clipboard_set`, `set_display_size` and `ui_tree`. It has not yet run inside a real macOS VM.
 
@@ -240,13 +240,12 @@ The package is built, checked and published in the macOS Emulator's release (the
 
 - `devicelab-guest-agent-<agent version>-macos-universal.pkg`
 
-Its checksum is its line in the release's `SHA256SUMS` (`<sha256>  <file name>`). The agent has its own version (`agent/VERSION`), so the package name changes only when the agent does; the URL is `https://github.com/MHughesDev/mac/releases/download/v<app version>/devicelab-guest-agent-<agent version>-macos-universal.pkg`. DeviceLab pins that URL and sha256 in `apps/api/app/engines/apple_vz/components.json` (component `macos-guest-agent`; ADR-0029 decision 5). A new agent version reaches users only when DeviceLab bumps that pin. Assets are never replaced once published: a fix is a new version.
+Its checksum is its line in the release's `SHA256SUMS` (`<sha256>  <file name>`). The agent has its own version (`agent/VERSION`), so the package name changes only when the agent does; the URL is `https://github.com/MHughesDev/mac/releases/download/v<app version>/devicelab-guest-agent-<agent version>-macos-universal.pkg`. DeviceLab does not pin or install the package: the emulator's installers carry it (in an `agent` folder beside `qemu`: next to the program on Windows, `/usr/lib/macOS Emulator/agent/` on Linux, `Contents/Resources/agent/` in the macOS app), and the emulator installs it into the guest it creates. It looks for it in this order: `MACOS_EMULATOR_AGENT_PKG`, the copy its installation carries (the app points the variable there at startup), then `<data dir>/cache/agent/*.pkg`. A new agent version reaches users with the next emulator release. Assets are never replaced once published: a fix is a new version.
 
 ### Cutting a release
 
 1. Bump `agent/VERSION` and `AgentInfo.version` in a PR when the agent changed, and merge it.
 2. Release the app (root `README.md`, "Cutting a release"). The workflow's `agent` job (macOS 15) runs `swift test` and the package checker's tests, builds the package with `packaging/build-pkg.sh`, checks it with `packaging/verify-pkg.py` and `shasum -c`, unpacks it and runs the packaged daemon (`--version`, then `hello` over loopback TCP with a test token and with a wrong one). The same steps, without publishing, run on every pull request that touches the agent, the app or `packaging/`.
-3. In DeviceLab, set the component's `url`, `sha256`, `size_mb` and `version` from the release.
 
 ### Building by hand
 

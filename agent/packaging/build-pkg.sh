@@ -11,10 +11,10 @@
 # The binaries are universal (arm64 + x86_64): Apple-silicon VMs (VZ) run the arm64 slice, and macOS guests
 # under QEMU (an Intel Mac model) run the x86_64 slice. The script fails if a binary lacks either slice.
 #
-# The release workflow (.github/workflows/release.yml) runs this, checks
-# the result with verify-pkg.py and attaches both files to the GitHub release
-# v<release>. DeviceLab pins the .pkg by url and sha256 in its apple_vz
-# components.json.
+# The release workflow (.github/workflows/release.yml) runs this, checks the
+# result with verify-pkg.py, bundles the .pkg into every installer (the
+# emulator installs it into the guests it creates) and attaches it to the
+# GitHub release v<release>.
 #
 # Signing is optional and parameterised; no secrets live in this repository.
 # Identities and the notary profile come from the build machine's keychain:
