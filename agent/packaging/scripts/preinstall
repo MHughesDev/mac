@@ -1,5 +1,10 @@
 #!/bin/sh
-# Stop a running agent before its files are replaced (upgrade).
+# Stop a running agent and session helper before their files are replaced (upgrade).
 LABEL=dev.devicelab.guest-agent
+HELPER_LABEL=dev.devicelab.guest-session
+CONSOLE_UID="$(/usr/bin/stat -f %u /dev/console 2>/dev/null || echo 0)"
+if [ "$CONSOLE_UID" != 0 ]; then
+	/bin/launchctl bootout "gui/$CONSOLE_UID/$HELPER_LABEL" 2>/dev/null || true
+fi
 /bin/launchctl bootout "system/$LABEL" 2>/dev/null || true
 exit 0

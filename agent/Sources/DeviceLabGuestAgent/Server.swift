@@ -10,6 +10,7 @@ public final class AgentServer: @unchecked Sendable {
     private let log: LogSink
     private let lock = NSLock()
     private var stopped = false
+    private var live: [ObjectIdentifier: (GuestSession, Connection)] = [:]
 
     public init(listener: Listener, registry: CapabilityRegistry, tokens: TokenSource, info: AgentInfo = AgentInfo(), log: @escaping LogSink = { _ in }) {
         self.listener = listener
@@ -19,10 +20,15 @@ public final class AgentServer: @unchecked Sendable {
         self.log = log
     }
 
-    /// The capabilities this build serves. MAC-5..MAC-8 add theirs here.
-    public static func defaultRegistry() -> CapabilityRegistry {
+    /// The capabilities this build serves. MAC-6..MAC-8 add theirs here.
+    /// The daemon serves `health`, `push_file` and `pull_file` itself; with
+    /// a `relay`, the session-helper methods (`exec`) are relayed to the
+    /// helper while it is connected.
+    public static func defaultRegistry(relay: SessionRelay? = nil, files: FileTransfer = FileTransfer()) -> CapabilityRegistry {
         let registry = CapabilityRegistry()
-        registry.register(HealthCapability())
+        registry.register(HealthCapability(relay: relay))
+        registry.register(FileCapability(transfer: files))
+        if let relay { registry.attachRelay(relay) }
         return registry
     }
 
@@ -60,6 +66,20 @@ public final class AgentServer: @unchecked Sendable {
         thread.start()
     }
 
+    /// The capability set may have changed (the session helper came or
+    /// went): close every idle connection whose `hello` advertised another
+    /// set, so its host reconnects and reads the new one. Busy connections
+    /// are closed when they become idle.
+    public func capabilitiesChanged() {
+        lock.lock()
+        let sessions = Array(live.values)
+        lock.unlock()
+        for (session, connection) in sessions where session.shouldCloseToRefreshCapabilities {
+            log("closing a connection so its host re-reads the capabilities")
+            connection.closeConnection()
+        }
+    }
+
     public func stop() {
         lock.lock()
         stopped = true
@@ -70,8 +90,25 @@ public final class AgentServer: @unchecked Sendable {
     /// Serves one connection until the peer hangs up or the session asks to
     /// close it.
     func run(_ connection: Connection) {
-        defer { connection.closeConnection() }
         let session = GuestSession(registry: registry, tokens: tokens, info: info, log: log)
+        let key = ObjectIdentifier(connection)
+        lock.lock()
+        live[key] = (session, connection)
+        lock.unlock()
+        defer {
+            lock.lock()
+            live.removeValue(forKey: key)
+            lock.unlock()
+            connection.closeConnection()
+            session.close()
+        }
+        // Replies may come from other threads (a long `exec`); the
+        // connection serializes whole messages and drops any sent after it
+        // closes.
+        let respond: @Sendable (SessionReply) -> Void = { reply in
+            guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
+            if reply.closeAfter || session.shouldCloseToRefreshCapabilities { connection.closeConnection() }
+        }
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
@@ -80,9 +117,7 @@ public final class AgentServer: @unchecked Sendable {
             framer.append(buffer[0..<n])
             do {
                 while let line = try framer.nextLine() {
-                    let reply = session.handle(line: line)
-                    guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
-                    if reply.closeAfter { return }
+                    session.handle(line: line, respond: respond)
                 }
             } catch {
                 let tooLong = ProtocolError(.badParams, "request line exceeds \(framer.maxLineBytes) bytes")

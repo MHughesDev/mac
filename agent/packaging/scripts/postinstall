@@ -1,9 +1,14 @@
 #!/bin/sh
-# Prepare the token directory and log directory, then load the daemon.
+# Prepare the token directory and log directory, then load the daemon and,
+# if a user is logged in at the console, the session helper in their GUI
+# session. (Other users get the helper from /Library/LaunchAgents when they
+# log in; the daemon only accepts the one at the console.)
 # The token itself is provisioned by DeviceLab, not by this package.
 set -e
 LABEL=dev.devicelab.guest-agent
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
+HELPER_LABEL=dev.devicelab.guest-session
+HELPER_PLIST="/Library/LaunchAgents/$HELPER_LABEL.plist"
 TOKEN_DIR="/Library/Application Support/DeviceLab"
 
 /bin/mkdir -p "$TOKEN_DIR" /Library/Logs/DeviceLab
@@ -13,10 +18,20 @@ if [ -f "$TOKEN_DIR/guest-token" ]; then
 	/usr/sbin/chown root:wheel "$TOKEN_DIR/guest-token"
 	/bin/chmod 0600 "$TOKEN_DIR/guest-token"
 fi
-/usr/sbin/chown root:wheel "$PLIST"
-/bin/chmod 0644 "$PLIST"
+for f in "$PLIST" "$HELPER_PLIST"; do
+	/usr/sbin/chown root:wheel "$f"
+	/bin/chmod 0644 "$f"
+done
 
 /bin/launchctl bootout "system/$LABEL" 2>/dev/null || true
 /bin/launchctl enable "system/$LABEL"
 /bin/launchctl bootstrap system "$PLIST"
+
+CONSOLE_UID="$(/usr/bin/stat -f %u /dev/console 2>/dev/null || echo 0)"
+if [ "$CONSOLE_UID" != 0 ]; then
+	/bin/launchctl bootout "gui/$CONSOLE_UID/$HELPER_LABEL" 2>/dev/null || true
+	/bin/launchctl enable "gui/$CONSOLE_UID/$HELPER_LABEL" || true
+	# Not fatal: the helper also starts at the user's next login.
+	/bin/launchctl bootstrap "gui/$CONSOLE_UID" "$HELPER_PLIST" || echo "could not load $HELPER_LABEL for uid $CONSOLE_UID; it starts at next login"
+fi
 exit 0

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the DeviceLab macOS guest agent installer package.
+# Builds the DeviceLab macOS guest agent installer package: the root daemon
+# (LaunchDaemon) and the per-user session helper (LaunchAgent).
 #
 #   VERSION=0.1.0 agent/packaging/build-pkg.sh
 #
@@ -38,18 +39,25 @@ OUT="$AGENT/out"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+HELPER_IDENTIFIER=dev.devicelab.guest-session
 swift build --package-path "$AGENT" -c release --arch "$ARCH" --product devicelab-guest-agent
-BIN="$(swift build --package-path "$AGENT" -c release --arch "$ARCH" --show-bin-path)/devicelab-guest-agent"
+swift build --package-path "$AGENT" -c release --arch "$ARCH" --product devicelab-guest-session
+BIN_DIR="$(swift build --package-path "$AGENT" -c release --arch "$ARCH" --show-bin-path)"
 
 ROOT="$WORK/root"
-install -d -m 0755 "$ROOT/usr/local/libexec/devicelab" "$ROOT/Library/LaunchDaemons"
-install -m 0755 "$BIN" "$ROOT/usr/local/libexec/devicelab/devicelab-guest-agent"
+LIBEXEC="$ROOT/usr/local/libexec/devicelab"
+install -d -m 0755 "$LIBEXEC" "$ROOT/Library/LaunchDaemons" "$ROOT/Library/LaunchAgents"
+install -m 0755 "$BIN_DIR/devicelab-guest-agent" "$LIBEXEC/devicelab-guest-agent"
+install -m 0755 "$BIN_DIR/devicelab-guest-session" "$LIBEXEC/devicelab-guest-session"
 install -m 0644 "$HERE/dev.devicelab.guest-agent.plist" "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist"
-plutil -lint "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist"
+install -m 0644 "$HERE/$HELPER_IDENTIFIER.plist" "$ROOT/Library/LaunchAgents/$HELPER_IDENTIFIER.plist"
+plutil -lint "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist" "$ROOT/Library/LaunchAgents/$HELPER_IDENTIFIER.plist"
 
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
 	codesign --force --options runtime --timestamp --identifier "$IDENTIFIER" \
-		--sign "$CODESIGN_IDENTITY" "$ROOT/usr/local/libexec/devicelab/devicelab-guest-agent"
+		--sign "$CODESIGN_IDENTITY" "$LIBEXEC/devicelab-guest-agent"
+	codesign --force --options runtime --timestamp --identifier "$HELPER_IDENTIFIER" \
+		--sign "$CODESIGN_IDENTITY" "$LIBEXEC/devicelab-guest-session"
 fi
 
 pkgbuild --root "$ROOT" --scripts "$HERE/scripts" --identifier "$IDENTIFIER" \

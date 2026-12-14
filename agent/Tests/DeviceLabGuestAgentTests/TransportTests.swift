@@ -38,7 +38,7 @@ final class TransportTests: XCTestCase {
         let host = try connect()
         let hello = try host.hello(token: token)
         XCTAssertEqual(hello["result"]?["protocol"], .string(GuestProtocol.identifier))
-        XCTAssertEqual(hello["result"]?["capabilities"], .array([.string("health")]))
+        XCTAssertEqual(hello["result"]?["capabilities"], .array(["health", "pull_file", "push_file"].map { JSONValue.string($0) }))
         let health = try host.call("health")
         XCTAssertEqual(health["id"], .int(2))
         XCTAssertEqual(health["result"]?["ok"], .bool(true))
