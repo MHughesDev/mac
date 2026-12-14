@@ -1,210 +1,28 @@
+@import "tailwindcss";
+
+/* A dark window, always: the guest's screen is the bright thing in it. */
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 14px;
-  --bg: #f4f4f6;
-  --panel: #ffffff;
-  --border: #d9d9de;
-  --text: #1d1d1f;
-  --muted: #6e6e73;
-  --accent: #0a66d8;
-  --screen: #111114;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c1c1e;
-    --panel: #2c2c2e;
-    --border: #3a3a3c;
-    --text: #f5f5f7;
-    --muted: #a1a1a6;
-    --accent: #4c9bff;
-    --screen: #000000;
-  }
-}
-
-* {
-  box-sizing: border-box;
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 html,
 body,
 #root {
   height: 100%;
-  margin: 0;
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
-}
-
-.shell {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  grid-template-rows: auto 1fr auto;
-  grid-template-areas:
-    "toolbar toolbar"
-    "manager display"
-    "status status";
-  height: 100%;
-}
-
-.toolbar {
-  grid-area: toolbar;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.5rem 1rem;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-
-.title {
-  font-weight: 600;
-}
-
-.actions {
-  display: flex;
-  gap: 0.25rem;
-}
-
-button {
-  font: inherit;
-  color: inherit;
-}
-
-.tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.tool:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.manager {
-  grid-area: manager;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem;
-  background: var(--panel);
-  border-right: 1px solid var(--border);
-  overflow: auto;
-}
-
-.manager h2 {
   margin: 0;
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.manager ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.empty {
-  margin: 0;
-  color: var(--muted);
-}
-
-.device {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  padding: 0.5rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-}
-
-.device.selected {
-  border-color: var(--accent);
-}
-
-.state {
-  color: var(--muted);
-}
-
-.state-running {
-  color: #2ea043;
-}
-
-.state-error,
-.state-quarantined {
-  color: #d1242f;
-}
-
-.create {
-  margin-top: auto;
-  padding: 0.5rem;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  background: transparent;
-}
-
-.display {
-  grid-area: display;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
+  background: var(--color-zinc-950);
+  color: var(--color-zinc-100);
+  -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
-.screen {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  max-width: 1280px;
-  aspect-ratio: 16 / 9;
-  max-height: 100%;
-  background: var(--screen);
-  color: #d0d0d5;
-  border-radius: 8px;
-}
-
-.screen p {
-  margin: 0.25rem;
-}
-
-.hint {
-  color: #7a7a80;
-}
-
-.status {
-  grid-area: status;
-  padding: 0.35rem 1rem;
-  font-size: 0.8rem;
-  color: var(--muted);
-  background: var(--panel);
-  border-top: 1px solid var(--border);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.message {
-  color: var(--text);
+@layer base {
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
 }

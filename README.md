@@ -2,7 +2,7 @@
 
 Real macOS in a window on Windows, Linux and macOS, and a headless mode that DeviceLab drives.
 
-**Status: QEMU backend (MAC-E2).** The core runs a VM under QEMU: the machine macOS needs, KVM/WHPX/HVF acceleration with a TCG fallback, qcow2 disks, start, stop, reset, snapshots and resource limits, and a VNC screen on loopback. It cannot run macOS yet: a device boots the UEFI firmware alone until OpenCore and the macOS download arrive (MAC-E3). The window is still a placeholder (MAC-E5). See [the plan](#plan).
+**Status: QEMU backend (MAC-E2).** The core runs a VM under QEMU: the machine macOS needs, KVM/WHPX/HVF acceleration with a TCG fallback, qcow2 disks, start, stop, reset, snapshots and resource limits, and a VNC screen on loopback. It cannot run macOS yet: a device boots the UEFI firmware alone until OpenCore and the macOS download arrive (MAC-E3). The window (MAC-E5) shows the screen, has the toolbar, the device manager, the settings and the first-setup wizard; the OSK key and the install flow in it are placeholders until MAC-E3 lands. See [the plan](#plan).
 
 ## What it is
 
@@ -33,7 +33,7 @@ The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macO
 | --- | --- |
 | `core/` | `macos-emulator-core`, the Rust core. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two backends, `qemu` (`core/src/backend/qemu/`) and `vz` (a stub until MAC-E7), the device store in a per-user data directory, the `Emulator` facade that both clients call, and a small VNC client for the device's screen (`core/src/rfb.rs`). |
 | `cli/` | `macos-emulator`, the headless command. `--headless` serves [`devicelab-emu/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/emulator-protocol.md) (`cli/src/devicelab_emu/`); `--protocols` says so in one JSON line. `cli/conformance/` holds DeviceLab's conformance vectors, pinned to a device_lab commit, and `cli/tests/conformance.rs` plays them. See [Headless mode](#headless-mode). |
-| `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). For now it has placeholders for the display, the toolbar and the device manager, wired to the core. |
+| `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). It shows the VNC screen on a canvas (scaling, HiDPI, full screen, keyboard capture, a Mac keyboard on a PC), with the toolbar, the device manager, the settings and the first-setup wizard. In a plain browser it runs against a fake core (`bun run dev`). |
 | `agent/` | The in-guest macOS agent, a Swift launchd daemon that speaks [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). See [agent/README.md](agent/README.md). |
 
 The data directory holds one folder per device under `devices/`. It is `%LOCALAPPDATA%\macOS Emulator` on Windows, `~/Library/Application Support/macOS Emulator` on macOS and `~/.local/share/macos-emulator` on Linux. `MACOS_EMULATOR_DATA_DIR` or `--data-dir` overrides it.

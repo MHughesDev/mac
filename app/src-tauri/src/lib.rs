@@ -1,21 +1,57 @@
 //! The macOS Emulator window: a Tauri v2 shell around the core.
 //!
 //! The window is a client of the core (ADR-0030, "one core per emulator"); every command here is a thin call into
-//! [`macos_emulator_core::Emulator`]. The display, the toolbar and the device manager are placeholders until
-//! MAC-E5.
+//! [`macos_emulator_core::Emulator`] or [`macos_emulator_core::DisplaySession`]. The window's own settings are in
+//! [`settings`], the screen's path to the webview in [`display`], and the placeholder for MAC-E3's OSK key and
+//! install flow in [`setup`].
 
-use macos_emulator_core::{DeviceId, DeviceStore, Emulator, VERSION};
+mod display;
+mod settings;
+mod setup;
+
+use std::time::Duration;
+
+use macos_emulator_core::spec::limits;
+use macos_emulator_core::{
+    Device, DeviceId, DeviceSpec, DeviceStore, DisplaySession, Emulator, RuntimeInfo, SnapshotInfo,
+    VERSION,
+};
 use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+use display::Displays;
+use settings::WindowSettings;
+use setup::{SetupStatus, SetupStub};
 
 /// The emulator, or why it could not open its data directory (shown in the window instead of crashing).
 struct AppState {
     emulator: Result<Emulator, String>,
+    displays: Displays,
+    settings: std::sync::Mutex<WindowSettings>,
+    setup: SetupStub,
 }
 
 impl AppState {
     fn emulator(&self) -> Result<&Emulator, String> {
         self.emulator.as_ref().map_err(Clone::clone)
     }
+
+    fn data_dir(&self) -> Result<std::path::PathBuf, String> {
+        Ok(self.emulator()?.store().root().to_path_buf())
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Limits {
+    name_max_chars: usize,
+    cpus_min: u32,
+    cpus_max: u32,
+    memory_mib_min: u64,
+    memory_mib_max: u64,
+    disk_gib_min: u64,
+    disk_gib_max: u64,
+    display_min: u32,
+    display_max: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -23,26 +59,95 @@ struct AppInfo {
     version: &'static str,
     backend: String,
     data_dir: String,
+    /// `windows`, `linux` or `macos`.
+    host_os: &'static str,
+    host_cpus: u32,
+    /// The newest macOS major version this backend runs.
+    max_macos_major: Option<u32>,
+    /// Why this host's backend cannot run, if it cannot.
+    unavailable_reason: Option<&'static str>,
+    default_spec: DeviceSpec,
+    limits: Limits,
 }
 
 #[tauri::command]
 async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> {
     let emulator = state.emulator()?;
+    let kind = emulator.backend_kind();
     Ok(AppInfo {
         version: VERSION,
-        backend: emulator.backend_kind().to_string(),
+        backend: kind.to_string(),
         data_dir: emulator.store().root().display().to_string(),
+        host_os: std::env::consts::OS,
+        host_cpus: std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1),
+        max_macos_major: kind.max_macos_major(),
+        unavailable_reason: kind.unavailable_reason(),
+        default_spec: DeviceSpec::new("macOS", kind),
+        limits: Limits {
+            name_max_chars: limits::NAME_MAX_CHARS,
+            cpus_min: limits::CPUS_MIN,
+            cpus_max: limits::CPUS_MAX,
+            memory_mib_min: limits::MEMORY_MIB_MIN,
+            memory_mib_max: limits::MEMORY_MIB_MAX,
+            disk_gib_min: limits::DISK_GIB_MIN,
+            disk_gib_max: limits::DISK_GIB_MAX,
+            display_min: limits::DISPLAY_MIN,
+            display_max: limits::DISPLAY_MAX,
+        },
     })
 }
 
 #[tauri::command]
-async fn list_devices(
-    state: tauri::State<'_, AppState>,
-) -> Result<Vec<macos_emulator_core::Device>, String> {
+async fn list_devices(state: tauri::State<'_, AppState>) -> Result<Vec<Device>, String> {
     state.emulator()?.list().map_err(|e| e.to_string())
 }
 
-/// A toolbar action on one device: `start`, `stop`, `reset` or `snapshot`.
+#[tauri::command]
+async fn create_device(
+    state: tauri::State<'_, AppState>,
+    spec: DeviceSpec,
+) -> Result<Device, String> {
+    state.emulator()?.create(spec).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_device(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    spec: DeviceSpec,
+) -> Result<Device, String> {
+    state
+        .emulator()?
+        .update(&DeviceId(id), spec)
+        .map_err(|e| e.to_string())
+}
+
+/// A new device with the same settings under `name`. DRIFT: the disk is not copied (the core has no disk
+/// cloning yet), so the copy installs macOS afresh.
+#[tauri::command]
+async fn duplicate_device(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<Device, String> {
+    let emulator = state.emulator()?;
+    let mut spec = emulator.get(&DeviceId(id)).map_err(|e| e.to_string())?.spec;
+    spec.name = name;
+    emulator.create(spec).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_device(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.displays.close(&id);
+    state
+        .emulator()?
+        .delete(&DeviceId(id))
+        .map_err(|e| e.to_string())
+}
+
+/// A toolbar action on one device: `start`, `stop`, `reset` or `snapshot` (a quick snapshot named `snapshot`).
 #[tauri::command]
 async fn device_action(
     state: tauri::State<'_, AppState>,
@@ -51,6 +156,10 @@ async fn device_action(
 ) -> Result<(), String> {
     let emulator = state.emulator()?;
     let id = DeviceId(id);
+    if matches!(action.as_str(), "stop" | "reset") {
+        // The VM goes away or restarts: the old screen connection is dead either way.
+        state.displays.close(&id.0);
+    }
     let result = match action.as_str() {
         "start" => emulator.start(&id).map(drop),
         "stop" => emulator.stop(&id).map(drop),
@@ -61,23 +170,341 @@ async fn device_action(
     result.map_err(|e| e.to_string())
 }
 
-/// Opens the emulator over the per-user data directory.
-fn open_emulator() -> Result<Emulator, String> {
-    DeviceStore::open_default()
-        .map(Emulator::for_host)
+#[tauri::command]
+async fn list_snapshots(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<Vec<SnapshotInfo>, String> {
+    state
+        .emulator()?
+        .snapshots(&DeviceId(id))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_snapshot(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    state
+        .emulator()?
+        .snapshot(&DeviceId(id), &name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn restore_snapshot(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    // Restoring replaces the VM's memory: the picture changes under the connection, so reconnect after.
+    state
+        .emulator()?
+        .restore_snapshot(&DeviceId(id), &name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_snapshot(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    state
+        .emulator()?
+        .delete_snapshot(&DeviceId(id), &name)
+        .map_err(|e| e.to_string())
+}
+
+/// What a running device runs with, without the VNC password (which never leaves Rust).
+#[derive(Debug, Serialize)]
+struct RuntimeView {
+    accelerator: String,
+    slow: bool,
+    accelerator_reason: String,
+    applied: macos_emulator_core::Applied,
+    notes: Vec<String>,
+    started_at: u64,
+    pid: Option<u32>,
+    screen: bool,
+}
+
+impl From<RuntimeInfo> for RuntimeView {
+    fn from(r: RuntimeInfo) -> Self {
+        RuntimeView {
+            accelerator: r.accelerator,
+            slow: r.slow,
+            accelerator_reason: r.accelerator_reason,
+            applied: r.applied,
+            notes: r.notes,
+            started_at: r.started_at,
+            pid: r.pid,
+            screen: r.vnc.is_some(),
+        }
+    }
+}
+
+#[tauri::command]
+async fn runtime_info(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<Option<RuntimeView>, String> {
+    Ok(state
+        .emulator()?
+        .runtime(&DeviceId(id))
+        .map_err(|e| e.to_string())?
+        .map(RuntimeView::from))
+}
+
+#[derive(Debug, Serialize)]
+struct DisplayInfo {
+    width: u16,
+    height: u16,
+    name: String,
+}
+
+/// Opens the device's screen: frames, size changes and guest clipboard text arrive on `on_event` as the binary
+/// messages described in [`display`].
+#[tauri::command]
+async fn display_open(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    on_event: Channel<InvokeResponseBody>,
+) -> Result<DisplayInfo, String> {
+    let runtime = state
+        .emulator()?
+        .runtime(&DeviceId(id.clone()))
+        .map_err(|e| e.to_string())?
+        .ok_or("the device is not running")?;
+    let vnc = runtime.vnc.ok_or("this device has no screen to show")?;
+    let session = DisplaySession::start(&vnc, Duration::from_secs(10), move |event| {
+        let _ = on_event.send(InvokeResponseBody::Raw(display::encode(&event)));
+    })
+    .map_err(|e| e.to_string())?;
+    let (width, height) = session.size();
+    let info = DisplayInfo {
+        width,
+        height,
+        name: session.name().to_string(),
+    };
+    state.displays.insert(&id, session);
+    Ok(info)
+}
+
+#[tauri::command]
+async fn display_close(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.displays.close(&id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn display_key(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    keysym: u32,
+    down: bool,
+) -> Result<(), String> {
+    state
+        .displays
+        .get(&id)?
+        .key(keysym, down)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn display_pointer(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    x: u16,
+    y: u16,
+    buttons: u8,
+) -> Result<(), String> {
+    state
+        .displays
+        .get(&id)?
+        .pointer(x, y, buttons)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn display_cut_text(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    state
+        .displays
+        .get(&id)?
+        .cut_text(&text)
+        .map_err(|e| e.to_string())
+}
+
+/// Saves a PNG the webview drew from the canvas (the request body, raw) and returns where it went: the user's
+/// Pictures folder when there is one, else the data directory.
+#[tauri::command]
+async fn save_screenshot(
+    state: tauri::State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("expected the PNG bytes as the request body".into());
+    };
+    if !png.starts_with(b"\x89PNG") {
+        return Err("that is not a PNG".into());
+    }
+    let device = request
+        .headers()
+        .get("x-device-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("macOS");
+    let dir = directories::UserDirs::new()
+        .and_then(|d| d.picture_dir().map(|p| p.join("macOS Emulator")))
+        .unwrap_or(state.data_dir()?.join("screenshots"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let safe: String = device
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let path = dir.join(format!("{safe}-{stamp}.png"));
+    std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+#[derive(Debug, Serialize)]
+struct SharedFolderStatus {
+    path: Option<String>,
+    /// False until the backend can share a folder with the guest.
+    applied: bool,
+    note: &'static str,
+}
+
+/// STUB: records the folder the person picked but does not share it: the QEMU backend has no shared folder yet
+/// (it would be a 9p or virtiofs device plus a guest mount). TODO(backend): apply it at start.
+#[tauri::command]
+async fn set_shared_folder(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    path: Option<String>,
+) -> Result<SharedFolderStatus, String> {
+    let data_dir = state.data_dir()?;
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+    match &path {
+        Some(p) => {
+            if !std::path::Path::new(p).is_dir() {
+                return Err(format!("{p} is not a folder"));
+            }
+            s.shared_folders.insert(id, p.clone());
+        }
+        None => {
+            s.shared_folders.remove(&id);
+        }
+    }
+    settings::save(&data_dir, &s)?;
+    Ok(SharedFolderStatus {
+        path,
+        applied: false,
+        note: "Saved, but not shared yet: the emulator cannot share a folder with the guest yet.",
+    })
+}
+
+#[tauri::command]
+async fn get_settings(state: tauri::State<'_, AppState>) -> Result<WindowSettings, String> {
+    Ok(state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone())
+}
+
+#[tauri::command]
+async fn set_settings(
+    state: tauri::State<'_, AppState>,
+    settings: WindowSettings,
+) -> Result<WindowSettings, String> {
+    settings.validate()?;
+    settings::save(&state.data_dir()?, &settings)?;
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings.clone();
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn setup_status(state: tauri::State<'_, AppState>) -> Result<SetupStatus, String> {
+    Ok(state.setup.status())
+}
+
+#[tauri::command]
+async fn setup_store_osk(state: tauri::State<'_, AppState>, key: String) -> Result<(), String> {
+    state.setup.store_osk(&key)
+}
+
+#[tauri::command]
+async fn setup_clear_osk(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.setup.clear_osk();
+    Ok(())
+}
+
+#[tauri::command]
+async fn setup_start_install(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.setup.start_install(&id)
+}
+
+/// Opens the emulator over the per-user data directory, after applying the saved acceleration choice (the QEMU
+/// backend reads it from the environment when it is built).
+fn open_emulator() -> (Result<Emulator, String>, WindowSettings) {
+    let store = match DeviceStore::open_default() {
+        Ok(s) => s,
+        Err(e) => return (Err(e.to_string()), WindowSettings::default()),
+    };
+    let settings = settings::load(store.root());
+    if let Some(accel) = settings.accel_env() {
+        std::env::set_var(macos_emulator_core::backend::qemu::config::ACCEL_ENV, accel);
+    }
+    (Ok(Emulator::for_host(store)), settings)
 }
 
 /// Starts the window.
 pub fn run() {
+    let (emulator, settings) = open_emulator();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
-            emulator: open_emulator(),
+            emulator,
+            displays: Displays::default(),
+            settings: std::sync::Mutex::new(settings),
+            setup: SetupStub::default(),
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_devices,
-            device_action
+            create_device,
+            update_device,
+            duplicate_device,
+            delete_device,
+            device_action,
+            list_snapshots,
+            save_snapshot,
+            restore_snapshot,
+            delete_snapshot,
+            runtime_info,
+            display_open,
+            display_close,
+            display_key,
+            display_pointer,
+            display_cut_text,
+            save_screenshot,
+            set_shared_folder,
+            get_settings,
+            set_settings,
+            setup_status,
+            setup_store_osk,
+            setup_clear_osk,
+            setup_start_install,
         ])
         .run(tauri::generate_context!())
         .expect("the macOS Emulator window failed to start");
