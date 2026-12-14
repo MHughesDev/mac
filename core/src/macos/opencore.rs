@@ -28,7 +28,7 @@
 //!   (`csr-active-config` 0).
 //! - `PlatformInfo`: `Automatic`, `Generic` with the device's model, serial, MLB, ROM and UUID; every update flag on.
 //! - `UEFI`: the drivers `OpenRuntime.efi` and `OpenHfsPlus.efi` (the recovery volume is HFS+); APFS jumpstart on
-//!   with no version floor; console output at the maximum resolution.
+//!   with no version floor; console output at the device's display size (`WxH@32`).
 //!
 //! The result is checked in the `real_assets` test with the release's own `ocvalidate`.
 
@@ -199,7 +199,12 @@ fn kext_entry(template: &Dictionary, kext: &Asset, executable: &str) -> Value {
 
 /// Turns the pinned release's `Sample.plist` into the device's `config.plist` (XML bytes). See the module
 /// documentation for every edit made. `kexts` are the pinned kexts to load (empty: none).
-pub fn render_config(sample: &[u8], smbios: &Smbios, kexts: &[(Asset, String)]) -> Result<Vec<u8>> {
+pub fn render_config(
+    sample: &[u8],
+    smbios: &Smbios,
+    kexts: &[(Asset, String)],
+    display: (u32, u32),
+) -> Result<Vec<u8>> {
     smbios.validate()?;
     let mut value = Value::from_reader(std::io::Cursor::new(sample))
         .map_err(|e| Error::Provision(format!("Sample.plist: {e}")))?;
@@ -359,7 +364,13 @@ pub fn render_config(sample: &[u8], smbios: &Smbios, kexts: &[(Asset, String)]) 
     set(root, "UEFI/APFS/EnableJumpstart", true)?;
     set(root, "UEFI/APFS/MinDate", int(-1))?;
     set(root, "UEFI/APFS/MinVersion", int(-1))?;
-    set(root, "UEFI/Output/Resolution", "Max")?;
+    // The device's own display size, not "Max": the guest would otherwise come up at the largest mode the firmware
+    // offers (2560x1600) whatever the person chose.
+    set(
+        root,
+        "UEFI/Output/Resolution",
+        format!("{}x{}@32", display.0, display.1),
+    )?;
 
     let mut out = Vec::new();
     value
@@ -369,7 +380,11 @@ pub fn render_config(sample: &[u8], smbios: &Smbios, kexts: &[(Asset, String)]) 
 }
 
 /// Everything that goes on the OpenCore disk, as `(path, bytes)` pairs.
-pub fn disk_files(archives: &Archives, smbios: &Smbios) -> Result<Vec<(String, Vec<u8>)>> {
+pub fn disk_files(
+    archives: &Archives,
+    smbios: &Smbios,
+    display: (u32, u32),
+) -> Result<Vec<(String, Vec<u8>)>> {
     let mut oc = open_zip(&archives.opencore)?;
     let z = &archives.opencore;
     let mut files = vec![
@@ -414,7 +429,7 @@ pub fn disk_files(archives: &Archives, smbios: &Smbios) -> Result<Vec<(String, V
     }
     files.push((
         "EFI/OC/config.plist".into(),
-        render_config(&sample, smbios, &loaded)?,
+        render_config(&sample, smbios, &loaded, display)?,
     ));
     Ok(files)
 }
@@ -423,8 +438,14 @@ pub fn disk_files(archives: &Archives, smbios: &Smbios) -> Result<Vec<(String, V
 pub const DISK_BYTES: u64 = 64 << 20;
 
 /// Builds the OpenCore disk for one device as a qcow2 file at `out`.
-pub fn build_disk(archives: &Archives, smbios: &Smbios, img: &QemuImg, out: &Path) -> Result<()> {
-    let files = disk_files(archives, smbios)?;
+pub fn build_disk(
+    archives: &Archives,
+    smbios: &Smbios,
+    display: (u32, u32),
+    img: &QemuImg,
+    out: &Path,
+) -> Result<()> {
+    let files = disk_files(archives, smbios, display)?;
     let raw = out.with_extension("raw.tmp");
     let built = diskimage::write_fat_image(
         &raw,
@@ -656,7 +677,8 @@ mod tests {
     #[test]
     fn config_plist_carries_the_devices_identity_and_the_edits() {
         let s = smbios();
-        let xml = render_config(&mini_sample(), &s, &[lilu()]).unwrap();
+        let xml = render_config(&mini_sample(), &s, &[lilu()], (1920, 1080)).unwrap();
+        assert!(String::from_utf8_lossy(&xml).contains("<string>1920x1080@32</string>"));
         let v = Value::from_reader(std::io::Cursor::new(&xml)).unwrap();
         let root = v.as_dictionary().unwrap();
         assert!(
@@ -743,7 +765,7 @@ mod tests {
 
     #[test]
     fn without_kexts_nothing_is_loaded_and_no_revpatch() {
-        let xml = render_config(&mini_sample(), &smbios(), &[]).unwrap();
+        let xml = render_config(&mini_sample(), &smbios(), &[], (1920, 1080)).unwrap();
         let text = String::from_utf8(xml).unwrap();
         assert!(!text.contains("revpatch"));
         assert!(!text.contains("Lilu"));
@@ -755,7 +777,7 @@ mod tests {
         v.as_dictionary_mut().unwrap().remove("UEFI");
         let mut bytes = Vec::new();
         v.to_writer_xml(&mut bytes).unwrap();
-        let err = render_config(&bytes, &smbios(), &[])
+        let err = render_config(&bytes, &smbios(), &[], (1920, 1080))
             .unwrap_err()
             .to_string();
         assert!(err.contains("UEFI"), "{err}");

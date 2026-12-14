@@ -287,7 +287,13 @@ impl QemuBackend {
         let archives =
             opencore::fetch_archives(&prov.manifest, &cache, prov.kexts, prov.progress.as_ref())?;
         self.progress("provision", "OpenCore disk", 0, None);
-        opencore::build_disk(&archives, &smbios, &img, &dir.join(OPENCORE_FILE))?;
+        opencore::build_disk(
+            &archives,
+            &smbios,
+            (device.spec.display.width, device.spec.display.height),
+            &img,
+            &dir.join(OPENCORE_FILE),
+        )?;
 
         if let ImageRef::Recovery { version } = &device.spec.image {
             let base = fs::canonicalize(self.recovery_qcow2(version, &cache, &img)?)

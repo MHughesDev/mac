@@ -25,7 +25,7 @@ fn the_pinned_assets_download_and_the_generated_config_validates() {
     let manifest = Manifest::pinned();
     let archives = opencore::fetch_archives(&manifest, tmp.path(), true, None).unwrap();
     let smbios = Smbios::generate("MacPro7,1", "52:54:00:0f:1e:2d", &mut OsEntropy).unwrap();
-    let files = opencore::disk_files(&archives, &smbios).unwrap();
+    let files = opencore::disk_files(&archives, &smbios, (1920, 1080)).unwrap();
     let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     for want in [
         "EFI/BOOT/BOOTx64.efi",
