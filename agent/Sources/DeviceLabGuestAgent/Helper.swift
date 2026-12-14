@@ -22,6 +22,7 @@ public final class SessionHelper: @unchecked Sendable {
 
     private let connect: () throws -> Connection
     private let execCwd: String
+    private let desktop: DesktopServices?
     private let uiTree: UITreeSource?
     private let offerPollInterval: TimeInterval
     private let log: LogSink
@@ -29,17 +30,22 @@ public final class SessionHelper: @unchecked Sendable {
     private var connection: Connection?
     private var stopped = false
 
-    /// `uiTree` serves `ui_tree` (the AX reader on macOS; none elsewhere).
-    /// While connected, the helper checks every `offerPollInterval` whether
-    /// what it can serve has changed (the Accessibility permission granted or
-    /// revoked) and, if so, disconnects so it registers the new set.
+    /// `desktop` serves `open_url`, the clipboard and `set_display_size`
+    /// (AppKit and CoreGraphics on macOS; nil on Linux, where the helper
+    /// serves only `exec`; tests pass a double). `uiTree` serves `ui_tree`
+    /// (the AX reader on macOS; none elsewhere). While connected, the helper
+    /// checks every `offerPollInterval` whether what it can serve has changed
+    /// (the Accessibility permission granted or revoked) and, if so,
+    /// disconnects so it registers the new set.
     public init(connect: @escaping () throws -> Connection,
                 execCwd: String = ExecRunner.userHome(),
+                desktop: DesktopServices? = Desktop.platformDefault(),
                 uiTree: UITreeSource? = SessionHelper.platformUITreeSource(),
                 offerPollInterval: TimeInterval = 2,
                 log: @escaping LogSink = { _ in }) {
         self.connect = connect
         self.execCwd = execCwd
+        self.desktop = desktop
         self.uiTree = uiTree
         self.offerPollInterval = offerPollInterval
         self.log = log
@@ -65,8 +71,11 @@ public final class SessionHelper: @unchecked Sendable {
         public var unavailable: [String: String]
     }
 
+    /// `exec`, the desktop methods its `DesktopServices` can serve, and
+    /// `ui_tree` while its source is available.
     public func currentOffer() -> Offer {
-        var methods = Self.baseMethods
+        let desktopMethods = desktop?.methods ?? []
+        var methods = Self.baseMethods + Desktop.allMethods.filter { desktopMethods.contains($0) }
         var unavailable: [String: String] = [:]
         if let uiTree {
             if let reason = uiTree.unavailableReason() {
@@ -77,6 +86,9 @@ public final class SessionHelper: @unchecked Sendable {
         }
         return Offer(methods: methods, unavailable: unavailable)
     }
+
+    /// What this helper registers with the daemon now.
+    public var methods: [String] { currentOffer().methods }
 
     private var isStopped: Bool {
         lock.lock()
@@ -211,7 +223,9 @@ public final class SessionHelper: @unchecked Sendable {
     }
 
     /// `exec` and `ui_tree` run on their own threads, so a long command or a
-    /// slow app holds up nothing.
+    /// slow app holds up nothing. The desktop methods are quick and answered
+    /// in order, on this thread (the main thread in `devicelab-guest-session`,
+    /// which AppKit prefers).
     private func dispatch(_ message: JSONValue, on connection: Connection) {
         let method = message["method"]?.stringValue ?? ""
         let params = message["params"]?.objectValue ?? [:]
@@ -240,6 +254,11 @@ public final class SessionHelper: @unchecked Sendable {
                 respond(Self.run { try UITree.serve(params, source: source) })
             }
             thread.start()
+        case _ where Desktop.allMethods.contains(method):
+            guard let desktop, desktop.methods.contains(method) else {
+                return respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
+            }
+            respond(Self.run { try Desktop.handle(method, params, with: desktop) })
         default:
             respond(.failure(ProtocolError(.unsupported, "the session helper does not serve \(method)")))
         }
