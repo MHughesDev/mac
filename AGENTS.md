@@ -7,7 +7,7 @@ Read the [accepted architecture decisions](DECISIONS.md) before changing shared 
 
 Start by reading [Vision](VISION.md), [Roadmap](ROADMAP.md), [Architecture](ARCHITECTURE.md), [Integration](INTEGRATION.md), [Design](DESIGN.md), [Compatibility](COMPATIBILITY.md) and [Testing](TESTING.md). Use [Tasks](TASKS.md) for the original ownership boundaries. Select an unclaimed [open issue](https://github.com/MHughesDev/mac/issues?q=is%3Aissue+is%3Aopen). Verify the current issue status before acting. These documents describe future goals as well as shipped behavior.
 
-Own the shared shell, build pipeline, workspace storage, desktop surface, shared host helpers and public client contract. The mobile repository owns mobile-specific behavior, runtime discovery and Simulator lifecycle.
+Own the shared shell, build pipeline, workspace storage, desktop surface and public client contract. The mobile repository owns mobile-specific behavior. Host concerns (host discovery and readiness, device and Simulator lifecycle, admission, agent control, consent and audit) belong to DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). Do not add host code here.
 
 1. Inspect the checkout, uncommitted changes, current main, issue activity and open PRs. Preserve user work. Use a dedicated worktree if the checkout is occupied. Keep core changes compatible with the pinned mobile client.
 2. Work on a feature branch per issue. Define the expected user outcome and a failing test or reproduction. Keep independent lanes in separate worktrees. The session lead handles shared file conflicts and final integration. Use only available parallel capacity.

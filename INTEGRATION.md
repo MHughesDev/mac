@@ -4,7 +4,7 @@
 
 The public dependency direction is [ios](https://github.com/MHughesDev/ios) → [mac](https://github.com/MHughesDev/mac). Mobile pins a reviewed Mac commit in the `mac` gitlink. Mac never requires an iOS checkout to build. Both clients run their build from their own repository root. The baseline static output includes index.html, tokens.css, style.css, tools.css, windows.css, profiles.js, storage.js, tools.js, windows.js and app.js, plus the optional assets described below.
 
-The client supplies a nonempty profiles array for one family and version comparison helpers. Each profile includes a stable id, family, integer major version, name and features text. Current clients initialize new users from the last listed profile. Keep historical IDs and explicitly test ordering. Mac provides `orbit.host.developer_dir()`, `run(*argv, timeout=30)` and `HostError`. Host tools run locally and never ship inside the static site.
+The client supplies a nonempty profiles array for one family and version comparison helpers. Each profile includes a stable id, family, integer major version, name and features text. Current clients initialize new users from the last listed profile. Keep historical IDs and explicitly test ordering. Mac provides no host helpers. Host discovery, Simulator lifecycle and other host concerns are DeviceLab's, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md).
 
 Hosts embedding local browser bundles must follow [MAC-09](DECISIONS.md#mac-09--offline-browser-hosts). The per-device Chromium profile belongs to the host. The shared shell owns workspace persistence within that profile.
 
@@ -27,15 +27,9 @@ Register once with `Orbit.mountClient(1, api => { ... })`. The initializer runs 
 
 Versions allows temporary comparison against a different OS generation. Reopening the dialog restores the workspace comparison target. The stored style and target remain unchanged.
 
-## Proposed M3 automation contract
+## Agent control (moved to DeviceLab)
 
-The [local control core](CONTROL.md) implements the opt-in pipe protocol and consent lifecycle with in-memory fixtures. The optional [Tasks demonstration](CONTROL.md#optional-tasks-demonstration) verifies consent against two temporary built-in workspaces. Production attachment and worker admission remain future work.
-
-Start with inherited local process pipes and a versioned request/reply protocol. No network service or browser URL token. External managers negotiate capabilities. Session IDs are opaque and distinct from OS device IDs. Requests carry a unique request ID, protocol major, session, operation and bounded payload. Replies echo the request ID with a result or a typed error. Reject malformed input and repeated mutations. Return unsupported for undeclared capabilities.
-
-Offer list, describe, observe, input, pause, take over, release and stop only after the corresponding feature passes isolation tests. A trusted human controls grants, scope, expiry, takeover and global pause. Check permission again at dispatch, drop queued input on takeover and keep control with the person until explicit release. Never resume after a crash without consent. Log event type, session and outcome only. Exclude input text, contents, screenshots and credentials. Capability negotiation does not confer permission.
-
-The shared contract must pass two simulated clients and a paused session before external integration. Reserve CPU and memory per worker and reject starts that exceed the configured pool.
+The M3 automation contract and its prototype (`orbit/control.py`, the Tasks demonstration and `CONTROL.md`) were removed on 2026-12-14. Agent access (leases, roles, approvals, takeover, pause, MCP and audit) and worker admission are DeviceLab's, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The prototype remains in this repository's history at commit [`5f415b2`](https://github.com/MHughesDev/mac/tree/5f415b235ee597c93f0754824ba4b573acc54c27/orbit).
 
 CI adds LICENSE and any NOTICE to each distributed static bundle. Preserve these files when repackaging.
 

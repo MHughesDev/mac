@@ -1,7 +1,6 @@
 """Compatibility of a pinned public client with desktop and mobile on one origin."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from inspect import signature
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,19 +11,11 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
-from orbit import host
-
 ROOT = Path(__file__).resolve().parent
 FIXTURE = ROOT / 'tests/fixture/v1'
 
 
 class ClientV1(unittest.TestCase):
-    def test_host_contract(self):
-        self.assertTrue(issubclass(host.HostError, RuntimeError))
-        signature(host.developer_dir).bind()
-        signature(host.run).bind("example", "--version", timeout=5)
-        self.assertEqual(signature(host.run).parameters['timeout'].default, 30)
-
     def test_client_families(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

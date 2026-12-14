@@ -19,15 +19,13 @@ Milestones are ordered by evidence, with no promised dates. Read [current eviden
 
 - [Publish the shared client contract and backup format](https://github.com/MHughesDev/mac/issues/8) — Round-trip a desktop workspace and a mobile fixture without cross-writing. Reject unknown major versions without data loss.
 
-## [M3 · Local integration](https://github.com/MHughesDev/mac/milestone/3)
+## [M3 · Local integration](https://github.com/MHughesDev/mac/milestone/3) (moved to DeviceLab)
 
-**Exit demonstration.** Prove consent, isolation and human takeover with two independent sessions.
-
-- [Prototype an opt-in local control adapter](https://github.com/MHughesDev/mac/issues/9) — Prove pause, expiry, revocation and takeover reject queued input across two independent sessions.
+The agent control path now lives in DeviceLab, per [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md): leases, approvals, takeover, pause, admission and MCP. The prototype from [issue #9](https://github.com/MHughesDev/mac/issues/9) was removed from this repository on 2026-12-14.
 
 ## [M4 · Application research](https://github.com/MHughesDev/mac/milestone/4) (retired)
 
-Retired by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/tree/main/docs/adr). The binary-compatibility research behind [issue #10](https://github.com/MHughesDev/mac/issues/10) was [archived](COMPATIBILITY.md#archived-binary-compatibility-research) outside this repository. Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`).
+Retired by [DeviceLab ADR-0029](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0029-apple-guest-layers-and-repo-boundaries.md). The binary-compatibility research behind [issue #10](https://github.com/MHughesDev/mac/issues/10) was [archived](COMPATIBILITY.md#archived-binary-compatibility-research) outside this repository. Running real macOS software is done in DeviceLab macOS VMs (`apple_vz`).
 
 ## Beyond M3
 
