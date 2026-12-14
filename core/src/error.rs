@@ -7,7 +7,7 @@ use crate::state::{DeviceState, Event};
 /// Everything a core operation can fail with.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The backend does not implement this operation yet (every backend, until MAC-E2 and MAC-E7).
+    /// The backend does not implement this operation yet (the `vz` backend, until MAC-E7).
     #[error("the {backend} backend does not implement {operation} yet")]
     NotImplemented {
         backend: &'static str,
@@ -18,6 +18,16 @@ pub enum Error {
     BackendUnavailable {
         backend: &'static str,
         reason: &'static str,
+    },
+    /// A program the backend needs (for example `qemu-system-x86_64` or `qemu-img`) was not found; `hint` says
+    /// where it looked and how to point the emulator at it.
+    #[error("{tool} was not found: {hint}")]
+    MissingTool { tool: String, hint: String },
+    /// The backend tried and failed (QEMU exited, QMP answered with an error, a timeout); the message says what.
+    #[error("{backend}: {message}")]
+    Backend {
+        backend: &'static str,
+        message: String,
     },
     /// The device spec breaks a rule; the message says which.
     #[error("invalid device spec: {0}")]
@@ -52,6 +62,13 @@ impl Error {
         Error::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    pub(crate) fn backend(backend: &'static str, message: impl Into<String>) -> Self {
+        Error::Backend {
+            backend,
+            message: message.into(),
         }
     }
 

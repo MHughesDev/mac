@@ -1,7 +1,7 @@
 //! The emulator: the store and a backend, driving each device through its lifecycle. Both clients (the window and
 //! headless mode) call this and nothing below it.
 
-use crate::backend::{Backend, BackendKind};
+use crate::backend::{Backend, BackendKind, RuntimeInfo, SnapshotInfo};
 use crate::device::{Device, DeviceId};
 use crate::error::{Error, Result};
 use crate::spec::DeviceSpec;
@@ -86,21 +86,21 @@ impl Emulator {
     /// Resets a device to its clean state; a running device ends `running`, any other ends `stopped`. A failed
     /// reset quarantines the device, as in DeviceLab.
     pub fn reset(&self, id: &DeviceId) -> Result<Device> {
-        let before = self.store.get(id)?.state;
-        let done = if before == DeviceState::Running {
+        let running = self.store.get(id)?.state == DeviceState::Running;
+        let done = if running {
             Event::ResetRunning
         } else {
             Event::ResetStopped
         };
-        self.run(id, Event::Reset, done, |b, d, dir| b.reset(d, dir))
+        self.run(id, Event::Reset, done, |b, d, dir| b.reset(d, dir, running))
     }
 
-    /// Saves a named snapshot of a `running` or `stopped` device. A snapshot does not change the state.
-    pub fn snapshot(&self, id: &DeviceId, name: &str) -> Result<()> {
+    /// A `running` or `stopped` device and its directory: snapshots need a settled device.
+    fn settled(&self, id: &DeviceId, name: &str) -> Result<(Device, std::path::PathBuf)> {
         let device = self.store.get(id)?;
         if !matches!(device.state, DeviceState::Running | DeviceState::Stopped) {
             return Err(Error::InvalidSpec(format!(
-                "a snapshot needs a running or stopped device; this one is {}",
+                "snapshots need a running or stopped device; this one is {}",
                 device.state
             )));
         }
@@ -108,7 +108,41 @@ impl Emulator {
             return Err(Error::InvalidSpec("the snapshot name is empty".into()));
         }
         let dir = self.store.device_dir(id)?;
+        Ok((device, dir))
+    }
+
+    /// Saves a named snapshot of a `running` or `stopped` device (with its memory when running). A snapshot does
+    /// not change the state; the same name again replaces the old snapshot.
+    pub fn snapshot(&self, id: &DeviceId, name: &str) -> Result<()> {
+        let (device, dir) = self.settled(id, name)?;
         self.backend.snapshot(&device, &dir, name)
+    }
+
+    /// Returns a `running` or `stopped` device to a snapshot; it keeps its state.
+    pub fn restore_snapshot(&self, id: &DeviceId, name: &str) -> Result<()> {
+        let (device, dir) = self.settled(id, name)?;
+        self.backend.restore_snapshot(&device, &dir, name)
+    }
+
+    /// Removes a snapshot of a `running` or `stopped` device.
+    pub fn delete_snapshot(&self, id: &DeviceId, name: &str) -> Result<()> {
+        let (device, dir) = self.settled(id, name)?;
+        self.backend.delete_snapshot(&device, &dir, name)
+    }
+
+    /// The device's snapshots, oldest first.
+    pub fn snapshots(&self, id: &DeviceId) -> Result<Vec<SnapshotInfo>> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.snapshots(&device, &dir)
+    }
+
+    /// What a running device is running with (accelerator, applied resources, VNC endpoint), or `None` when its
+    /// VM is not up.
+    pub fn runtime(&self, id: &DeviceId) -> Result<Option<RuntimeInfo>> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.runtime(&device, &dir)
     }
 
     /// Deletes a device and its files.
@@ -204,11 +238,17 @@ mod tests {
         fn stop(&self, _: &Device, _: &Path) -> Result<()> {
             self.act("stop")
         }
-        fn reset(&self, _: &Device, _: &Path) -> Result<()> {
+        fn reset(&self, _: &Device, _: &Path, _: bool) -> Result<()> {
             self.act("reset")
         }
         fn snapshot(&self, _: &Device, _: &Path, _: &str) -> Result<()> {
             self.act("snapshot")
+        }
+        fn restore_snapshot(&self, _: &Device, _: &Path, _: &str) -> Result<()> {
+            self.act("restore_snapshot")
+        }
+        fn delete_snapshot(&self, _: &Device, _: &Path, _: &str) -> Result<()> {
+            self.act("delete_snapshot")
         }
         fn delete(&self, _: &Device, _: &Path) -> Result<()> {
             self.act("delete")
@@ -233,6 +273,10 @@ mod tests {
         assert_eq!(emu.list().unwrap(), vec![d.clone()]);
         assert_eq!(emu.start(&d.id).unwrap().state, DeviceState::Running);
         emu.snapshot(&d.id, "clean").unwrap();
+        emu.restore_snapshot(&d.id, "clean").unwrap();
+        emu.delete_snapshot(&d.id, "clean").unwrap();
+        assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Running);
+        assert_eq!(emu.runtime(&d.id).unwrap(), None);
         assert_eq!(emu.reset(&d.id).unwrap().state, DeviceState::Running);
         assert_eq!(emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
         assert_eq!(emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
@@ -268,25 +312,24 @@ mod tests {
     }
 
     #[test]
-    fn stub_backends_change_nothing() {
-        for kind in [BackendKind::Qemu, BackendKind::Vz] {
-            let tmp = tempfile::tempdir().unwrap();
-            let store = DeviceStore::open(tmp.path()).unwrap();
-            let emu = Emulator::new(store.clone(), kind.instantiate());
-            let err = emu.create(DeviceSpec::new("Mac", kind)).unwrap_err();
-            assert!(err.is_not_implemented(), "{err}");
-            assert!(emu.list().unwrap().is_empty());
+    fn the_vz_stub_changes_nothing() {
+        let kind = BackendKind::Vz;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::open(tmp.path()).unwrap();
+        let emu = Emulator::new(store.clone(), kind.instantiate());
+        let err = emu.create(DeviceSpec::new("Mac", kind)).unwrap_err();
+        assert!(err.is_not_implemented(), "{err}");
+        assert!(emu.list().unwrap().is_empty());
 
-            // A device left by some other build: the stubs leave its state alone.
-            let mut d = Device::new(DeviceSpec::new("Mac", kind), kind);
-            d.state = DeviceState::Stopped;
-            store.save(&d).unwrap();
-            assert!(emu.start(&d.id).unwrap_err().is_not_implemented());
-            assert!(emu.reset(&d.id).unwrap_err().is_not_implemented());
-            assert!(emu.snapshot(&d.id, "s").unwrap_err().is_not_implemented());
-            assert!(emu.delete(&d.id).unwrap_err().is_not_implemented());
-            assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Stopped);
-        }
+        // A device left by some other build: the stubs leave its state alone.
+        let mut d = Device::new(DeviceSpec::new("Mac", kind), kind);
+        d.state = DeviceState::Stopped;
+        store.save(&d).unwrap();
+        assert!(emu.start(&d.id).unwrap_err().is_not_implemented());
+        assert!(emu.reset(&d.id).unwrap_err().is_not_implemented());
+        assert!(emu.snapshot(&d.id, "s").unwrap_err().is_not_implemented());
+        assert!(emu.delete(&d.id).unwrap_err().is_not_implemented());
+        assert_eq!(emu.get(&d.id).unwrap().state, DeviceState::Stopped);
     }
 
     #[test]
@@ -313,5 +356,7 @@ mod tests {
         busy.state = DeviceState::Starting;
         emu.store().save(&busy).unwrap();
         assert!(emu.snapshot(&d.id, "s").is_err());
+        assert!(emu.restore_snapshot(&d.id, "s").is_err());
+        assert!(emu.delete_snapshot(&d.id, "s").is_err());
     }
 }

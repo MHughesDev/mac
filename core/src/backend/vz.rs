@@ -34,7 +34,7 @@ impl Backend for VzBackend {
     fn stop(&self, _device: &Device, _dir: &Path) -> Result<()> {
         not_implemented(self.kind(), "stop")
     }
-    fn reset(&self, _device: &Device, _dir: &Path) -> Result<()> {
+    fn reset(&self, _device: &Device, _dir: &Path, _running: bool) -> Result<()> {
         not_implemented(self.kind(), "reset")
     }
     fn snapshot(&self, _device: &Device, _dir: &Path, _name: &str) -> Result<()> {

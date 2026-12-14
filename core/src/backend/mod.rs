@@ -2,11 +2,11 @@
 //!
 //! Two are planned (ADR-0030):
 //!
-//! - [`qemu`]: x86_64 macOS under QEMU with OpenCore, on Windows (WHPX), Linux (KVM) and Intel Macs (HVF). MAC-E2.
+//! - [`qemu`]: x86_64 macOS under QEMU, on Windows (WHPX), Linux (KVM) and Intel Macs (HVF), falling back to TCG.
+//!   Built in MAC-E2; OpenCore and getting macOS are MAC-E3.
 //! - [`vz`]: ARM macOS on Apple's Virtualization framework, on Apple-silicon Macs, porting DeviceLab's parked
-//!   `apple_vz` helper. MAC-E7.
-//!
-//! Both are stubs in MAC-E1: every operation returns [`Error::NotImplemented`](crate::Error::NotImplemented).
+//!   `apple_vz` helper. MAC-E7; a stub until then: every operation returns
+//!   [`Error::NotImplemented`](crate::Error::NotImplemented).
 
 use std::fmt;
 use std::path::Path;
@@ -18,6 +18,55 @@ use crate::error::Result;
 
 pub mod qemu;
 pub mod vz;
+
+/// What a running device actually got, as the backend reports it (ADR-0030: DeviceLab decides the resources, the
+/// emulator applies them and reports what it got).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Applied {
+    pub cpus: u32,
+    pub memory_mib: u64,
+    pub disk_gib: u64,
+}
+
+/// The device's screen as a VNC (RFB) server: always on loopback, always with a password.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VncEndpoint {
+    pub host: String,
+    pub port: u16,
+    /// The VNC password for this run (a fresh random one each start). A secret: never log it.
+    pub password: String,
+}
+
+/// What a running device is running with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeInfo {
+    /// The accelerator in use: `kvm`, `whpx`, `hvf` or `tcg` on QEMU.
+    pub accelerator: String,
+    /// True when the device runs without hardware acceleration (QEMU's TCG): it works, but very slowly.
+    pub slow: bool,
+    /// Why this accelerator was chosen, in a sentence a person can read.
+    pub accelerator_reason: String,
+    /// The resources the VM actually got.
+    pub applied: Applied,
+    /// The screen.
+    pub vnc: Option<VncEndpoint>,
+    /// The VM's process id, when there is one.
+    pub pid: Option<u32>,
+    /// Anything the person should know about this run: values that were clamped, host settings the guest needs.
+    pub notes: Vec<String>,
+    /// Seconds since the Unix epoch.
+    pub started_at: u64,
+}
+
+/// One saved snapshot of a device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotInfo {
+    pub name: String,
+    /// Seconds since the Unix epoch.
+    pub created_at: u64,
+    /// Whether it holds the running VM's memory (taken while running) or only the disks (taken while stopped).
+    pub includes_memory: bool,
+}
 
 /// Which backend a device runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -95,10 +144,27 @@ pub trait Backend: Send + Sync {
     fn start(&self, device: &Device, dir: &Path) -> Result<()>;
     /// Shuts the VM down (gracefully first, then forcibly).
     fn stop(&self, device: &Device, dir: &Path) -> Result<()>;
-    /// Returns the device to its clean state; a running device keeps running.
-    fn reset(&self, device: &Device, dir: &Path) -> Result<()>;
+    /// Returns the device to its clean state. `running`: whether the VM is to be running afterwards (the device
+    /// was running before the reset); otherwise it ends shut down.
+    fn reset(&self, device: &Device, dir: &Path, running: bool) -> Result<()>;
     /// Saves a named snapshot of the device.
     fn snapshot(&self, device: &Device, dir: &Path, name: &str) -> Result<()>;
+    /// Returns the device to a saved snapshot. A running device keeps running, a stopped one stays stopped.
+    fn restore_snapshot(&self, _device: &Device, _dir: &Path, _name: &str) -> Result<()> {
+        not_implemented(self.kind(), "restore_snapshot")
+    }
+    /// Removes a saved snapshot.
+    fn delete_snapshot(&self, _device: &Device, _dir: &Path, _name: &str) -> Result<()> {
+        not_implemented(self.kind(), "delete_snapshot")
+    }
+    /// The device's saved snapshots, oldest first.
+    fn snapshots(&self, _device: &Device, _dir: &Path) -> Result<Vec<SnapshotInfo>> {
+        not_implemented(self.kind(), "snapshots")
+    }
+    /// What the device is running with, or `None` when it is not running.
+    fn runtime(&self, _device: &Device, _dir: &Path) -> Result<Option<RuntimeInfo>> {
+        Ok(None)
+    }
     /// Removes what [`create`](Self::create) made; the store removes `dir` itself afterwards.
     fn delete(&self, device: &Device, dir: &Path) -> Result<()>;
 }
@@ -128,29 +194,38 @@ mod tests {
     }
 
     #[test]
-    fn stubs_say_not_implemented() {
+    fn the_vz_stub_says_not_implemented() {
         let dir = Path::new("unused");
-        for kind in [BackendKind::Qemu, BackendKind::Vz] {
-            let backend = kind.instantiate();
-            assert_eq!(backend.kind(), kind);
-            let device = Device::new(DeviceSpec::new("stub", kind), kind);
-            let results = [
-                ("create", backend.create(&device, dir)),
-                ("start", backend.start(&device, dir)),
-                ("stop", backend.stop(&device, dir)),
-                ("reset", backend.reset(&device, dir)),
-                ("snapshot", backend.snapshot(&device, dir, "s1")),
-                ("delete", backend.delete(&device, dir)),
-            ];
-            for (op, result) in results {
-                let err = result.unwrap_err();
-                assert!(err.is_not_implemented(), "{kind} {op}: {err}");
-                assert_eq!(
-                    err.to_string(),
-                    format!("the {kind} backend does not implement {op} yet")
-                );
-            }
+        let kind = BackendKind::Vz;
+        let backend = kind.instantiate();
+        assert_eq!(backend.kind(), kind);
+        let device = Device::new(DeviceSpec::new("stub", kind), kind);
+        let results = [
+            ("create", backend.create(&device, dir)),
+            ("start", backend.start(&device, dir)),
+            ("stop", backend.stop(&device, dir)),
+            ("reset", backend.reset(&device, dir, false)),
+            ("snapshot", backend.snapshot(&device, dir, "s1")),
+            (
+                "restore_snapshot",
+                backend.restore_snapshot(&device, dir, "s1"),
+            ),
+            (
+                "delete_snapshot",
+                backend.delete_snapshot(&device, dir, "s1"),
+            ),
+            ("snapshots", backend.snapshots(&device, dir).map(|_| ())),
+            ("delete", backend.delete(&device, dir)),
+        ];
+        for (op, result) in results {
+            let err = result.unwrap_err();
+            assert!(err.is_not_implemented(), "{kind} {op}: {err}");
+            assert_eq!(
+                err.to_string(),
+                format!("the {kind} backend does not implement {op} yet")
+            );
         }
+        assert_eq!(backend.runtime(&device, dir).unwrap(), None);
     }
 
     #[test]

@@ -15,6 +15,14 @@ serde_json.workspace = true
 thiserror.workspace = true
 directories.workspace = true
 uuid.workspace = true
+des.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# The lifecycle against a fake QEMU. The test binary is also the fake: copied as `qemu-system-x86_64` and
+# `qemu-img`, it acts as whichever its file name says, so it needs its own main (no libtest harness).
+[[test]]
+name = "qemu_fake"
+path = "tests/qemu_fake/main.rs"
+harness = false
