@@ -305,7 +305,9 @@ jobs:
         run: |
           dmg="$PWD/dist/macOS-Emulator-$VERSION-${{ matrix.id }}.dmg"
           mnt="$RUNNER_TEMP/dmg"; mkdir -p "$mnt"
-          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt"
+          # The dmg carries the licence agreement (Apache-2.0); hdiutil asks for it on standard input.
+          printf 'Y\n' | hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" > "$RUNNER_TEMP/attach.log"
+          tail -3 "$RUNNER_TEMP/attach.log"
           ls "$mnt"
           mkdir -p "$HOME/Applications"
           rm -rf "$HOME/Applications/macOS Emulator.app"
