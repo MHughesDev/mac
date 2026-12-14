@@ -17,7 +17,6 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
     private var capture: WindowCapture!
     private var relay: GuestRelay!
     private var lastError: String?
-    private var haltingByRequest = false
     private var modifierFlags: NSEvent.ModifierFlags = []
     private var leftDown = false
     private var lastPoint = NSPoint.zero
@@ -84,7 +83,6 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
                 throw HelperFailure("the VM is already started", code: "busy")
             }
             self.lastError = nil
-            self.haltingByRequest = false
             self.leftDown = false
             self.modifierFlags = []
             let configuration = try makeConfiguration(
@@ -134,7 +132,6 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
                 done(nil)
                 return
             }
-            self.haltingByRequest = true
             guard machine.canStop else {
                 done(nil)
                 return
@@ -532,7 +529,6 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
                     return
                 }
                 if force {
-                    haltingByRequest = true
                     machine.stop { error in
                         if let error {
                             logLine("vz-helper: stop failed: \(error.localizedDescription)")
