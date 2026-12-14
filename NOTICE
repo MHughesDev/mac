@@ -1,0 +1,55 @@
+macOS Emulator
+Copyright the macOS Emulator contributors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This file records the third-party projects the macOS Emulator downloads, derives from or deliberately does not use.
+It is the licence record for MAC-E3 (OpenCore, the recovery download and the guest provisioning).
+
+No Apple software is in this repository: no macOS, no installer or recovery image, no OSK key. macOS is a trademark of
+Apple Inc.; there is no affiliation. Apple's macOS licence allows macOS to run only on Apple-branded hardware.
+
+----------------------------------------------------------------------------------------------------------------------
+Downloaded at run time (not in this repository), pinned by URL and SHA-256 in core/data/assets.json
+----------------------------------------------------------------------------------------------------------------------
+
+OpenCorePkg 1.0.8 (https://github.com/acidanthera/OpenCorePkg), BSD-3-Clause.
+  Copyright (c) 2016-2017, The HermitCrabs Lab; (c) 2016-2020, Download-Fritz; (c) 2017-2020, savvas;
+  (c) 2016-2020, vit9696; and other OpenCorePkg contributors.
+  The emulator downloads the release, writes OpenCore.efi, BOOTx64.efi and two drivers (OpenRuntime.efi,
+  OpenHfsPlus.efi) onto each device's OpenCore disk, and builds the device's config.plist from the release's own
+  Docs/Sample.plist (the edits are listed in core/src/macos/opencore.rs). The files are the user's copy, made on the
+  user's computer from the upstream release.
+
+Lilu 1.7.2 (https://github.com/acidanthera/Lilu), BSD-3-Clause. Copyright (c) 2016-2018, vit9696.
+RestrictEvents 1.1.6 (https://github.com/acidanthera/RestrictEvents), BSD-3-Clause. Copyright (c) 2020, vit9696.
+  Downloaded and copied onto the device's OpenCore disk, the same way. They can be left out with
+  MACOS_EMULATOR_OC_KEXTS=0.
+
+----------------------------------------------------------------------------------------------------------------------
+Referenced, with nothing copied except the facts named
+----------------------------------------------------------------------------------------------------------------------
+
+macrecovery.py, from OpenCorePkg (Utilities/macrecovery), BSD-3-Clause. Copyright (c) 2019, vit9696.
+  The recovery download (core/src/macos/recovery.rs) is written from Apple's published protocol, which macrecovery.py
+  documents. Facts it published are used and attributed here: the recovery server's request and answer format, the
+  chunklist layout and signature scheme, the board identifiers in RELEASES (from its boards.json), and Apple's RSA
+  public key for chunklist signatures (a public constant). No code was copied.
+
+----------------------------------------------------------------------------------------------------------------------
+Looked at and not used
+----------------------------------------------------------------------------------------------------------------------
+
+OSX-KVM (https://github.com/kholia/OSX-KVM). The repository has no licence file, which means all rights are
+  reserved. Nothing from it is used: no script, no QEMU argument list, no config.plist, no text. The QEMU machine in
+  core/src/backend/qemu/machine.rs is written from QEMU's documentation and the requirements of macOS stated there.
+
+Docker-OSX (https://github.com/sickcodes/Docker-OSX), GPL-3.0. Not used; nothing copied (its licence is not compatible
+  with this project's Apache-2.0 code).
+
+----------------------------------------------------------------------------------------------------------------------
+Rust dependencies added for MAC-E3 (each is under its own licence; all are permissive)
+----------------------------------------------------------------------------------------------------------------------
+
+ureq and rustls (HTTP and TLS; Apache-2.0 or MIT), sha2 and num-bigint (hashing and the chunklist signature check;
+MIT or Apache-2.0), zip (reading the pinned archives; MIT), plist (writing config.plist; MIT), fatfs (writing the
+FAT disks; MIT), keyring (the OS keychain; MIT or Apache-2.0), uds_windows (QMP on Windows; MIT). `cargo tree` and
+Cargo.lock list the complete set with their versions.

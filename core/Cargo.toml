@@ -16,6 +16,23 @@ thiserror.workspace = true
 directories.workspace = true
 uuid.workspace = true
 des.workspace = true
+sha2 = "0.10"
+# Blocking HTTP with rustls: the OpenCore pins, Apple's recovery servers.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The pinned OpenCore and kext archives are plain deflate zips.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# OpenCore's config.plist: the pinned release's Sample.plist, edited and written back.
+plist = "1"
+# The FAT volumes on the OpenCore and provisioning disks, written without mounting anything.
+fatfs = "0.3"
+# The OSK key lives in the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service).
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+num-bigint = "0.4"
+
+# QMP on Windows is an AF_UNIX socket (QEMU 7.1 and later), as on Linux and macOS.
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1"
 
 [dev-dependencies]
 tempfile.workspace = true

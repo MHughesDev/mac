@@ -215,18 +215,20 @@ fn whpx_probe(qemu_system: &Path) -> bool {
     true
 }
 
+/// What the person is told when `kvm.ignore_msrs` is off.
+pub const IGNORE_MSRS_NOTE: &str = "kvm.ignore_msrs is off, and macOS stops at boot without it. Turn it on with \
+    `echo 1 | sudo tee /sys/module/kvm/parameters/ignore_msrs` (until the next reboot), and keep it on with \
+    `options kvm ignore_msrs=1` in /etc/modprobe.d/kvm.conf";
+
 /// A note for the person when the host is set up in a way macOS dislikes: under KVM, macOS reads model-specific
-/// registers KVM does not emulate, and without `kvm.ignore_msrs=1` the guest stops at boot.
+/// registers KVM does not emulate, and without `kvm.ignore_msrs=1` the guest stops at boot (a kernel panic or a
+/// black screen right after the Apple logo).
 pub fn host_notes(accel: Accelerator) -> Vec<String> {
     let mut notes = Vec::new();
     if accel == Accelerator::Kvm {
         if let Ok(v) = std::fs::read_to_string("/sys/module/kvm/parameters/ignore_msrs") {
             if v.trim() == "N" {
-                notes.push(
-                    "kvm.ignore_msrs is off; macOS needs it on (echo 1 | sudo tee \
-                     /sys/module/kvm/parameters/ignore_msrs)"
-                        .into(),
-                );
+                notes.push(IGNORE_MSRS_NOTE.into());
             }
         }
     }

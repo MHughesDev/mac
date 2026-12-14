@@ -4,7 +4,6 @@
 //! so nothing holds the monitor between operations. Replies carry the request's `id`; events in between are skipped.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -13,63 +12,45 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 
-/// Where QMP listens.
+/// Where QMP listens: always a Unix-domain socket, on every host. On Windows that is an AF_UNIX socket, which
+/// QEMU supports from 7.1 (`-qmp unix:`) and Windows from 10 version 1803; there is deliberately no TCP fallback,
+/// because a loopback port is reachable by every user and every program on the machine, and QMP can run anything
+/// QEMU can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QmpEndpoint {
-    /// A Unix socket path (Linux and macOS).
+    /// The socket's path.
     Unix(PathBuf),
-    /// A port on 127.0.0.1 (Windows).
-    Tcp(u16),
 }
 
-enum Conn {
-    Tcp(TcpStream),
-    #[cfg(unix)]
-    Unix(std::os::unix::net::UnixStream),
-}
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Stream = uds_windows::UnixStream;
+
+struct Conn(Stream);
 
 impl Conn {
     fn set_read_timeout(&self, t: Duration) -> std::io::Result<()> {
-        match self {
-            Conn::Tcp(s) => s.set_read_timeout(Some(t)),
-            #[cfg(unix)]
-            Conn::Unix(s) => s.set_read_timeout(Some(t)),
-        }
+        self.0.set_read_timeout(Some(t))
     }
     fn try_clone(&self) -> std::io::Result<Conn> {
-        Ok(match self {
-            Conn::Tcp(s) => Conn::Tcp(s.try_clone()?),
-            #[cfg(unix)]
-            Conn::Unix(s) => Conn::Unix(s.try_clone()?),
-        })
+        Ok(Conn(self.0.try_clone()?))
     }
 }
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Conn::Tcp(s) => s.read(buf),
-            #[cfg(unix)]
-            Conn::Unix(s) => s.read(buf),
-        }
+        self.0.read(buf)
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Conn::Tcp(s) => s.write(buf),
-            #[cfg(unix)]
-            Conn::Unix(s) => s.write(buf),
-        }
+        self.0.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Conn::Tcp(s) => s.flush(),
-            #[cfg(unix)]
-            Conn::Unix(s) => s.flush(),
-        }
+        self.0.flush()
     }
 }
 
@@ -87,27 +68,12 @@ fn qmp_err(message: impl Into<String>) -> Error {
 impl Qmp {
     /// Connects, reads the greeting and enters command mode. `timeout` bounds the connect and each read.
     pub fn connect(endpoint: &QmpEndpoint, timeout: Duration) -> Result<Qmp> {
-        let conn = match endpoint {
-            QmpEndpoint::Tcp(port) => {
-                let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, *port));
-                Conn::Tcp(
-                    TcpStream::connect_timeout(&addr, timeout)
-                        .map_err(|e| qmp_err(format!("QMP at {addr}: {e}")))?,
-                )
-            }
-            #[cfg(unix)]
-            QmpEndpoint::Unix(path) => Conn::Unix(
-                std::os::unix::net::UnixStream::connect(path)
-                    .map_err(|e| qmp_err(format!("QMP at {}: {e}", path.display())))?,
-            ),
-            #[cfg(not(unix))]
-            QmpEndpoint::Unix(path) => {
-                return Err(qmp_err(format!(
-                    "QMP at {}: Unix sockets are not used on this platform",
-                    path.display()
-                )))
-            }
-        };
+        let QmpEndpoint::Unix(path) = endpoint;
+        // A connect to a socket nobody listens on fails at once, so `timeout` bounds the reads only.
+        let conn = Conn(
+            Stream::connect(path)
+                .map_err(|e| qmp_err(format!("QMP at {}: {e}", path.display())))?,
+        );
         conn.set_read_timeout(timeout)
             .map_err(|e| qmp_err(format!("QMP: {e}")))?;
         let writer = conn.try_clone().map_err(|e| qmp_err(format!("QMP: {e}")))?;

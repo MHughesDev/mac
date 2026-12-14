@@ -9,13 +9,15 @@
 //! that ties them together, and a small RFB (VNC) client for the device's screen ([`rfb`]).
 //!
 //! - The `qemu` backend (MAC-E2) runs the VM: machine definition, acceleration, disks, lifecycle, snapshots and
-//!   resource limits. OpenCore and getting macOS are MAC-E3.
+//!   resource limits. [`macos`] (MAC-E3) gets macOS onto it: OpenCore, the recovery download, the OSK key, the
+//!   install flow and the guest agent's provisioning.
 //! - The `vz` backend, Apple's Virtualization framework on Apple silicon, is a stub until MAC-E7.
 
 pub mod backend;
 pub mod device;
 pub mod emulator;
 pub mod error;
+pub mod macos;
 pub mod rfb;
 pub mod spec;
 pub mod state;
@@ -25,6 +27,7 @@ pub use backend::{Applied, Backend, BackendKind, RuntimeInfo, SnapshotInfo, VncE
 pub use device::{Device, DeviceId};
 pub use emulator::Emulator;
 pub use error::{Error, Result};
+pub use macos::setup::{GuestProbe, SetupSignals, SetupState};
 pub use spec::{DeviceModel, DeviceSpec, DisplaySpec, ImageRef};
 pub use state::{DeviceState, Event};
 pub use store::DeviceStore;

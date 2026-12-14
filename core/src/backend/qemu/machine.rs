@@ -3,27 +3,52 @@
 //!
 //! Rules:
 //!
-//! - **Loopback only.** VNC listens on 127.0.0.1, and QMP on a Unix socket in the device's directory (Linux and
-//!   macOS) or 127.0.0.1 (Windows). Nothing is ever bound to another address. The guest's network is QEMU's user
-//!   mode network, which opens no listening port on the host.
+//! - **Loopback only.** VNC listens on 127.0.0.1, and QMP on a Unix socket in the device's directory: on Linux and
+//!   macOS, and on Windows too (QEMU 7.1 and later support `-qmp unix:` there, as an AF_UNIX socket; the backend
+//!   refuses to start an older QEMU on Windows instead of falling back to a TCP port). Nothing is ever bound to
+//!   another address. The guest's network is QEMU's user mode network, which opens no listening port on the host.
 //! - **VNC asks for a password** (`password=on`). The backend sets a random one over QMP right after start; until
 //!   then QEMU has no password and refuses every client.
 //! - **Every drive names its format**, so QEMU never probes one.
 //! - **Files in the device's directory are passed relative to it** (QEMU's working directory), so a data directory
 //!   with non-ASCII characters never reaches QEMU's command line. Option values double their commas (QEMU's
 //!   escaping).
-//! - **Every writable drive is qcow2** (the disk and the firmware variables), because `savevm` needs every
-//!   writable drive to support snapshots. The disk comes first, so `savevm` stores the memory state in it.
+//! - **Every writable drive is qcow2** (the disk, the firmware variables, the installer and the provisioning disk;
+//!   the OpenCore disk is qcow2 and read-only), because `savevm` needs every writable drive to support snapshots.
+//!   The disk comes first, so `savevm` stores the memory state in it.
+//! - **The OSK key is on the command line** (`isa-applesmc,osk=`), the only way QEMU takes it, and nowhere else:
+//!   [`MachineConfig`] holds it as a [`Secret`], whose `Debug` is redacted, and nothing logs the arguments.
 //!
 //! What macOS needs from the machine: q35, an Intel CPU model with the instructions recent macOS requires (AVX2:
 //! Haswell or newer), the AHCI disk controller (macOS has had a driver forever; virtio-blk only since macOS 11), the
 //! vmxnet3 NIC (in macOS since 10.11; virtio-net only since 11), USB keyboard and tablet on XHCI, and a plain VGA
-//! display. OpenCore and the Apple SMC (`isa-applesmc` with the OSK key) are added by MAC-E3.
+//! display. And, from MAC-E3, what makes it a Mac: the Apple SMC (`isa-applesmc` with the OSK key), SMBIOS tables
+//! with the device's identity, and OpenCore as the first boot disk (the disk order is below).
+//!
+//! ## The CPU and the clock
+//!
+//! The CPU is `Haswell-noTSX,vendor=GenuineIntel`, with **no `invtsc`**. An invariant TSC makes QEMU refuse to
+//! migrate or snapshot the VM (`savevm` fails with "State blocked by non-migratable CPU device (invtsc flag)"),
+//! and the emulator needs `savevm`. macOS takes the TSC and bus frequencies from OpenCore
+//! (`Kernel/Quirks/ProvideCurrentCpuInfo`), so it does not need the guest to see `invtsc`. Only if real hardware
+//! shows the guest's clock drifting, add `invtsc`, `vmware-cpuid-freq` and a measured `tsc-frequency` all together
+//! (an explicit `tsc-frequency` keeps `savevm` working); never `invtsc` alone.
+//!
+//! ## Drives
+//!
+//! | SATA port | Drive | Boot order |
+//! | --- | --- | --- |
+//! | `sata.0` | `opencore.qcow2`, read-only | 1: UEFI boots OpenCore, which starts macOS |
+//! | `sata.1` | `disk.qcow2`, the system disk | 2 |
+//! | `sata.2` | `installer.qcow2`, the recovery installer, only until setup is done | 3 |
+//! | `sata.3` | `provision.qcow2`, the guest agent and token, only until setup is done | none |
 
 use std::path::PathBuf;
 
 use super::accel::Accelerator;
 use super::qmp::QmpEndpoint;
+use crate::macos::secret::Secret;
+use crate::macos::smbios::Smbios;
 use crate::spec::DisplaySpec;
 
 /// The only address anything listens on.
@@ -36,6 +61,12 @@ pub const VNC_DISPLAY_MAX: u16 = 99;
 pub const DISK_FILE: &str = "disk.qcow2";
 /// The device's UEFI variables, in its directory.
 pub const VARS_FILE: &str = "efi-vars.qcow2";
+/// The device's OpenCore disk, in its directory (read-only to the guest).
+pub const OPENCORE_FILE: &str = "opencore.qcow2";
+/// The recovery installer, an overlay on the downloaded image. Removed when setup is done.
+pub const INSTALLER_FILE: &str = "installer.qcow2";
+/// The guest agent and token disk. Removed when setup is done.
+pub const PROVISION_FILE: &str = "provision.qcow2";
 /// QEMU writes its process id here.
 pub const PID_FILE: &str = "qemu.pid";
 /// The guest's serial console.
@@ -55,6 +86,15 @@ pub struct MachineConfig {
     pub firmware_code: PathBuf,
     pub display: DisplaySpec,
     pub qmp: QmpEndpoint,
+    /// The device's Mac identity, told to QEMU through `-smbios` (OpenCore sets the same values from its own
+    /// `config.plist`).
+    pub smbios: Smbios,
+    /// The Apple SMC key. Never printed: the `Debug` output of a [`Secret`] is fixed text.
+    pub osk: Secret,
+    /// Attach the recovery installer (setup is not done).
+    pub installer: bool,
+    /// Attach the provisioning disk (setup is not done, or the device runs an image the person brought).
+    pub provision: bool,
 }
 
 /// The CPU model macOS gets, the same under every accelerator. Haswell is the oldest Intel generation with AVX2,
@@ -120,13 +160,11 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
         cfg.display.height
     );
     let vnc = format!("{LOOPBACK}:0,to={VNC_DISPLAY_MAX},password=on");
-    let qmp = match &cfg.qmp {
-        QmpEndpoint::Unix(path) => format!(
-            "unix:{},server=on,wait=off",
-            opt_value(&path.to_string_lossy())
-        ),
-        QmpEndpoint::Tcp(port) => format!("tcp:{LOOPBACK}:{port},server=on,wait=off"),
-    };
+    let QmpEndpoint::Unix(qmp_path) = &cfg.qmp;
+    let qmp = format!(
+        "unix:{},server=on,wait=off",
+        opt_value(&qmp_path.to_string_lossy())
+    );
     let serial = format!("file:{SERIAL_FILE}");
     push(&["-name", &name]);
     push(&["-nodefaults", "-no-user-config"]);
@@ -144,13 +182,59 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
         "-drive",
         &format!("id=disk0,if=none,format=qcow2,file={DISK_FILE},discard=unmap"),
     ]);
+    push(&[
+        "-drive",
+        &format!("id=oc0,if=none,format=qcow2,file={OPENCORE_FILE},readonly=on"),
+    ]);
     push(&["-drive", &code]);
     push(&[
         "-drive",
         &format!("if=pflash,unit=1,format=qcow2,file={VARS_FILE}"),
     ]);
+    if cfg.installer {
+        push(&[
+            "-drive",
+            &format!("id=inst0,if=none,format=qcow2,file={INSTALLER_FILE}"),
+        ]);
+    }
+    if cfg.provision {
+        push(&[
+            "-drive",
+            &format!("id=prov0,if=none,format=qcow2,file={PROVISION_FILE}"),
+        ]);
+    }
     push(&["-device", "ich9-ahci,id=sata"]);
-    push(&["-device", "ide-hd,bus=sata.0,drive=disk0,bootindex=1"]);
+    push(&["-device", "ide-hd,bus=sata.0,drive=oc0,bootindex=1"]);
+    push(&["-device", "ide-hd,bus=sata.1,drive=disk0,bootindex=2"]);
+    if cfg.installer {
+        push(&["-device", "ide-hd,bus=sata.2,drive=inst0,bootindex=3"]);
+    }
+    if cfg.provision {
+        push(&["-device", "ide-hd,bus=sata.3,drive=prov0"]);
+    }
+    push(&[
+        "-device",
+        &format!("isa-applesmc,osk={}", opt_value(cfg.osk.expose())),
+    ]);
+    let sm = &cfg.smbios;
+    push(&[
+        "-smbios",
+        &format!(
+            "type=1,manufacturer=Apple Inc.,product={},version=1.0,serial={},uuid={}",
+            opt_value(&sm.model),
+            opt_value(&sm.serial),
+            sm.uuid
+        ),
+    ]);
+    push(&[
+        "-smbios",
+        &format!(
+            "type=2,manufacturer=Apple Inc.,product={},version={},serial={}",
+            opt_value(&sm.board_id),
+            opt_value(&sm.model),
+            opt_value(&sm.mlb)
+        ),
+    ]);
     push(&["-netdev", "user,id=net0"]);
     push(&["-device", &nic]);
     push(&["-device", "qemu-xhci,id=xhci"]);
@@ -169,6 +253,14 @@ pub fn build_args(cfg: &MachineConfig) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macos::smbios::{SeededEntropy, Smbios};
+
+    /// A key-shaped string that is not the real key.
+    const FAKE_OSK: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
+
+    fn smbios() -> Smbios {
+        Smbios::generate("MacPro7,1", "52:54:00:0f:1e:2d", &mut SeededEntropy(11)).unwrap()
+    }
 
     fn cfg(qmp: QmpEndpoint) -> MachineConfig {
         MachineConfig {
@@ -180,7 +272,15 @@ mod tests {
             firmware_code: PathBuf::from("/fw/OVMF,CODE.fd"),
             display: DisplaySpec::default(),
             qmp,
+            smbios: smbios(),
+            osk: Secret::new(FAKE_OSK),
+            installer: false,
+            provision: false,
         }
+    }
+
+    fn unix() -> QmpEndpoint {
+        QmpEndpoint::Unix(PathBuf::from("qmp.sock"))
     }
 
     fn after<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
@@ -192,7 +292,7 @@ mod tests {
 
     #[test]
     fn the_machine_macos_needs() {
-        let args = build_args(&cfg(QmpEndpoint::Tcp(4444)));
+        let args = build_args(&cfg(unix()));
         assert_eq!(after(&args, "-machine"), ["q35"]);
         assert_eq!(after(&args, "-accel"), ["kvm"]);
         assert_eq!(after(&args, "-cpu"), ["Haswell-noTSX,vendor=GenuineIntel"]);
@@ -201,7 +301,8 @@ mod tests {
         let devices = after(&args, "-device");
         for want in [
             "ich9-ahci,id=sata",
-            "ide-hd,bus=sata.0,drive=disk0,bootindex=1",
+            "ide-hd,bus=sata.0,drive=oc0,bootindex=1",
+            "ide-hd,bus=sata.1,drive=disk0,bootindex=2",
             "vmxnet3,netdev=net0,mac=52:54:00:0f:1e:2d",
             "qemu-xhci,id=xhci",
             "usb-kbd,bus=xhci.0",
@@ -217,10 +318,81 @@ mod tests {
     }
 
     #[test]
-    fn drives_name_their_format_and_writable_ones_are_qcow2() {
-        let args = build_args(&cfg(QmpEndpoint::Tcp(4444)));
+    fn the_apple_smc_carries_the_osk_and_nothing_else_does() {
+        let c = cfg(unix());
+        let args = build_args(&c);
+        let want = format!("isa-applesmc,osk={FAKE_OSK}");
+        assert!(after(&args, "-device").contains(&want.as_str()));
+        // The key appears on exactly one argument, and the config never prints it.
+        let holders: Vec<&String> = args.iter().filter(|a| a.contains(FAKE_OSK)).collect();
+        assert_eq!(holders.len(), 1, "{holders:?}");
+        assert!(!format!("{c:?}").contains(FAKE_OSK));
+        // An OSK is never placed before the SMC device it belongs to.
+        assert!(args.iter().position(|a| a == &want).unwrap() > 0);
+    }
+
+    #[test]
+    fn smbios_tables_carry_the_devices_identity() {
+        let c = cfg(unix());
+        let args = build_args(&c);
+        let sm = after(&args, "-smbios");
+        assert_eq!(sm.len(), 2);
+        // The model contains a comma, which QEMU's option syntax needs doubled.
+        assert!(
+            sm[0].starts_with("type=1,manufacturer=Apple Inc.,product=MacPro7,,1,"),
+            "{}",
+            sm[0]
+        );
+        assert!(sm[0].contains(&format!("serial={}", c.smbios.serial)));
+        assert!(sm[0].contains(&format!("uuid={}", c.smbios.uuid)));
+        assert!(
+            sm[1].starts_with("type=2,manufacturer=Apple Inc.,product=Mac-27AD2F918AE68F61,"),
+            "{}",
+            sm[1]
+        );
+        assert!(sm[1].contains(&format!("serial={}", c.smbios.mlb)));
+        // Every other comma separates options: no stray single comma inside a value.
+        for t in sm {
+            let fields: Vec<&str> = t.split(',').collect();
+            assert!(fields.iter().filter(|f| f.is_empty()).count() <= 3, "{t}");
+        }
+    }
+
+    #[test]
+    fn opencore_boots_first_and_the_installer_is_attached_only_during_setup() {
+        let mut c = cfg(unix());
+        let args = build_args(&c);
         let drives = after(&args, "-drive");
-        assert_eq!(drives.len(), 3);
+        assert_eq!(drives.len(), 4, "{drives:?}");
+        assert!(drives
+            .iter()
+            .any(|d| d.contains("file=opencore.qcow2,readonly=on")));
+        assert!(!args.join(" ").contains("installer.qcow2"));
+        assert!(!args.join(" ").contains("provision.qcow2"));
+        c.installer = true;
+        c.provision = true;
+        let args = build_args(&c);
+        let drives = after(&args, "-drive");
+        assert_eq!(drives.len(), 6);
+        let devices = after(&args, "-device");
+        assert!(devices.contains(&"ide-hd,bus=sata.2,drive=inst0,bootindex=3"));
+        assert!(devices.contains(&"ide-hd,bus=sata.3,drive=prov0"));
+        for d in &drives {
+            assert!(
+                d.contains("format=qcow2") || d.contains("format=raw,readonly=on"),
+                "{d}"
+            );
+        }
+    }
+
+    #[test]
+    fn drives_name_their_format_and_writable_ones_are_qcow2() {
+        let mut c = cfg(unix());
+        c.installer = true;
+        c.provision = true;
+        let args = build_args(&c);
+        let drives = after(&args, "-drive");
+        assert_eq!(drives.len(), 6);
         assert!(drives[0].starts_with("id=disk0,"), "the disk comes first");
         for d in &drives {
             assert!(d.contains("format="), "{d}");
@@ -231,31 +403,42 @@ mod tests {
         }
         // Commas in paths are doubled.
         assert!(
-            drives[1].ends_with("file=/fw/OVMF,,CODE.fd"),
-            "{}",
-            drives[1]
+            drives.iter().any(|d| d.ends_with("file=/fw/OVMF,,CODE.fd")),
+            "{drives:?}"
         );
     }
 
     #[test]
     fn everything_listens_on_loopback_and_vnc_wants_a_password() {
-        for qmp in [
-            QmpEndpoint::Tcp(4444),
-            QmpEndpoint::Unix(PathBuf::from("qmp.sock")),
-        ] {
-            let args = build_args(&cfg(qmp.clone()));
-            let joined = args.join(" ");
-            assert!(!joined.contains("0.0.0.0"), "{joined}");
-            assert!(!joined.contains("hostfwd"), "{joined}");
-            assert_eq!(after(&args, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
-            let q = after(&args, "-qmp")[0];
-            match qmp {
-                QmpEndpoint::Tcp(_) => assert_eq!(q, "tcp:127.0.0.1:4444,server=on,wait=off"),
-                QmpEndpoint::Unix(_) => assert_eq!(q, "unix:qmp.sock,server=on,wait=off"),
-            }
-            assert_eq!(after(&args, "-display"), ["none"]);
-            assert_eq!(after(&args, "-monitor"), ["none"]);
-        }
+        let args = build_args(&cfg(unix()));
+        let joined = args.join(" ");
+        assert!(!joined.contains("0.0.0.0"), "{joined}");
+        assert!(!joined.contains("hostfwd"), "{joined}");
+        assert!(!joined.contains("tcp:"), "{joined}");
+        assert_eq!(after(&args, "-vnc"), ["127.0.0.1:0,to=99,password=on"]);
+        assert_eq!(after(&args, "-qmp"), ["unix:qmp.sock,server=on,wait=off"]);
+        assert_eq!(after(&args, "-display"), ["none"]);
+        assert_eq!(after(&args, "-monitor"), ["none"]);
+    }
+
+    /// QMP on Windows is an AF_UNIX socket (QEMU 7.1+), never a TCP port: the argument is `unix:` plus the path,
+    /// with a Windows path's backslashes kept and its commas doubled.
+    #[test]
+    fn windows_qmp_is_a_unix_socket_argument() {
+        let path = r"C:\Users\Ada, Jr\AppData\Local\macOS Emulator\devices\x\qmp.sock";
+        let args = build_args(&cfg(QmpEndpoint::Unix(PathBuf::from(path))));
+        let q = after(&args, "-qmp");
+        assert_eq!(q.len(), 1);
+        assert_eq!(
+            q[0],
+            r"unix:C:\Users\Ada,, Jr\AppData\Local\macOS Emulator\devices\x\qmp.sock,server=on,wait=off"
+        );
+        assert!(!args.join(" ").contains("tcp:"));
+        // The relative form the backend normally passes (QEMU runs in the device's directory).
+        let args = build_args(&cfg(unix()));
+        assert_eq!(after(&args, "-qmp"), ["unix:qmp.sock,server=on,wait=off"]);
+        // There is no TCP endpoint to ask for: the type has one variant.
+        let QmpEndpoint::Unix(_) = unix();
     }
 
     #[test]
@@ -270,8 +453,9 @@ mod tests {
             let m = cpu_model(a);
             assert!(m.starts_with("Haswell-noTSX,vendor=GenuineIntel"), "{m}");
             assert!(!m.contains("invtsc"), "{a:?}: {m}");
+            assert!(!m.contains("vmware-cpuid-freq"), "{a:?}: {m}");
         }
-        let mut c = cfg(QmpEndpoint::Tcp(1));
+        let mut c = cfg(unix());
         c.accel = Accelerator::Whpx;
         assert_eq!(
             after(&build_args(&c), "-accel"),

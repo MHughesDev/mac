@@ -3,18 +3,21 @@
 //! Two are planned (ADR-0030):
 //!
 //! - [`qemu`]: x86_64 macOS under QEMU, on Windows (WHPX), Linux (KVM) and Intel Macs (HVF), falling back to TCG.
-//!   Built in MAC-E2; OpenCore and getting macOS are MAC-E3.
+//!   Built in MAC-E2; OpenCore, getting macOS and the first-time setup are MAC-E3 ([`crate::macos`]).
 //! - [`vz`]: ARM macOS on Apple's Virtualization framework, on Apple-silicon Macs, porting DeviceLab's parked
 //!   `apple_vz` helper. MAC-E7; a stub until then: every operation returns
 //!   [`Error::NotImplemented`](crate::Error::NotImplemented).
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::device::Device;
 use crate::error::Result;
+use crate::macos::osk::OskStore;
+use crate::macos::setup::SetupSignals;
 
 pub mod qemu;
 pub mod vz;
@@ -160,6 +163,29 @@ pub trait Backend: Send + Sync {
     /// The device's saved snapshots, oldest first.
     fn snapshots(&self, _device: &Device, _dir: &Path) -> Result<Vec<SnapshotInfo>> {
         not_implemented(self.kind(), "snapshots")
+    }
+    /// Checks what [`start`](Self::start) needs before the device's state changes, so a missing prerequisite (the OSK
+    /// key not entered yet, a QEMU too old for this host) leaves the device `stopped` instead of in `error`.
+    fn preflight_start(&self, _device: &Device, _dir: &Path) -> Result<()> {
+        Ok(())
+    }
+    /// Where this backend keeps the OSK key, when it needs one (QEMU does; the Virtualization framework does not).
+    fn osk_store(&self) -> Option<Arc<dyn OskStore>> {
+        None
+    }
+    /// What the host can see of the device's install (see [`crate::macos::setup`]).
+    fn setup_signals(&self, _device: &Device, _dir: &Path) -> Result<SetupSignals> {
+        Ok(SetupSignals::default())
+    }
+    /// Downloads and verifies macOS `version`'s recovery image into `cache_dir`, so a later `create` finds it. This is
+    /// what "Download macOS" does; `create` does it by itself when the image is missing.
+    fn download_recovery(&self, _version: &str, _cache_dir: &Path) -> Result<()> {
+        not_implemented(self.kind(), "download_recovery")
+    }
+    /// Ends setup for a **stopped** device: removes the installer and the provisioning disk (which holds the
+    /// token) and takes the `clean` snapshot that [`reset`](Self::reset) returns to.
+    fn finish_setup(&self, _device: &Device, _dir: &Path) -> Result<()> {
+        Ok(())
     }
     /// What the device is running with, or `None` when it is not running.
     fn runtime(&self, _device: &Device, _dir: &Path) -> Result<Option<RuntimeInfo>> {

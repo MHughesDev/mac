@@ -38,6 +38,21 @@ pub enum Error {
     /// No device with this id in the store.
     #[error("no device with id {0}")]
     NotFound(String),
+    /// The OSK key (the Apple SMC key a macOS guest asks for) is not in the OS keychain yet. The person is asked for
+    /// it once, at first setup; see [`macos::osk`](crate::macos::osk).
+    #[error(
+        "the OSK key has not been entered yet: it is asked for once at first setup and kept in the system keychain"
+    )]
+    OskRequired,
+    /// The OSK key is not in the expected format (the message says what is wrong, never the key itself).
+    #[error("invalid OSK key: {0}")]
+    InvalidOsk(String),
+    /// Downloading something failed (a pinned asset, Apple's recovery image); `what` names it.
+    #[error("downloading {what}: {message}")]
+    Download { what: String, message: String },
+    /// Building the OpenCore disk, the installer disk or the provisioning disk failed.
+    #[error("provisioning: {0}")]
+    Provision(String),
     /// The system reports no per-user data directory (and no override was given).
     #[error("this system has no per-user data directory; set MACOS_EMULATOR_DATA_DIR")]
     NoDataDir,
@@ -62,6 +77,13 @@ impl Error {
         Error::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    pub(crate) fn download(what: impl Into<String>, message: impl Into<String>) -> Self {
+        Error::Download {
+            what: what.into(),
+            message: message.into(),
         }
     }
 

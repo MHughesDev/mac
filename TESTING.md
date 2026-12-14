@@ -23,7 +23,10 @@ What the tests cover:
 - **The `Emulator` facade** runs the whole lifecycle against a fake backend, handles failures (start goes to `error`, a failed reset to `quarantined`) and keeps nothing after a failed create. The `vz` stub changes nothing.
 - **The `vz` stub** answers `not implemented`, and exactly one backend is available on each host.
 - **The QEMU backend, unit by unit:** the machine definition (q35, CPU model per accelerator, AHCI, vmxnet3, USB tablet and keyboard, VGA memory for the display, every drive naming its format, loopback-only listeners, VNC with a password), accelerator choice and the TCG fallback with its reason, finding the QEMU programs and the firmware, snapshot names, and the VNC client (DES known answer).
-- **The QEMU backend against a fake QEMU** (`core/tests/qemu_fake/`): the test binary copies itself in as `qemu-system-x86_64` and `qemu-img` and acts as a scripted QMP server, a small VNC server and a qcow2 tool. Through the `Emulator` facade it covers create, start (runtime info, the password set before the VNC port is read, the VNC login), snapshots running and stopped, stop by power button, then `quit`, then kill, a QEMU that fails at start or never opens QMP, QMP over TCP, reset to the `clean` snapshot or to a blank disk, CPUs clamped to the host, a QEMU left by an earlier run, the disk growing but never shrinking, a disk image as a backing file, and QEMU missing. Run it alone with `cargo test -p macos-emulator-core --test qemu_fake`.
+- **The QEMU backend against a fake QEMU** (`core/tests/qemu_fake/`): the test binary copies itself in as `qemu-system-x86_64` and `qemu-img` and acts as a scripted QMP server, a small VNC server and a qcow2 tool. Through the `Emulator` facade it covers create, start (runtime info, the password set before the VNC port is read, the VNC login), snapshots running and stopped, stop by power button, then `quit`, then kill, a QEMU that fails at start or never opens QMP, QMP over a Unix socket, reset to the `clean` snapshot or to a blank disk, CPUs clamped to the host, a QEMU left by an earlier run, the disk growing but never shrinking, a disk image as a backing file, and QEMU missing. Run it alone with `cargo test -p macos-emulator-core --test qemu_fake`.
+- **The setup phase (MAC-E3)**, unit by unit: SMBIOS identity (synthetic, format-valid serials dated before the model's launch, stable per device), the OSK format check and the redacted `Secret`, the OSK store behind a trait with an in-memory mock (the keychain itself is never touched), the board id per macOS version up to 26, the chunklist parser and its RSA signature check, the config.plist edits on OpenCore's own sample, the GPT and FAT32 disk writer, the config drive and the Windows QMP argument building (`plan_qmp_endpoint`, QEMU 7.1 check).
+- **Downloads against fakes** (`core/tests/downloads.rs`, helpers in `core/tests/common/`): a fake GitHub (OpenCore and kext zips) and a fake Apple recovery host serve the pinned files; the tests cover sha256 mismatch, resume after an interruption, the Apple session and token exchange, chunklist and signature rejection, and the progress events. The RSA key in the fixtures is a throwaway test key.
+- **Setup against the fake QEMU** (`core/tests/qemu_fake/`): required, in_progress and done, with the `clean` snapshot taken at the end; the person completing setup without the agent; reset before setup is done; the OSK required before start; the identity and drives in QEMU's argument list; a failed download keeping no device. Every key in tests is a synthetic 64-character fake; the repository holds no real OSK key and no macOS.
 - **`macos-emulator`** is run as a built binary: `--version`, and `--headless` printing the version and exiting with status 3 because `devicelab-emu/1` is not implemented yet.
 
 The `rust` job runs these on ubuntu-latest.
@@ -37,7 +40,17 @@ sudo apt-get install qemu-system-x86 qemu-utils ovmf
 MACOS_EMULATOR_REAL_QEMU=1 cargo test -p macos-emulator-core --test real_qemu -- --nocapture
 ```
 
-The `qemu` job runs it on ubuntu-24.04, with KVM when the runner exposes `/dev/kvm` and TCG otherwise; the log names the accelerator. Booting macOS itself needs OpenCore (MAC-E3) and real hardware checks: KVM on Linux, WHPX on Windows, HVF on an Intel Mac. The `rust-check` job runs `cargo check --workspace --all-targets --locked` on windows-latest and macos-latest, so the window builds on all three platforms.
+The `qemu` job runs it on ubuntu-24.04, with KVM when the runner exposes `/dev/kvm` and TCG otherwise; the log names the accelerator. Booting macOS itself needs OpenCore (MAC-E3) and real hardware checks: KVM on Linux, WHPX on Windows, HVF on an Intel Mac. The `rust-check` job runs `cargo check --workspace --all-targets --locked` (and the core's unit tests) on windows-latest and macos-latest, so the window builds on all three platforms.
+
+## The pinned OpenCore assets, for real
+
+`core/tests/real_assets.rs` downloads the pinned OpenCore, Lilu and RestrictEvents releases from GitHub, checks their sha256, builds config.plist and runs the release's own `ocvalidate` on it. Skipped unless `MACOS_EMULATOR_REAL_ASSETS=1`; the `qemu` job runs it.
+
+```sh
+MACOS_EMULATOR_REAL_ASSETS=1 cargo test -p macos-emulator-core --test real_assets -- --nocapture
+```
+
+Not covered anywhere in CI: Apple's recovery servers, a real macOS install, and the guest agent's install. See `docs/macos-setup.md`, "Not verified here".
 
 ## Frontend
 

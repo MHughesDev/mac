@@ -131,17 +131,23 @@ impl Default for DisplaySpec {
 }
 
 /// The Mac model identifier the guest sees (SMBIOS on QEMU and OpenCore, the platform on the Virtualization
-/// framework), for example `iMacPro1,1`.
+/// framework), for example `MacPro7,1`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DeviceModel(pub String);
 
 impl DeviceModel {
-    /// The model a new device gets on `backend`. Placeholder values: MAC-E2 and MAC-E7 settle the supported list.
+    /// The model a new device gets on `backend`.
+    ///
+    /// `MacPro7,1` (the 2019 Mac Pro) on QEMU, not the earlier placeholder `iMacPro1,1`: macOS 26 does not support
+    /// the iMac Pro, and the guest checks its model. The 2019 Mac Pro is on Apple's macOS 26 list, is the board
+    /// OpenCorePkg's own tooling treats as the "recent Mac" (so Apple's recovery server answers it with macOS 26),
+    /// and is a workstation without a built-in display or battery, which suits a VM. `iMac20,1` is also offered
+    /// ([`smbios::MODELS`](crate::macos::smbios::MODELS)).
     pub fn default_for(backend: BackendKind) -> Self {
         DeviceModel(
             match backend {
-                BackendKind::Qemu => "iMacPro1,1",
+                BackendKind::Qemu => "MacPro7,1",
                 BackendKind::Vz => "VirtualMac2,1",
             }
             .to_string(),
@@ -226,7 +232,7 @@ mod tests {
             json,
             serde_json::json!({
                 "name": "Work Mac",
-                "model": "iMacPro1,1",
+                "model": "MacPro7,1",
                 "image": {"kind": "recovery", "version": "26"},
                 "cpus": 4,
                 "memory_mib": 8192,

@@ -5,20 +5,30 @@
 //! one of those names, it acts as that program (`fake_system`, `fake_img`). The tests run one at a time, since they
 //! steer the fake through environment variables its processes inherit.
 
+#[path = "../common/mod.rs"]
+mod common;
 mod fake_img;
 mod fake_system;
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use macos_emulator_core::backend::qemu::config::{exe_name, Firmware, QemuConfig, QmpTransport};
+use macos_emulator_core::backend::qemu::config::{exe_name, Firmware, QemuConfig};
 use macos_emulator_core::backend::qemu::{QemuBackend, CLEAN_SNAPSHOT};
+use macos_emulator_core::macos::diskimage::read_fat_image;
+use macos_emulator_core::macos::osk::MemoryOskStore;
+use macos_emulator_core::macos::secret::Secret;
+use macos_emulator_core::macos::setup::SetupState;
+use macos_emulator_core::macos::smbios::Smbios;
+use macos_emulator_core::macos::ProvisionConfig;
 use macos_emulator_core::rfb::RfbClient;
+use macos_emulator_core::GuestProbe;
 use macos_emulator_core::{
     BackendKind, Device, DeviceSpec, DeviceState, DeviceStore, Emulator, Error, ImageRef,
 };
 
+use common::fixtures::{FakeApple, FakeGithub};
 use fake_img::FakeImage;
 
 fn main() {
@@ -51,7 +61,38 @@ fn main() {
             "qmp_that_never_opens_times_out",
             qmp_that_never_opens_times_out,
         ),
-        ("tcp_qmp_works_too", tcp_qmp_works_too),
+        (
+            "create_builds_the_files_that_make_the_disks_a_mac",
+            create_builds_the_files_that_make_the_disks_a_mac,
+        ),
+        (
+            "start_needs_the_osk_and_gives_qemu_the_identity",
+            start_needs_the_osk_and_gives_qemu_the_identity,
+        ),
+        (
+            "setup_goes_required_in_progress_done_and_takes_the_clean_baseline",
+            setup_goes_required_in_progress_done_and_takes_the_clean_baseline,
+        ),
+        (
+            "the_person_can_complete_setup_without_the_agent",
+            the_person_can_complete_setup_without_the_agent,
+        ),
+        (
+            "reset_before_setup_is_done_starts_over",
+            reset_before_setup_is_done_starts_over,
+        ),
+        (
+            "a_disk_image_device_needs_no_setup",
+            a_disk_image_device_needs_no_setup,
+        ),
+        (
+            "downloading_recovery_ahead_of_time_is_reused",
+            downloading_recovery_ahead_of_time_is_reused,
+        ),
+        (
+            "a_failed_download_keeps_no_device",
+            a_failed_download_keeps_no_device,
+        ),
         (
             "reset_returns_to_the_clean_snapshot",
             reset_returns_to_the_clean_snapshot,
@@ -132,9 +173,42 @@ fn fake_dir() -> &'static Path {
         }
         std::fs::write(dir.path().join("code.fd"), vec![0u8; 4096]).unwrap();
         std::fs::write(dir.path().join("vars.fd"), vec![0u8; 1024]).unwrap();
+        std::fs::write(dir.path().join("agent.pkg"), b"AGENT-PKG-BYTES").unwrap();
         dir
     })
     .path()
+}
+
+/// The fake GitHub and Apple servers, alive for the whole run.
+struct Fakes {
+    github: FakeGithub,
+    apple: FakeApple,
+}
+
+fn fakes() -> &'static Fakes {
+    static FAKES: OnceLock<Fakes> = OnceLock::new();
+    FAKES.get_or_init(|| Fakes {
+        github: FakeGithub::start(),
+        apple: FakeApple::start(),
+    })
+}
+
+/// A key-shaped string that is not the real key.
+const FAKE_OSK: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
+
+fn provision() -> ProvisionConfig {
+    let f = fakes();
+    let dir = fake_dir();
+    ProvisionConfig {
+        cache_dir: None,
+        manifest: f.github.manifest.clone(),
+        recovery_url: f.apple.url().to_string(),
+        recovery_key: Some(common::fixtures::test_key().0),
+        osk: Arc::new(MemoryOskStore::with(Secret::new(FAKE_OSK))),
+        agent_pkg: Some(dir.join("agent.pkg")),
+        kexts: true,
+        progress: None,
+    }
 }
 
 fn config() -> QemuConfig {
@@ -146,6 +220,7 @@ fn config() -> QemuConfig {
             vars_template: dir.join("vars.fd"),
         }),
         accel: None,
+        provision: provision(),
         start_timeout: Duration::from_secs(10),
         powerdown_timeout: Duration::from_secs(2),
         quit_timeout: Duration::from_secs(2),
@@ -153,10 +228,21 @@ fn config() -> QemuConfig {
     }
 }
 
+/// The guest agent, as the test plays it.
+#[derive(Debug, Default)]
+struct Probe(std::sync::atomic::AtomicBool);
+
+impl GuestProbe for Probe {
+    fn agent_ready(&self, _: &Device, _: &Path) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 struct Harness {
     _tmp: tempfile::TempDir,
     store: DeviceStore,
     emu: Emulator,
+    probe: Arc<Probe>,
 }
 
 impl Drop for Harness {
@@ -174,11 +260,14 @@ impl Drop for Harness {
 fn harness_with(cfg: QemuConfig) -> Harness {
     let tmp = tempfile::tempdir().unwrap();
     let store = DeviceStore::open(tmp.path()).unwrap();
-    let emu = Emulator::new(store.clone(), Box::new(QemuBackend::with_config(cfg)));
+    let probe = Arc::new(Probe::default());
+    let emu = Emulator::new(store.clone(), Box::new(QemuBackend::with_config(cfg)))
+        .with_guest_probe(probe.clone());
     Harness {
         _tmp: tmp,
         store,
         emu,
+        probe,
     }
 }
 
@@ -215,6 +304,44 @@ impl Harness {
     fn state(&self, d: &Device) -> DeviceState {
         self.emu.get(&d.id).unwrap().state
     }
+    fn setup(&self, d: &Device) -> SetupState {
+        self.emu.get(&d.id).unwrap().setup
+    }
+    /// Plays the installer writing macOS to the system disk.
+    fn install(&self, d: &Device, bytes: u64) {
+        let path = self.dir(d).join("disk.qcow2");
+        let mut img = FakeImage::load(&path).unwrap();
+        img.actual_size = bytes;
+        img.save(&path);
+    }
+    fn has(&self, d: &Device, file: &str) -> bool {
+        self.dir(d).join(file).exists()
+    }
+    fn drives(&self, d: &Device) -> Vec<String> {
+        arg_after(&self.argv(d), "-drive")
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
+}
+
+fn all_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(all_files(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn contains(path: &Path, needle: &str) -> bool {
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).contains(needle))
+        .unwrap_or(false)
 }
 
 fn scenario(s: &str) {
@@ -403,23 +530,6 @@ fn process_alive(pid: u32) -> bool {
     }
 }
 
-fn tcp_qmp_works_too() {
-    let h = harness_with(QemuConfig {
-        qmp: QmpTransport::Tcp,
-        ..config()
-    });
-    let d = h.emu.create(spec()).unwrap();
-    h.emu.start(&d.id).unwrap();
-    let argv = h.argv(&d);
-    let qmp = arg_after(&argv, "-qmp")[0];
-    assert!(
-        qmp.starts_with("tcp:127.0.0.1:") && qmp.ends_with(",server=on,wait=off"),
-        "{qmp}"
-    );
-    h.emu.snapshot(&d.id, "t").unwrap();
-    assert_eq!(h.emu.stop(&d.id).unwrap().state, DeviceState::Stopped);
-}
-
 fn reset_returns_to_the_clean_snapshot() {
     let h = harness();
     let d = h.emu.create(spec()).unwrap();
@@ -599,4 +709,337 @@ fn snapshot_names_and_unknown_snapshots() {
         "snapshot errors leave the state alone"
     );
     h.emu.stop(&d.id).unwrap();
+}
+
+// ----- MAC-E3: getting macOS -------------------------------------------------------------------------------------
+
+fn create_builds_the_files_that_make_the_disks_a_mac() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    assert_eq!(d.setup, SetupState::Required);
+    assert_eq!(d.spec.model.0, "MacPro7,1");
+    assert_eq!(d.guest_token.expose().len(), 64);
+    let dir = h.dir(&d);
+
+    // The identity, and the same one in OpenCore's config.plist.
+    let smbios: Smbios =
+        serde_json::from_slice(&std::fs::read(dir.join("smbios.json")).unwrap()).unwrap();
+    smbios.validate().unwrap();
+    assert_eq!(smbios.model, "MacPro7,1");
+    assert_eq!(
+        smbios.rom_text(),
+        macos_emulator_core::backend::qemu::machine::mac_address(&d.id.0),
+        "the ROM is the NIC's address"
+    );
+
+    // The OpenCore disk: a qcow2 whose FAT volume has OpenCore, the drivers, the kexts and the config.
+    assert!(FakeImage::load(&dir.join("opencore.qcow2")).is_some());
+    let files = read_fat_image(&dir.join("opencore.qcow2.raw")).unwrap();
+    let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    for want in [
+        "EFI/BOOT/BOOTx64.efi",
+        "EFI/OC/OpenCore.efi",
+        "EFI/OC/Drivers/OpenRuntime.efi",
+        "EFI/OC/Drivers/OpenHfsPlus.efi",
+        "EFI/OC/Kexts/Lilu.kext/Contents/MacOS/Lilu",
+        "EFI/OC/Kexts/RestrictEvents.kext/Contents/Info.plist",
+        "EFI/OC/config.plist",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+    assert!(names.iter().all(|n| !n.contains("dSYM")), "{names:?}");
+    let config = &files
+        .iter()
+        .find(|(n, _)| n == "EFI/OC/config.plist")
+        .unwrap()
+        .1;
+    let config = String::from_utf8_lossy(config);
+    assert!(
+        config.contains(&smbios.serial)
+            && config.contains(&smbios.mlb)
+            && config.contains(&smbios.uuid)
+    );
+
+    // The installer: an overlay on the downloaded and converted recovery image, which is cached.
+    let installer = FakeImage::load(&dir.join("installer.qcow2")).expect("an installer disk");
+    let (backing, format) = installer.backing.expect("an overlay");
+    assert_eq!(format, "qcow2");
+    assert!(
+        Path::new(&backing).ends_with("cache/recovery/26/BaseSystem.qcow2"),
+        "{backing}"
+    );
+    assert!(Path::new(&backing).is_file());
+    assert!(h
+        .store
+        .root()
+        .join("cache/recovery/26/recovery.json")
+        .is_file());
+    assert_eq!(
+        installer.virtual_size,
+        FakeImage::load(Path::new(&backing)).unwrap().virtual_size
+    );
+
+    // The provisioning disk: the package, the token, the scripts.
+    assert!(FakeImage::load(&dir.join("provision.qcow2")).is_some());
+    let prov = read_fat_image(&dir.join("provision.qcow2.raw")).unwrap();
+    let get = |n: &str| prov.iter().find(|(p, _)| p == n).map(|(_, b)| b.clone());
+    assert_eq!(get("DeviceLabGuestAgent.pkg").unwrap(), b"AGENT-PKG-BYTES");
+    assert_eq!(
+        get("guest-token").unwrap(),
+        format!("{}\n", d.guest_token.expose()).into_bytes()
+    );
+    assert!(get("stage-for-first-boot.sh").is_some() && get("install-agent.command").is_some());
+
+    // The token is on the device record and the provisioning disk, and nowhere else.
+    let holders: Vec<String> = all_files(h.store.root())
+        .into_iter()
+        .filter(|p| contains(p, d.guest_token.expose()))
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    let mut holders = holders;
+    holders.sort();
+    assert_eq!(
+        holders,
+        ["device.json", "provision.qcow2.raw"],
+        "{holders:?}"
+    );
+
+    // Each device has its own identity and token.
+    let d2 = h.emu.create(spec()).unwrap();
+    let smbios2: Smbios =
+        serde_json::from_slice(&std::fs::read(h.dir(&d2).join("smbios.json")).unwrap()).unwrap();
+    assert_ne!(smbios.serial, smbios2.serial);
+    assert_ne!(smbios.uuid, smbios2.uuid);
+    assert_ne!(d.guest_token, d2.guest_token);
+
+    // Deleting removes it all.
+    h.emu.delete(&d.id).unwrap();
+    assert!(!dir.exists());
+}
+
+fn start_needs_the_osk_and_gives_qemu_the_identity() {
+    let store = Arc::new(MemoryOskStore::new());
+    let h = harness_with(QemuConfig {
+        provision: ProvisionConfig {
+            osk: store,
+            ..provision()
+        },
+        ..config()
+    });
+    let d = h.emu.create(spec()).unwrap();
+    assert!(!h.emu.osk_stored().unwrap());
+    // Without the key the device stays as it was: stopped, setup required.
+    let err = h.emu.start(&d.id).unwrap_err();
+    assert!(matches!(err, Error::OskRequired), "{err}");
+    assert_eq!(h.state(&d), DeviceState::Stopped);
+    assert_eq!(h.setup(&d), SetupState::Required);
+    // A key in the wrong format is refused and not stored; the message never repeats it.
+    let err = h.emu.set_osk("too short to be a key").unwrap_err();
+    assert!(matches!(err, Error::InvalidOsk(_)), "{err}");
+    assert!(!err.to_string().contains("too short to be a key"));
+    assert!(!h.emu.osk_stored().unwrap());
+
+    h.emu.set_osk(&format!("  {FAKE_OSK}\n")).unwrap();
+    assert!(h.emu.osk_stored().unwrap());
+    let started = h.emu.start(&d.id).unwrap();
+    assert_eq!(started.state, DeviceState::Running);
+    assert_eq!(
+        started.setup,
+        SetupState::InProgress,
+        "booting the installer starts setup"
+    );
+
+    let argv = h.argv(&d);
+    let devices = arg_after(&argv, "-device");
+    assert!(devices.contains(&format!("isa-applesmc,osk={FAKE_OSK}").as_str()));
+    assert!(devices.contains(&"ide-hd,bus=sata.0,drive=oc0,bootindex=1"));
+    assert!(devices.contains(&"ide-hd,bus=sata.2,drive=inst0,bootindex=3"));
+    assert!(devices.contains(&"ide-hd,bus=sata.3,drive=prov0"));
+    let smbios: Smbios =
+        serde_json::from_slice(&std::fs::read(h.dir(&d).join("smbios.json")).unwrap()).unwrap();
+    let sm = arg_after(&argv, "-smbios");
+    assert!(
+        sm[0].contains(&format!("serial={}", smbios.serial))
+            && sm[0].contains("product=MacPro7,,1")
+    );
+    assert!(sm[1].contains(&format!("serial={}", smbios.mlb)));
+    let drives = h.drives(&d);
+    assert!(drives[0].starts_with("id=disk0,"));
+    assert!(drives
+        .iter()
+        .all(|d| d.contains("format=qcow2") || d.contains("readonly=on")));
+
+    // The key is in the keychain and QEMU's arguments, and in no file the emulator wrote.
+    let leaked: Vec<PathBuf> = all_files(h.store.root())
+        .into_iter()
+        .filter(|p| p.file_name().is_some_and(|n| n != "fake-qemu.argv"))
+        .filter(|p| contains(p, FAKE_OSK))
+        .collect();
+    assert!(leaked.is_empty(), "the OSK key was written to {leaked:?}");
+    let rt = h.emu.runtime(&d.id).unwrap().unwrap();
+    assert!(!format!("{rt:?}").contains(FAKE_OSK));
+    h.emu.stop(&d.id).unwrap();
+}
+
+fn setup_goes_required_in_progress_done_and_takes_the_clean_baseline() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    assert_eq!(h.setup(&d), SetupState::Required);
+    assert_eq!(
+        h.emu.poll_setup(&d.id).unwrap(),
+        SetupState::Required,
+        "nothing to poll yet"
+    );
+
+    h.emu.start(&d.id).unwrap();
+    assert_eq!(h.setup(&d), SetupState::InProgress);
+    let st = h.emu.setup_status(&d.id).unwrap();
+    assert_eq!(st.state, SetupState::InProgress);
+    assert!(!st.installed_hint && !st.signals.agent_ready);
+    assert_eq!(h.emu.poll_setup(&d.id).unwrap(), SetupState::InProgress);
+
+    // The installer copies macOS: the hint turns on, but setup waits for the first boot.
+    h.install(&d, 15 << 30);
+    assert!(h.emu.setup_status(&d.id).unwrap().installed_hint);
+    assert_eq!(h.emu.poll_setup(&d.id).unwrap(), SetupState::InProgress);
+    assert_eq!(h.state(&d), DeviceState::Running);
+
+    // The installed macOS boots and its agent answers: setup is done.
+    h.probe.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(h.emu.poll_setup(&d.id).unwrap(), SetupState::Done);
+    assert_eq!(h.setup(&d), SetupState::Done);
+    assert_eq!(
+        h.state(&d),
+        DeviceState::Stopped,
+        "stopped to take the baseline"
+    );
+    let snaps = h.emu.snapshots(&d.id).unwrap();
+    assert_eq!(
+        snaps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        [CLEAN_SNAPSHOT]
+    );
+    assert!(h.tools_log(&d).contains("snapshot -c clean"));
+    // The installer and the disk that carried the token are gone; OpenCore stays.
+    assert!(!h.has(&d, "installer.qcow2") && !h.has(&d, "provision.qcow2"));
+    assert!(h.has(&d, "opencore.qcow2"));
+
+    // From now on the machine has no installer, and reset returns to the baseline.
+    h.emu.start(&d.id).unwrap();
+    assert_eq!(h.setup(&d), SetupState::Done);
+    assert_eq!(h.drives(&d).len(), 4);
+    assert!(!h.argv(&d).join(" ").contains("installer.qcow2"));
+    h.emu.stop(&d.id).unwrap();
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+    assert!(h.tools_log(&d).contains("snapshot -a clean"));
+    assert_eq!(h.setup(&d), SetupState::Done);
+    // A device whose setup is done is not polled.
+    assert_eq!(h.emu.poll_setup(&d.id).unwrap(), SetupState::Done);
+}
+
+fn the_person_can_complete_setup_without_the_agent() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    let err = h.emu.complete_setup(&d.id).unwrap_err().to_string();
+    assert!(
+        err.contains("required") && err.contains("in progress"),
+        "{err}"
+    );
+    h.emu.start(&d.id).unwrap();
+    h.install(&d, 12 << 30);
+    let done = h.emu.complete_setup(&d.id).unwrap();
+    assert_eq!(done.setup, SetupState::Done);
+    assert_eq!(done.state, DeviceState::Stopped);
+    assert_eq!(h.emu.snapshots(&d.id).unwrap().len(), 1);
+    assert!(!h.has(&d, "provision.qcow2"));
+    assert!(
+        h.emu.complete_setup(&d.id).is_err(),
+        "only an in-progress setup can be completed"
+    );
+}
+
+fn reset_before_setup_is_done_starts_over() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    h.emu.start(&d.id).unwrap();
+    h.install(&d, 5 << 30);
+    // A running reset reboots into the installer on a blank disk.
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Running);
+    assert_eq!(h.setup(&d), SetupState::InProgress);
+    assert!(h.has(&d, "installer.qcow2") && h.has(&d, "provision.qcow2"));
+    assert_eq!(h.disk(&d).actual_size, 0, "a blank disk");
+    h.emu.stop(&d.id).unwrap();
+    assert_eq!(h.emu.reset(&d.id).unwrap().state, DeviceState::Stopped);
+    assert_eq!(h.setup(&d), SetupState::Required);
+    assert!(h.emu.snapshots(&d.id).unwrap().is_empty());
+}
+
+fn a_disk_image_device_needs_no_setup() {
+    let h = harness();
+    let image = h.store.root().join("my-mac.qcow2");
+    FakeImage::new(40 << 30).save(&image);
+    let asks = fakes().apple.asks.load(std::sync::atomic::Ordering::SeqCst);
+    let mut s = spec();
+    s.image = ImageRef::Disk { path: image };
+    let d = h.emu.create(s).unwrap();
+    assert_eq!(d.setup, SetupState::Done);
+    assert_eq!(
+        fakes().apple.asks.load(std::sync::atomic::Ordering::SeqCst),
+        asks,
+        "nothing downloaded"
+    );
+    assert!(!h.has(&d, "installer.qcow2"));
+    assert!(h.has(&d, "opencore.qcow2") && h.has(&d, "provision.qcow2"));
+    assert_eq!(h.emu.start(&d.id).unwrap().setup, SetupState::Done);
+    let argv = h.argv(&d);
+    assert!(!argv.join(" ").contains("installer.qcow2"));
+    assert!(
+        argv.join(" ").contains("provision.qcow2"),
+        "the agent can still be installed by hand"
+    );
+    h.emu.stop(&d.id).unwrap();
+}
+
+fn downloading_recovery_ahead_of_time_is_reused() {
+    let h = harness();
+    let asks = || fakes().apple.asks.load(std::sync::atomic::Ordering::SeqCst);
+    let before = asks();
+    h.emu.download_recovery("15").unwrap();
+    assert_eq!(asks(), before + 1);
+    assert!(h
+        .store
+        .root()
+        .join("cache/recovery/15/BaseSystem.qcow2")
+        .is_file());
+    let mut s = spec();
+    s.image = ImageRef::Recovery {
+        version: "15.4".into(),
+    };
+    let d1 = h.emu.create(s.clone()).unwrap();
+    let d2 = h.emu.create(s).unwrap();
+    assert_eq!(asks(), before + 1, "devices reuse the download");
+    for d in [&d1, &d2] {
+        let (backing, _) = FakeImage::load(&h.dir(d).join("installer.qcow2"))
+            .unwrap()
+            .backing
+            .unwrap();
+        assert!(
+            backing.ends_with("recovery/15/BaseSystem.qcow2"),
+            "{backing}"
+        );
+    }
+    let err = h.emu.download_recovery("27").unwrap_err();
+    assert!(matches!(err, Error::InvalidSpec(_)), "{err}");
+}
+
+fn a_failed_download_keeps_no_device() {
+    let h = harness_with(QemuConfig {
+        provision: ProvisionConfig {
+            recovery_url: "http://127.0.0.1:1".into(),
+            ..provision()
+        },
+        ..config()
+    });
+    let err = h.emu.create(spec()).unwrap_err();
+    assert!(matches!(err, Error::Download { .. }), "{err}");
+    assert!(h.emu.list().unwrap().is_empty());
 }

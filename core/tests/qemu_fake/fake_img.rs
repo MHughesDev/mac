@@ -21,6 +21,9 @@ pub struct FakeImage {
     pub virtual_size: u64,
     pub backing: Option<(String, String)>,
     pub snapshots: Vec<FakeSnapshot>,
+    /// What `info` reports as the bytes on the host (tests set it to play an install).
+    #[serde(default)]
+    pub actual_size: u64,
 }
 
 impl FakeImage {
@@ -105,6 +108,13 @@ pub fn main(args: Vec<String>) {
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())))
                 .len();
             log(&dst, &args);
+            // A raw source (the OpenCore and provisioning disks) is kept beside the result so tests can read the
+            // FAT volume the backend built.
+            if value("-f").as_deref() == Some("raw") {
+                let mut keep = dst.clone().into_os_string();
+                keep.push(".raw");
+                fs::copy(&src, PathBuf::from(keep)).unwrap();
+            }
             FakeImage::new(len).save(&dst);
         }
         Some("info") => {
@@ -115,6 +125,7 @@ pub fn main(args: Vec<String>) {
                         "filename": file.display().to_string(),
                         "format": "qcow2",
                         "virtual-size": img.virtual_size,
+                        "actual-size": img.actual_size,
                     });
                     if !img.snapshots.is_empty() {
                         v["snapshots"] = img
