@@ -2,20 +2,27 @@
 //
 // A LaunchAgent loaded in the logged-in user's Aqua session. It connects to
 // the root daemon (devicelab-guest-agent) over a local Unix socket and serves
-// the methods that need that user: `exec` (as the user) and the file methods.
+// the methods that need that user: `exec` (as the user) and, with the
+// Accessibility permission, `ui_tree`.
 // It never listens on a port, never talks to the host and never sees the
 // device token; the daemon authenticates every call it relays.
 
 import DeviceLabGuestAgent
 import Foundation
+#if os(macOS)
+import ApplicationServices
+#endif
 
 let usage = """
-    usage: devicelab-guest-session [--connect PATH] [--log-file PATH]
+    usage: devicelab-guest-session [--connect PATH] [--log-file PATH] [--no-accessibility-prompt]
            devicelab-guest-session --version
 
       --connect   the daemon's session socket (default \(SessionHelperProtocol.defaultSocketPath))
       --log-file  append the log here instead of standard error (a leading ~
                   is the user's home)
+      --no-accessibility-prompt
+                  on macOS, do not ask for the Accessibility permission at
+                  start (ui_tree stays unavailable until it is granted)
 
     """
 
@@ -26,6 +33,7 @@ func fail(_ message: String) -> Never {
 
 var socketPath = SessionHelperProtocol.defaultSocketPath
 var logPath: String?
+var accessibilityPrompt = true
 
 var args = Array(CommandLine.arguments.dropFirst())
 while !args.isEmpty {
@@ -43,6 +51,8 @@ while !args.isEmpty {
     case "--log-file":
         guard !args.isEmpty else { fail("--log-file needs a value") }
         logPath = args.removeFirst()
+    case "--no-accessibility-prompt":
+        accessibilityPrompt = false
     default:
         fail("unknown argument \(arg)\n\(usage)")
     }
@@ -68,6 +78,21 @@ let logSink: LogSink = { message in
 }
 
 logSink("devicelab-guest-session \(AgentInfo.version) starting as uid \(getuid()); daemon socket \(socketPath)")
+#if os(macOS)
+// ui_tree needs the Accessibility permission, which belongs to this binary.
+// Without it, macOS shows its prompt once and lists the helper, switched off,
+// in System Settings > Privacy & Security > Accessibility; a person (or an MDM
+// profile) has to switch it on. The helper notices within seconds.
+let trusted = accessibilityPrompt ? AXUITreeSource.promptForPermission() : AXIsProcessTrusted()
+if trusted {
+    logSink("Accessibility permission granted; ui_tree is available")
+} else {
+    logSink("Accessibility permission not granted; ui_tree is unavailable until it is"
+        + (accessibilityPrompt ? " (asked macOS to prompt)" : ""))
+}
+#else
+_ = accessibilityPrompt // ui_tree is macOS-only
+#endif
 let helper = SessionHelper(
     connect: { try SocketConnection.connectUnix(path: socketPath) },
     log: logSink

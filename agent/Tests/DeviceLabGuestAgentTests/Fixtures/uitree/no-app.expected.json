@@ -1,0 +1,27 @@
+{
+  "nodes" : [
+    {
+      "bounds" : [
+        0,
+        0,
+        1024,
+        768
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "root",
+      "name" : "",
+      "role" : "desktop",
+      "secure" : false,
+      "value" : null
+    }
+  ],
+  "root" : "root",
+  "screen" : {
+    "h" : 768,
+    "w" : 1024
+  }
+}

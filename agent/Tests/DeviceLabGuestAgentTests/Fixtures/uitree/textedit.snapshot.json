@@ -1,0 +1,44 @@
+{
+  "params": {},
+  "snapshot": {
+    "screen": {"width": 960, "height": 600, "scale": 2},
+    "app": {"bundle_id": "com.apple.TextEdit", "name": "TextEdit"},
+    "elements": [
+      {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Untitled", "position": [100, 40], "size": [600, 400],
+       "focused": true, "enabled": true, "children": [
+        {"role": "AXButton", "subrole": "AXCloseButton", "description": "close button", "position": [108, 48], "size": [14, 16]},
+        {"role": "AXToolbar", "position": [100, 62], "size": [600, 38], "children": [
+          {"role": "AXCheckBox", "title": "Bold", "value": 1, "position": [110, 70], "size": [24, 22]},
+          {"role": "AXCheckBox", "title": "Italic", "value": 2, "position": [136, 70], "size": [24, 22]},
+          {"role": "AXCheckBox", "subrole": "AXSwitch", "title": "Wrap", "value": 0, "position": [162, 70], "size": [38, 22]},
+          {"role": "AXPopUpButton", "value": "Helvetica", "position": [210, 70], "size": [120, 22], "expanded": false},
+          {"role": "AXSlider", "description": "Zoom", "value": 1.25, "position": [340, 70], "size": [80, 22]}
+        ]},
+        {"role": "AXScrollArea", "position": [100, 100], "size": [600, 320], "children": [
+          {"role": "AXTextArea", "value": "Hello, world", "focused": true, "position": [100.25, 100.5], "size": [600, 319.25]}
+        ]},
+        {"role": "AXStaticText", "value": "2 words", "position": [110, 422], "size": [60, 16]},
+        {"role": "AXButton", "title": "Save", "enabled": false, "position": [620, 420], "size": [70, 18.5]},
+        {"role": "AXLink", "title": "Help", "position": [580, 422], "size": [30, 16]},
+        {"role": "AXSplitGroup", "position": [100, 100], "size": [600, 320], "children": []},
+        {"role": "AXGroup", "children": [
+          {"role": "AXImage", "description": "logo"}
+        ]}
+      ]},
+      {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Fonts", "position": [720, 40], "size": [220, 300],
+       "focused": false, "children": [
+        {"role": "AXRadioButton", "subrole": "AXTabButton", "title": "Fonts", "value": 1, "selected": true, "position": [730, 50], "size": [60, 20]},
+        {"role": "AXComboBox", "value": "12", "position": [730, 80], "size": [60, 20]}
+      ]},
+      {"role": "AXMenuBar", "position": [0, 0], "size": [960, 24], "children": [
+        {"role": "AXMenuBarItem", "title": "Apple", "position": [10, 0], "size": [30, 24]},
+        {"role": "AXMenuBarItem", "title": "File", "position": [80, 0], "size": [36, 24], "selected": true, "children": [
+          {"role": "AXMenu", "position": [80, 24], "size": [200, 60], "children": [
+            {"role": "AXMenuItem", "title": "New", "position": [80, 28], "size": [200, 22]},
+            {"role": "AXMenuItem", "title": "Open…", "selected": true, "position": [80, 50], "size": [200, 22]}
+          ]}
+        ]}
+      ]}
+    ]
+  }
+}

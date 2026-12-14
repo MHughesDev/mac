@@ -85,7 +85,9 @@ public final class CapabilityRegistry: @unchecked Sendable {
     /// thread and answers them when they finish, so they hold up nothing
     /// else (the protocol lets the guest answer out of order). Everything else
     /// is answered in order, which keeps `push_file` chunks in sequence.
-    public static let concurrentMethods: Set<String> = ["exec"]
+    /// `ui_tree` too: reading the tree of an app that does not answer can
+    /// take seconds.
+    public static let concurrentMethods: Set<String> = ["exec", "ui_tree"]
 
     public func register(_ capability: Capability) {
         var all: [String: ContextMethodHandler] = capability.contextMethods
@@ -136,7 +138,7 @@ public final class CapabilityRegistry: @unchecked Sendable {
         if let handler = handlers[method] { return .handler(handler) }
         if let relay, relayed.contains(method) {
             if relay.availableMethods.contains(method) { return .relayed(relay) }
-            return .unavailable(SessionHelperProtocol.unavailableMessage(method))
+            return .unavailable(relay.unavailableReasons[method] ?? SessionHelperProtocol.unavailableMessage(method))
         }
         if ProtocolMethods.all.contains(method) { return .notServed }
         return .unknown

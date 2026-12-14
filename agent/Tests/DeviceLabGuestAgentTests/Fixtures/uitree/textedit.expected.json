@@ -1,0 +1,492 @@
+{
+  "app" : "com.apple.TextEdit",
+  "nodes" : [
+    {
+      "bounds" : [
+        0,
+        0,
+        1920,
+        1200
+      ],
+      "children" : [
+        "n1",
+        "n2",
+        "n3"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "root",
+      "name" : "",
+      "role" : "desktop",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        200,
+        80,
+        1200,
+        800
+      ],
+      "children" : [
+        "n4",
+        "n5",
+        "n6",
+        "n7",
+        "n8",
+        "n9",
+        "n10",
+        "n11"
+      ],
+      "enabled" : true,
+      "focused" : true,
+      "id" : "n1",
+      "name" : "Untitled",
+      "role" : "window",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        216,
+        96,
+        28,
+        32
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n4",
+      "name" : "close button",
+      "role" : "button",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        200,
+        124,
+        1200,
+        76
+      ],
+      "children" : [
+        "n16",
+        "n17",
+        "n18",
+        "n19",
+        "n20"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n5",
+      "name" : "",
+      "role" : "toolbar",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        220,
+        140,
+        48,
+        44
+      ],
+      "checked" : true,
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n16",
+      "name" : "Bold",
+      "role" : "checkbox",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        272,
+        140,
+        48,
+        44
+      ],
+      "checked" : "mixed",
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n17",
+      "name" : "Italic",
+      "role" : "checkbox",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        324,
+        140,
+        76,
+        44
+      ],
+      "checked" : false,
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n18",
+      "name" : "Wrap",
+      "role" : "switch",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        420,
+        140,
+        240,
+        44
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "expanded" : false,
+      "focused" : false,
+      "id" : "n19",
+      "name" : "",
+      "role" : "popupbutton",
+      "secure" : false,
+      "value" : "Helvetica"
+    },
+    {
+      "bounds" : [
+        680,
+        140,
+        160,
+        44
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n20",
+      "name" : "Zoom",
+      "role" : "slider",
+      "secure" : false,
+      "value" : 1.25
+    },
+    {
+      "bounds" : [
+        200,
+        200,
+        1200,
+        640
+      ],
+      "children" : [
+        "n21"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n6",
+      "name" : "",
+      "role" : "scrollarea",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        201,
+        201,
+        1200,
+        639
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : true,
+      "id" : "n21",
+      "name" : "",
+      "role" : "textbox",
+      "secure" : false,
+      "value" : "Hello, world"
+    },
+    {
+      "bounds" : [
+        220,
+        844,
+        120,
+        32
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n7",
+      "name" : "2 words",
+      "role" : "statictext",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        1240,
+        840,
+        140,
+        37
+      ],
+      "children" : [
+
+      ],
+      "enabled" : false,
+      "focused" : false,
+      "id" : "n8",
+      "name" : "Save",
+      "role" : "button",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        1160,
+        844,
+        60,
+        32
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n9",
+      "name" : "Help",
+      "role" : "link",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        200,
+        200,
+        1200,
+        640
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n10",
+      "name" : "",
+      "role" : "splitgroup",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : null,
+      "children" : [
+        "n22"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n11",
+      "name" : "",
+      "role" : "group",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : null,
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n22",
+      "name" : "logo",
+      "role" : "image",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        1440,
+        80,
+        440,
+        600
+      ],
+      "children" : [
+        "n12",
+        "n13"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n2",
+      "name" : "Fonts",
+      "role" : "window",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        1460,
+        100,
+        120,
+        40
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n12",
+      "name" : "Fonts",
+      "role" : "tab",
+      "secure" : false,
+      "selected" : true,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        1460,
+        160,
+        120,
+        40
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n13",
+      "name" : "",
+      "role" : "combobox",
+      "secure" : false,
+      "value" : "12"
+    },
+    {
+      "bounds" : [
+        0,
+        0,
+        1920,
+        48
+      ],
+      "children" : [
+        "n14",
+        "n15"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n3",
+      "name" : "",
+      "role" : "menubar",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        20,
+        0,
+        60,
+        48
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n14",
+      "name" : "Apple",
+      "role" : "menuitem",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        160,
+        0,
+        72,
+        48
+      ],
+      "children" : [
+        "n23"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n15",
+      "name" : "File",
+      "role" : "menuitem",
+      "secure" : false,
+      "selected" : true,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        160,
+        48,
+        400,
+        120
+      ],
+      "children" : [
+        "n24",
+        "n25"
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n23",
+      "name" : "",
+      "role" : "menu",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        160,
+        56,
+        400,
+        44
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n24",
+      "name" : "New",
+      "role" : "menuitem",
+      "secure" : false,
+      "value" : null
+    },
+    {
+      "bounds" : [
+        160,
+        100,
+        400,
+        44
+      ],
+      "children" : [
+
+      ],
+      "enabled" : true,
+      "focused" : false,
+      "id" : "n25",
+      "name" : "Open…",
+      "role" : "menuitem",
+      "secure" : false,
+      "selected" : true,
+      "value" : null
+    }
+  ],
+  "root" : "root",
+  "screen" : {
+    "h" : 1200,
+    "w" : 1920
+  },
+  "title" : "Untitled"
+}
