@@ -473,6 +473,98 @@ fn launch_checks() -> Result<(), String> {
     Ok(())
 }
 
+/// Headless setup, end to end on the fake QEMU: a new device is `required`; starting it makes it `in_progress`; the
+/// fake guest agent dials in and answers `health`, and the emulator, with nobody calling it, takes the `clean`
+/// baseline and moves the device to `done` (the setup event is sent too), the device still running (a stop afterwards keeps the baseline).
+fn headless_setup_check() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let ps = |r: Res<Value>| {
+        r.map_err(|e| match e {
+            Fail::Failure(m) | Fail::Skipped(m) => m,
+        })
+    };
+    let (mut child, target) = launch(&tmp.path().join("data"), false, &[]);
+    let mut sess =
+        Session::open(&target, HashMap::new()).map_err(|_| "cannot connect".to_string())?;
+    ps(sess.rpc(
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL, "token": target.token}),
+    ))?;
+    let hello = probe_hello(&target).map_err(|_| "probe hello".to_string())?;
+    let vars = variables(&hello, &target);
+    let dev = fresh_id("setup-");
+    let r = ps(sess.rpc(
+        2,
+        "create",
+        json!({"device": dev, "spec": vars["spec"], "guest_token": GUEST_TOKEN}),
+    ))?;
+    if r.get("result").is_none() {
+        return Err(format!("create: {r}"));
+    }
+    wait_state(&mut sess, &dev, "stopped")?;
+    let setup_of = |sess: &mut Session, n: i64| -> Result<Value, String> {
+        let r = ps(sess.rpc(n, "list", json!({})))?;
+        Ok(r["result"]["devices"]
+            .as_array()
+            .and_then(|a| a.iter().find(|d| d["id"] == json!(dev)))
+            .map(|d| d["setup"].clone())
+            .unwrap_or(Value::Null))
+    };
+    let first = setup_of(&mut sess, 10)?;
+    if first != "required" {
+        return Err(format!("a new device's setup is {first}, not required"));
+    }
+    ps(sess.rpc(11, "start", json!({"device": dev})))?;
+    let during = setup_of(&mut sess, 12)?;
+    if during != "in_progress" {
+        return Err(format!(
+            "a starting device's setup is {during}, not in_progress"
+        ));
+    }
+    wait_state(&mut sess, &dev, "running")?;
+    // The emulator polls every few seconds; nobody calls anything.
+    let mut done = false;
+    for i in 0..400 {
+        if setup_of(&mut sess, 100 + i)? == "done" {
+            done = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !done {
+        return Err("setup never became done after the guest agent answered".into());
+    }
+    wait_state(&mut sess, &dev, "running")?;
+    ps(sess.rpc(599, "stop", json!({"device": dev})))?;
+    wait_state(&mut sess, &dev, "stopped")?;
+    if setup_of(&mut sess, 598)? != "done" {
+        return Err("a stop after setup undid it".into());
+    }
+    // The protocol keeps the baseline out of `snapshot_list`; the core's record says setup is done, which only
+    // happens after the `clean` snapshot of the running VM was taken.
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(
+            tmp.path()
+                .join("data/devices")
+                .join(&dev)
+                .join("device.json"),
+        )
+        .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if record["setup"] != "done" {
+        return Err(format!(
+            "the core's record says setup is {}",
+            record["setup"]
+        ));
+    }
+    drop(sess);
+    drop(child.stdin.take());
+    wait_exit(&mut child);
+    Ok(())
+}
+
 fn wait_state(s: &mut Session, dev: &str, want: &str) -> Result<(), String> {
     for i in 0..100 {
         let r = s
@@ -513,6 +605,13 @@ fn run_all(filter: Option<&str>) -> bool {
         Ok(()) => println!("ok      launch: ready line, token file, --data-dir, stdin EOF, SIGTERM, shutdown, devices stopped on exit"),
         Err(why) => {
             println!("FAILED  launch: {why}");
+            ok = false;
+        }
+    }
+    match headless_setup_check() {
+        Ok(()) => println!("ok      setup: required, in_progress, done by itself when the guest agent answers, clean baseline taken"),
+        Err(why) => {
+            println!("FAILED  setup: {why}");
             ok = false;
         }
     }

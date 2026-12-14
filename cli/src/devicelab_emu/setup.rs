@@ -45,6 +45,13 @@ pub trait SetupFlow: Send + Sync {
         Ok(())
     }
 
+    /// Whether the guest says its setup is finished: the guest agent has dialed in and answered `health`. The server
+    /// asks every few seconds while a device runs its setup, and finishes the setup when this is true. The default
+    /// never says so (a person finishes setup through [`Server::finish_setup`](super::server::Server::finish_setup)).
+    fn guest_finished(&self, _emulator: &Emulator, _id: &DeviceId, _guest_token: &str) -> bool {
+        false
+    }
+
     /// Takes the device's baseline once its setup is finished (the guest is provisioned with `guest_token`): what
     /// `reset` returns to. Called by [`Server::finish_setup`](super::server::Server::finish_setup).
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()>;
@@ -62,5 +69,40 @@ impl SetupFlow for InteractiveSetup {
 
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
         emulator.snapshot(id, CLEAN_SNAPSHOT)
+    }
+}
+
+/// The real QEMU flow (MAC-E3): the person (or DeviceLab's automation) installs macOS on the device's screen, the
+/// provisioning disk puts the guest agent in, and the agent dials out to the emulator over the guest's network
+/// (`guest-dialout`). The first `health` it answers with the device's token means installation and first boot are
+/// done: the `clean` baseline is taken of the running VM, the core marks its own setup `done`, and the server sends
+/// the `setup` event. This is the same signal MAC-E7 uses on the Virtualization framework.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QemuSetup;
+
+impl SetupFlow for QemuSetup {
+    fn automatic(&self, _image: &str) -> bool {
+        false
+    }
+
+    fn guest_finished(&self, emulator: &Emulator, id: &DeviceId, token: &str) -> bool {
+        let Ok(Some(rt)) = emulator.runtime(id) else {
+            return false;
+        };
+        let Some(port) = rt.guest_channel else {
+            return false;
+        };
+        super::guest::call(
+            port,
+            token,
+            "health",
+            serde_json::json!({}),
+            std::time::Duration::from_secs(2),
+        )
+        .is_ok()
+    }
+
+    fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
+        emulator.finish_setup_running(id).map(drop)
     }
 }

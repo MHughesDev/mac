@@ -575,7 +575,12 @@ impl Inner {
             .take_baseline(&self.emu, &Self::core_id(id), &token)
             .map_err(|e| format!("taking the baseline failed: {e}"))?;
         let mut g = dev.lock();
-        self.set_setup(id, &mut g, Setup::Done, Some("The installer finished."));
+        self.set_setup(
+            id,
+            &mut g,
+            Setup::Done,
+            Some("The guest agent reported in."),
+        );
         Ok(())
     }
 
@@ -705,6 +710,31 @@ impl Inner {
                     ),
                 }
                 self.set_setup_back(&dev.id, &mut g);
+            }
+        }
+    }
+
+    /// While a device runs its setup, asks the flow every few seconds whether the guest has finished it (the agent
+    /// dialed in and answered `health`) and, when it has, finishes the setup: the baseline, then the `setup` event.
+    pub(super) fn watch_setup(self: Arc<Self>) {
+        while !self.closing() {
+            std::thread::sleep(self.setup_poll);
+            for dev in self.all_devices() {
+                let token = {
+                    let g = dev.lock();
+                    if g.meta.setup != Setup::InProgress || g.state != PState::Running || g.busy {
+                        continue;
+                    }
+                    g.guest_token.clone()
+                };
+                if self
+                    .setup_flow
+                    .guest_finished(&self.emu, &Self::core_id(&dev.id), &token)
+                {
+                    if let Err(e) = self.finish_setup(&dev.id) {
+                        self.log(Some(&dev.id), "warning", &e);
+                    }
+                }
             }
         }
     }

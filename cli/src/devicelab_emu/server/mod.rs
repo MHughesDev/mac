@@ -34,7 +34,7 @@ use serde_json::{json, Map, Value};
 use super::catalog::{Catalog, Limits};
 use super::device::{Dev, DevState, PState};
 use super::logs::Logs;
-use super::setup::{InteractiveSetup, SetupFlow};
+use super::setup::{QemuSetup, SetupFlow};
 use super::wire::{self, Envelope, Line, PResult, ProtoError};
 use super::PROTOCOL;
 
@@ -116,6 +116,8 @@ pub struct ServerConfig {
     /// The emulator's release number (`hello`'s `emulator.version`).
     pub version: String,
     pub host_cpus: u32,
+    /// How often a running setup is asked whether the guest has finished it.
+    pub setup_poll: std::time::Duration,
 }
 
 impl ServerConfig {
@@ -125,9 +127,10 @@ impl ServerConfig {
             token,
             emulator,
             catalog: Catalog::macos_qemu(),
-            setup: Arc::new(InteractiveSetup),
+            setup: Arc::new(QemuSetup),
             version: macos_emulator_core::VERSION.to_string(),
             host_cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
+            setup_poll: std::time::Duration::from_secs(3),
         }
     }
 }
@@ -204,6 +207,7 @@ pub(crate) struct Inner {
     catalog: Catalog,
     limits: Limits,
     setup_flow: Arc<dyn SetupFlow>,
+    setup_poll: std::time::Duration,
     version: String,
     host_cpus: u32,
     pub(crate) logs: Logs,
@@ -243,6 +247,7 @@ impl Server {
             setup_flow: cfg.setup,
             version: cfg.version,
             host_cpus: cfg.host_cpus,
+            setup_poll: cfg.setup_poll,
             logs: Logs::new(),
             devices: Mutex::new(BTreeMap::new()),
             conns: Mutex::new(Vec::new()),
@@ -285,6 +290,9 @@ impl Server {
     pub fn start_monitor(&self) {
         let inner = self.inner.clone();
         std::thread::spawn(move || inner.monitor());
+        // Watching setup can wait on the guest, so it has its own thread.
+        let inner = self.inner.clone();
+        std::thread::spawn(move || inner.watch_setup());
     }
 
     /// The hook that marks a device's setup `done`: the installer or first-boot flow has finished (MAC-E3's detector

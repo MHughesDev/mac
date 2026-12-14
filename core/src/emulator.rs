@@ -267,6 +267,24 @@ impl Emulator {
         self.finish_setup(id)
     }
 
+    /// Finishes an `in_progress` setup of a device that keeps running (headless mode, where the guest agent has
+    /// reported in): takes the `clean` baseline of the live VM and marks setup `done`. The installer and provisioning
+    /// disks stay attached (the baseline's saved state expects them); the window's own flow stops the device and
+    /// drops them instead ([`complete_setup`](Self::complete_setup)).
+    pub fn finish_setup_running(&self, id: &DeviceId) -> Result<Device> {
+        let mut device = self.store.get(id)?;
+        if device.setup != SetupState::InProgress || device.state != DeviceState::Running {
+            return Err(Error::InvalidSpec(format!(
+                "setup is {} and the device is {}; only a running device whose setup is in progress can finish",
+                device.setup, device.state
+            )));
+        }
+        self.snapshot(id, crate::backend::qemu::CLEAN_SNAPSHOT)?;
+        device.setup = SetupState::Done;
+        self.store.save(&device)?;
+        Ok(device)
+    }
+
     /// Stops the device, lets the backend take the `clean` baseline and drop the installer and the token disk, and
     /// marks setup `done`.
     fn finish_setup(&self, id: &DeviceId) -> Result<Device> {
