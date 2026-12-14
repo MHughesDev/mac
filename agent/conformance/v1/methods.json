@@ -1,0 +1,163 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "methods",
+  "description": "Method names the guest does not know.",
+  "vectors": [
+    {
+      "name": "unknown-method",
+      "description": "A method the guest does not know gets unknown_method.",
+      "spec": "#error-codes",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "frobnicate",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method-empty-name",
+      "description": "An empty method name is not a method the guest knows.",
+      "spec": "#error-codes",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method-near-a-real-name",
+      "description": "A name close to a /1 method but not one (exec2) gets unknown_method.",
+      "spec": "#capabilities",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "exec2",
+              "params": {
+                "argv": [
+                  "true"
+                ]
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method-case",
+      "description": "Method names are exact: Health is not a /1 method.",
+      "spec": "#capabilities",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "Health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method-namespaced",
+      "description": "A future-looking name the guest does not know gets unknown_method, not unsupported.",
+      "spec": "#error-codes",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "x_devicelab_conformance_nonexistent",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

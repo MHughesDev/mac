@@ -1,0 +1,679 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "envelope",
+  "description": "Requests the guest cannot read (bad JSON, not an object, no integer id) and malformed envelopes.",
+  "vectors": [
+    {
+      "name": "bad-json",
+      "description": "Text that is not JSON gets bad_params with id null.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{not json"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bad-json-truncated",
+      "description": "A truncated JSON object gets bad_params with id null.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "{\"id\":1,\"method\":\"health\""
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bad-json-invalid-utf8",
+      "description": "Bytes that are not UTF-8 get bad_params with id null.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "base64": "//57fQ=="
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "not-an-object-array",
+      "description": "A JSON array is not a request.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": [
+              1,
+              2
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "not-an-object-string",
+      "description": "A JSON string is not a request.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": "health"
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "not-an-object-number",
+      "description": "A JSON number is not a request.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": 42
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing-id",
+      "description": "A request without an id gets bad_params with id null.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-null",
+      "description": "An id of null is not an integer id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": null,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-string",
+      "description": "An id of \"7\" (a string) is not an integer id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": "7",
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-fraction",
+      "description": "An id of 1.5 is not an integer id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1.5,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-boolean",
+      "description": "An id of true is not an integer id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": true,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "id-echoed",
+      "description": "The response carries the request's id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 123456,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 123456,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params-array",
+      "description": "params that are not an object get bad_params, with the request's id (it was readable).",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": [
+                1
+              ]
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params-string",
+      "description": "params that are not an object get bad_params, with the request's id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": "x"
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-missing",
+      "description": "A request with an integer id but no method gets unknown_method with that id (never id null).",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-not-a-string",
+      "description": "A method that is not a string gets unknown_method with the request's id.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": 5,
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-checked-before-params",
+      "description": "Envelope checks run in order: a missing method is reported before params that are not an object.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "params": [
+                1
+              ]
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unreadable-before-hello",
+      "description": "Envelope checks come before authentication: an unreadable line before hello gets bad_params with id null, and the connection stays open.",
+      "spec": "#messages",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "raw": [
+              {
+                "text": "this is not json"
+              }
+            ]
+          },
+          "expect": [
+            {
+              "response": {
+                "id": null,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "$type": "object"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "method-missing-before-hello",
+      "description": "Envelope checks come before authentication: a missing method before hello gets unknown_method.",
+      "spec": "#messages",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unknown_method",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params-not-object-before-hello",
+      "description": "Envelope checks come before authentication: params that are not an object before hello get bad_params.",
+      "spec": "#messages",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": "x"
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-params-ignored",
+      "description": "A guest ignores parameters it does not know.",
+      "spec": "#messages",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {
+                "x-devicelab-conformance": {
+                  "nested": [
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

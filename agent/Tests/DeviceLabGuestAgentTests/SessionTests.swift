@@ -121,11 +121,11 @@ final class SessionTests: XCTestCase {
         XCTAssertNotNil(hello(session, id: 2).message["result"])
     }
 
-    func testHelloWithoutTokenIsBadParams() {
+    func testHelloWithoutTokenIsUnauthorizedAndCloses() {
         let session = makeSession()
         let reply = call(session, id: 1, "hello", ["protocol": .string(GuestProtocol.identifier)])
-        XCTAssertEqual(errorCode(reply), "bad_params")
-        XCTAssertFalse(reply.closeAfter)
+        XCTAssertEqual(errorCode(reply), "unauthorized")
+        XCTAssertTrue(reply.closeAfter)
         XCTAssertFalse(session.isAuthenticated)
     }
 
@@ -195,7 +195,6 @@ final class SessionTests: XCTestCase {
             (#"{"method":"health"}"#, .null),
             (#"{"id":"1","method":"health"}"#, .null),
             (#"{"id":true,"method":"health"}"#, .null),
-            (#"{"id":9}"#, .int(9)),
             (#"{"id":9,"method":"health","params":[1]}"#, .int(9)),
         ]
         for (text, id) in cases {
@@ -205,11 +204,38 @@ final class SessionTests: XCTestCase {
         }
     }
 
-    func testParamsMayBeOmittedOrNull() {
+    func testParamsMayBeOmittedButNotNull() {
         let session = makeSession()
         _ = hello(session)
         XCTAssertEqual(session.handle(line: line(#"{"id":2,"method":"health"}"#)).message["result"]?["ok"], .bool(true))
-        XCTAssertEqual(session.handle(line: line(#"{"id":3,"method":"health","params":null}"#)).message["result"]?["ok"], .bool(true))
+        // The protocol: `params` present and not an object is bad_params, and null is not an object.
+        let null = session.handle(line: line(#"{"id":3,"method":"health","params":null}"#))
+        XCTAssertEqual(errorCode(null), "bad_params")
+        XCTAssertEqual(null.message["id"], .int(3))
+    }
+
+    func testMissingOrNonStringMethodIsUnknownMethod() {
+        let session = makeSession()
+        _ = hello(session)
+        for text in [#"{"id":5,"params":{}}"#, #"{"id":5,"method":7}"#, #"{"id":5,"method":["health"]}"#, #"{"id":5,"method":"","params":{}}"#] {
+            let reply = session.handle(line: line(text))
+            XCTAssertEqual(errorCode(reply), "unknown_method", text)
+            XCTAssertEqual(reply.message["id"], .int(5), text)
+        }
+    }
+
+    func testHelloChecksTheTokenBeforeTheProtocol() {
+        for params in [#"{"protocol":"devicelab-guest/99","token":"wrong"}"#, #"{"protocol":"devicelab-guest/99"}"#,
+                       #"{"protocol":"devicelab-guest/1"}"#, #"{"token":5}"#, #"{}"#] {
+            let session = makeSession()
+            let reply = session.handle(line: line(#"{"id":1,"method":"hello","params":\#(params)}"#))
+            XCTAssertEqual(errorCode(reply), "unauthorized", params)
+            XCTAssertTrue(reply.closeAfter, params)
+        }
+        let session = makeSession()
+        let other = hello(session, proto: "devicelab-guest/99")
+        XCTAssertEqual(errorCode(other), "unsupported")
+        XCTAssertFalse(other.closeAfter)
     }
 
     func testMalformedLineBeforeHelloIsBadParams() {

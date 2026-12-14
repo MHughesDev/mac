@@ -1,0 +1,697 @@
+{
+  "$schema": "../vectors.schema.json",
+  "format": "devicelab-guest-conformance/1",
+  "protocol": "devicelab-guest/1",
+  "area": "handshake",
+  "description": "hello: the result's shape, versions, the wrong token, the order of hello on a vsock connection.",
+  "vectors": [
+    {
+      "name": "hello-result-shape",
+      "description": "hello answers with the protocol, the guest, the OS and the capability list.",
+      "spec": "#hello",
+      "transport": "both",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hello-unsupported-protocol",
+      "description": "hello asking for a version the guest does not speak gets unsupported, and the message names the versions it does.",
+      "spec": "#hello",
+      "transport": "both",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/99",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unsupported",
+                  "message": {
+                    "$includes_text": "devicelab-guest/1"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hello-wrong-token-closes",
+      "description": "hello with a wrong token gets unauthorized, whose message does not repeat the token, and the guest closes the connection.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "not-the-token-0123456789"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$all_of": [
+                      {
+                        "$type": "string"
+                      },
+                      {
+                        "$excludes_text": "not-the-token-0123456789"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "then_closed": true
+        }
+      ]
+    },
+    {
+      "name": "call-before-hello",
+      "description": "Before hello succeeds every other request gets unauthorized and the connection stays open.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 3,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 3,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown-method-before-hello",
+      "description": "Before hello even an unknown method gets unauthorized.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "frobnicate",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hello-missing-token-closes",
+      "description": "hello without a token gets unauthorized and the guest closes the connection.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ],
+          "then_closed": true
+        }
+      ]
+    },
+    {
+      "name": "hello-token-checked-before-protocol",
+      "description": "hello with a wrong token and a wrong protocol gets unauthorized (the token is checked first) and the connection closes.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/99",
+                "token": "not-the-token-0123456789"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "unauthorized",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ],
+          "then_closed": true
+        }
+      ]
+    },
+    {
+      "name": "second-hello",
+      "description": "A second hello on an authenticated connection gets bad_params; the connection stays open and authenticated.",
+      "spec": "#macos-json-lines-over-vsock",
+      "transport": "vsock-lines",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "error": {
+                  "code": "bad_params",
+                  "message": {
+                    "$type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "ok": true
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "http-hello-params-token-ignored",
+      "description": "Over HTTP the bearer is the only authentication: hello with a valid header and a wrong token parameter succeeds.",
+      "spec": "#ios-http-on-loopback",
+      "transport": "http",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "not-the-token-0123456789"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "http-hello-params-token-missing",
+      "description": "Over HTTP hello without a token parameter succeeds with a valid header.",
+      "spec": "#ios-http-on-loopback",
+      "transport": "http",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "http-hello-again",
+      "description": "Over HTTP every hello answers with the current set; a second hello is not an error.",
+      "spec": "#capabilities",
+      "transport": "http",
+      "preamble": "none",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "send": {
+            "request": {
+              "id": 2,
+              "method": "hello",
+              "params": {
+                "protocol": "devicelab-guest/1",
+                "token": "{{token}}"
+              }
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 2,
+                "result": {
+                  "protocol": "devicelab-guest/1",
+                  "guest": {
+                    "name": {
+                      "$one_of": [
+                        "devicelab-guest-agent",
+                        "devicelab-ios-runner"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "os": {
+                    "family": {
+                      "$one_of": [
+                        "macos",
+                        "ios"
+                      ]
+                    },
+                    "version": {
+                      "$type": "string"
+                    }
+                  },
+                  "capabilities": {
+                    "$all_of": [
+                      {
+                        "$type": "array"
+                      },
+                      {
+                        "$each": {
+                          "$type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "health-shape",
+      "description": "health is always served and answers ok (a boolean) and an optional message.",
+      "spec": "#health",
+      "transport": "both",
+      "steps": [
+        {
+          "send": {
+            "request": {
+              "id": 1,
+              "method": "health",
+              "params": {}
+            }
+          },
+          "expect": [
+            {
+              "response": {
+                "id": 1,
+                "result": {
+                  "ok": {
+                    "$type": "boolean"
+                  },
+                  "message": {
+                    "$any_of": [
+                      {
+                        "$absent": true
+                      },
+                      {
+                        "$type": "string"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
