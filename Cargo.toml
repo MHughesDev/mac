@@ -20,6 +20,7 @@ directories = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 des = "0.8"
+flate2 = "1"
 
 [profile.release]
 codegen-units = 1

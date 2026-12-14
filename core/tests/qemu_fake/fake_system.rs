@@ -315,6 +315,9 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
     init.extend_from_slice(&(name.len() as u32).to_be_bytes());
     init.extend_from_slice(name);
     s.write_all(&init)?;
+    // Input the client sent that the screen has not answered yet, and whether an incremental request waits.
+    let mut dirty: Option<u8> = None;
+    let mut waiting = false;
     loop {
         let mut kind = [0u8; 1];
         if s.read(&mut kind)? == 0 {
@@ -335,19 +338,70 @@ fn serve_rfb(st: &State, mut s: TcpStream) -> std::io::Result<()> {
             3 => {
                 let mut rest = [0u8; 9];
                 s.read_exact(&mut rest)?;
-                let mut msg = vec![0u8, 0, 0, 1];
-                for v in [0u16, 0, FB_W, FB_H] {
-                    msg.extend_from_slice(&v.to_be_bytes());
+                if rest[0] == 1 {
+                    // Incremental: nothing changed until the client sends input.
+                    waiting = true;
+                } else {
+                    let mut msg = vec![0u8, 0, 0, 1];
+                    for v in [0u16, 0, FB_W, FB_H] {
+                        msg.extend_from_slice(&v.to_be_bytes());
+                    }
+                    msg.extend_from_slice(&0i32.to_be_bytes());
+                    for i in 0..(usize::from(FB_W) * usize::from(FB_H)) {
+                        msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
+                    }
+                    // A bell first: the client must skip it.
+                    s.write_all(&[2])?;
+                    s.write_all(&msg)?;
                 }
-                msg.extend_from_slice(&0i32.to_be_bytes());
-                for i in 0..(usize::from(FB_W) * usize::from(FB_H)) {
-                    msg.extend_from_slice(&[(i % 256) as u8, 0x40, 0x80, 0]);
-                }
-                // A bell first: the client must skip it.
-                s.write_all(&[2])?;
+            }
+            4 => {
+                let mut rest = [0u8; 7];
+                s.read_exact(&mut rest)?;
+                let keysym = u32::from_be_bytes([rest[3], rest[4], rest[5], rest[6]]);
+                st.log(&format!(
+                    "rfb key {keysym} {}",
+                    if rest[0] == 1 { "down" } else { "up" }
+                ));
+                dirty = Some(rest[6]);
+            }
+            5 => {
+                let mut rest = [0u8; 5];
+                s.read_exact(&mut rest)?;
+                let x = u16::from_be_bytes([rest[1], rest[2]]);
+                let y = u16::from_be_bytes([rest[3], rest[4]]);
+                st.log(&format!("rfb pointer {x},{y} buttons {}", rest[0]));
+                dirty = Some(rest[0]);
+            }
+            6 => {
+                let mut hdr = [0u8; 7];
+                s.read_exact(&mut hdr)?;
+                let n = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]) as usize;
+                let mut text = vec![0u8; n];
+                s.read_exact(&mut text)?;
+                st.log(&format!("rfb cuttext {}", String::from_utf8_lossy(&text)));
+                // The guest's clipboard echoes it back, upper-cased.
+                let up = text.to_ascii_uppercase();
+                let mut msg = vec![3u8, 0, 0, 0];
+                msg.extend_from_slice(&(up.len() as u32).to_be_bytes());
+                msg.extend_from_slice(&up);
                 s.write_all(&msg)?;
             }
             _ => return Ok(()),
+        }
+        // Input changes the screen: a 2x2 patch at the top-left, coloured by the input.
+        if let (true, Some(shade)) = (waiting, dirty) {
+            let mut msg = vec![0u8, 0, 0, 1];
+            for v in [0u16, 0, 2, 2] {
+                msg.extend_from_slice(&v.to_be_bytes());
+            }
+            msg.extend_from_slice(&0i32.to_be_bytes());
+            for _ in 0..4 {
+                msg.extend_from_slice(&[shade, shade, shade, 0]);
+            }
+            s.write_all(&msg)?;
+            waiting = false;
+            dirty = None;
         }
     }
 }
