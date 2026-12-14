@@ -5,6 +5,15 @@ QEMU_PACKAGING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=pins.env
 . "$QEMU_PACKAGING_DIR/pins.env"
 
+# A path the Windows programs (7-Zip) understand: C:\... in Git Bash, unchanged elsewhere.
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi; }
+
+# bunzip FILE.bz2 DEST: Python's bz2, because Git Bash on Windows may not have bzip2.
+bunzip() { python3 -c 'import bz2,sys,shutil; shutil.copyfileobj(bz2.open(sys.argv[1]), open(sys.argv[2], "wb"))' "$1" "$2"; }
+
+# tar that accepts C:/... paths (GNU tar reads "C:" as a remote host unless told otherwise).
+untar() { if tar --version 2>/dev/null | grep -q GNU; then tar --force-local "$@"; else tar "$@"; fi; }
+
 die() { echo "error: $*" >&2; exit 1; }
 
 # sha256 of a file, on Linux, macOS and Git Bash alike.
@@ -70,7 +79,7 @@ write_notices() {
   mkdir -p "$out/licenses"
   tarball="$(fetch_source)"
   tmp="$(mktemp -d)"
-  tar -xJf "$tarball" -C "$tmp" --strip-components=1 \
+  untar -xJf "$tarball" -C "$tmp" --strip-components=1 \
     "qemu-$QEMU_VERSION/COPYING" "qemu-$QEMU_VERSION/COPYING.LIB" "qemu-$QEMU_VERSION/LICENSE"
   cp "$tmp/COPYING" "$out/licenses/QEMU-COPYING-GPL-2.0.txt"
   cp "$tmp/COPYING.LIB" "$out/licenses/QEMU-COPYING.LIB-LGPL-2.1.txt"

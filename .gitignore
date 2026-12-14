@@ -3,3 +3,5 @@ __pycache__/
 agent/.build/
 agent/.swiftpm/
 agent/out/
+app/src-tauri/binaries/
+app/src-tauri/stage/

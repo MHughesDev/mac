@@ -44,6 +44,12 @@ MACOS_EMULATOR_REAL_QEMU=1 cargo test -p macos-emulator-core --test real_qemu --
 
 The `qemu` job runs it on ubuntu-24.04, with KVM when the runner exposes `/dev/kvm` and TCG otherwise; the log names the accelerator. Booting macOS itself needs OpenCore (MAC-E3) and real hardware checks: KVM on Linux, WHPX on Windows, HVF on an Intel Mac. The `rust-check` job runs `cargo check --workspace --all-targets --locked` on windows-latest and macos-latest, so the window builds on all three platforms.
 
+## Installers and releases
+
+`.github/workflows/release.yml` runs on every pull request that touches the app, the core, the CLI, the agent or `packaging/`, on a dispatch and on a `v*` tag. Per OS it stages the pinned QEMU (`packaging/qemu/`, checksums in `pins.env`), checks that the staged QEMU runs (version, accelerators, q35, vmxnet3, user networking), builds the headless command and the installer with Tauri's bundler, and then **installs the installer on the runner and starts the installed headless command** (`packaging/smoke_headless.py`: `--protocols` says `devicelab-emu/1` and the version, then `--headless` with no QEMU on `PATH` must print its ready line and exit 0 when standard input closes, which it can only do with the bundled QEMU and firmware). Windows installs silently to `%LOCALAPPDATA%\Programs\macOS Emulator` and uninstalls again; Linux unpacks the `.deb` and the AppImage; macOS copies the app from the dmg to `~/Applications`. The `agent` job builds, checks and smoke-tests the guest agent `.pkg`. The `checksums` job writes `SHA256SUMS` and `packaging/release-assets.sh check` fails unless the release is exactly the documented files and the checksums verify. The update check's tests (`app/src-tauri/src/update.rs`, with a fake HTTP server) and the bundled-QEMU lookup (`core/src/bundled.rs`) are ordinary `cargo test` tests; `app/e2e/update.spec.ts` covers the notice.
+
+What CI cannot show (needs a real computer): the installers on a clean Windows PC (SmartScreen, the Start menu entry, upgrade over an older version), a Linux desktop (the `.deb` and AppImage launch the window), and a Mac (Gatekeeper, the dmg, running QEMU with HVF). The signed paths need the signing secrets.
+
 ## Frontend
 
 ```sh

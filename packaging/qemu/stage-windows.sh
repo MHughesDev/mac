@@ -19,7 +19,7 @@ fetch_pinned "$QEMU_WINDOWS_URL" "$QEMU_WINDOWS_SHA256" "$installer"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-"$SEVENZIP" x -y -o"$OUT" "$installer" >/dev/null
+"$SEVENZIP" x -y -o"$(native_path "$OUT")" "$(native_path "$installer")" >/dev/null
 # What the NSIS installer keeps for itself, and the other architectures' programs.
 rm -rf "$OUT/\$PLUGINSDIR" "$OUT/\$R0" "$OUT/Uninstall.exe" "$OUT/qemu-uninstall.exe"
 find "$OUT" -maxdepth 1 -name 'qemu-system-*.exe' ! -name 'qemu-system-x86_64.exe' -delete
@@ -28,13 +28,14 @@ rm -rf "$OUT/share/doc" "$OUT/share/man" "$OUT/share/locale" "$OUT/share/icons" 
 prune_share "$OUT/share"
 # Removing GUI-only DLLs is not safe to guess: QEMU's own DLLs are linked at load time. Keep them all.
 
-# This installer ships the x86 UEFI image but not always its variables template; the source release has it.
+# This installer ships the x86 UEFI image but not its variables template (edk2-i386-vars.fd, which the core copies
+# per device); the pinned source release has it.
 if [ ! -f "$OUT/share/edk2-i386-vars.fd" ]; then
   tarball="$(fetch_source)"
   tmp="$(mktemp -d)"
-  tar -xJf "$tarball" -C "$tmp" --strip-components=2 "qemu-$QEMU_VERSION/pc-bios/edk2-i386-vars.fd.bz2" \
+  untar -xJf "$tarball" -C "$tmp" --strip-components=2 "qemu-$QEMU_VERSION/pc-bios/edk2-i386-vars.fd.bz2" \
     || die "edk2-i386-vars.fd.bz2 is not in the QEMU $QEMU_VERSION source"
-  bzip2 -dc "$tmp/edk2-i386-vars.fd.bz2" > "$OUT/share/edk2-i386-vars.fd"
+  bunzip "$tmp/edk2-i386-vars.fd.bz2" "$OUT/share/edk2-i386-vars.fd"
   rm -rf "$tmp"
 fi
 [ -f "$OUT/share/edk2-x86_64-code.fd" ] || die "the installer has no edk2-x86_64-code.fd"
@@ -54,7 +55,9 @@ cat >> "$OUT/SOURCE.txt" <<NOTICE
 How this build was made
 -----------------------
 These programs are Stefan Weil's QEMU for Windows build ($QEMU_WINDOWS_URL, sha256 $QEMU_WINDOWS_SHA256),
-unpacked and trimmed by packaging/qemu/stage-windows.sh in https://github.com/MHughesDev/mac. Its build recipe and
+QEMU $QEMU_WINDOWS_VERSION, a development snapshot built from QEMU git commit $QEMU_WINDOWS_SOURCE_COMMIT
+(https://gitlab.com/qemu-project/qemu/-/commit/$QEMU_WINDOWS_SOURCE_COMMIT). The licence texts above are those of the
+QEMU $QEMU_VERSION release, which this snapshot shares. The installer was unpacked and trimmed by packaging/qemu/stage-windows.sh in https://github.com/MHughesDev/mac. Its build recipe and
 the source of its DLLs are at https://qemu.weilnetz.de/ (and https://github.com/stweil/qemu). The DLLs beside the
 programs are MinGW-w64 builds of glib, pixman, libslirp and similar libraries under the LGPL, MIT and BSD licences.
 NOTICE

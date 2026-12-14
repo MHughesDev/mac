@@ -22,7 +22,7 @@ JOBS="$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)"
 tarball="$(fetch_source)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-tar -xJf "$tarball" -C "$work"
+untar -xJf "$tarball" -C "$work"
 src="$work/qemu-$QEMU_VERSION"
 prefix="$work/prefix"
 
@@ -51,7 +51,7 @@ prune_share "$OUT/share/qemu"
 for f in edk2-x86_64-code.fd edk2-i386-vars.fd; do
   if [ ! -f "$OUT/share/qemu/$f" ]; then
     [ -f "$src/pc-bios/$f.bz2" ] || die "$f is neither installed nor in the source tree"
-    bzip2 -dc "$src/pc-bios/$f.bz2" > "$OUT/share/qemu/$f"
+    bunzip "$src/pc-bios/$f.bz2" "$OUT/share/qemu/$f"
   fi
 done
 strip "$OUT/bin/"* 2>/dev/null || true
