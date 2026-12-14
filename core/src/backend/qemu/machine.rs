@@ -57,17 +57,17 @@ pub struct MachineConfig {
     pub qmp: QmpEndpoint,
 }
 
-/// The CPU model macOS gets. Haswell is the oldest Intel generation with AVX2, which macOS 13 and later need;
-/// `-noTSX` because hosts with TSX disabled cannot offer it. The vendor is always GenuineIntel, also on AMD hosts.
-/// Under KVM the TSC is marked invariant and its frequency exposed the VMware way (`vmware-cpuid-freq`), which keeps
-/// macOS's clock steady; WHPX, HVF and TCG cannot promise an invariant TSC, so they get the plain model.
+/// The CPU model macOS gets, the same under every accelerator. Haswell is the oldest Intel generation with AVX2,
+/// which macOS 13 and later need; `-noTSX` because hosts with TSX disabled cannot offer it. The vendor is always
+/// GenuineIntel, also on AMD hosts.
+///
+/// No `+invtsc`: an invariant TSC without an explicit `tsc-frequency` makes QEMU block migration, and with it
+/// `savevm` ("State blocked by non-migratable CPU device (invtsc flag)"), so snapshots of a running device would
+/// stop working. `vmware-cpuid-freq` needs `invtsc` too. If macOS's clock proves unsteady without them (MAC-E3),
+/// add both together with a measured `tsc-frequency`, which keeps `savevm` working.
 pub fn cpu_model(accel: Accelerator) -> String {
-    match accel {
-        Accelerator::Kvm => "Haswell-noTSX,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on".into(),
-        Accelerator::Whpx | Accelerator::Hvf | Accelerator::Tcg => {
-            "Haswell-noTSX,vendor=GenuineIntel".into()
-        }
-    }
+    let _ = accel;
+    "Haswell-noTSX,vendor=GenuineIntel".into()
 }
 
 /// Escapes a value for QEMU's `key=value,key=value` syntax: a literal comma is written twice.
@@ -195,10 +195,7 @@ mod tests {
         let args = build_args(&cfg(QmpEndpoint::Tcp(4444)));
         assert_eq!(after(&args, "-machine"), ["q35"]);
         assert_eq!(after(&args, "-accel"), ["kvm"]);
-        assert_eq!(
-            after(&args, "-cpu"),
-            ["Haswell-noTSX,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on"]
-        );
+        assert_eq!(after(&args, "-cpu"), ["Haswell-noTSX,vendor=GenuineIntel"]);
         assert_eq!(after(&args, "-smp"), ["cpus=4,sockets=1,cores=4,threads=1"]);
         assert_eq!(after(&args, "-m"), ["size=8192M"]);
         let devices = after(&args, "-device");
@@ -263,8 +260,13 @@ mod tests {
 
     #[test]
     fn cpu_models_per_accelerator() {
-        assert!(cpu_model(Accelerator::Kvm).contains("+invtsc"));
-        for a in [Accelerator::Whpx, Accelerator::Hvf, Accelerator::Tcg] {
+        // invtsc would block savevm (QEMU makes it a migration blocker without tsc-frequency).
+        for a in [
+            Accelerator::Kvm,
+            Accelerator::Whpx,
+            Accelerator::Hvf,
+            Accelerator::Tcg,
+        ] {
             let m = cpu_model(a);
             assert!(m.starts_with("Haswell-noTSX,vendor=GenuineIntel"), "{m}");
             assert!(!m.contains("invtsc"), "{a:?}: {m}");
