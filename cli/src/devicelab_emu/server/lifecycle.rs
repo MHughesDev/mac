@@ -5,7 +5,7 @@
 //! (core `quarantined`) is protocol `error`, and `delete` never shows `deleting`.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -130,6 +130,7 @@ impl Inner {
                     id,
                     st: Mutex::new(st),
                     cv: Condvar::new(),
+                    probing: AtomicBool::new(false),
                 }),
             );
         }
@@ -227,6 +228,7 @@ impl Inner {
                 guest_token: token.to_string(),
             }),
             cv: Condvar::new(),
+            probing: AtomicBool::new(false),
         });
         // The device is locked from before it is visible until the response and the first event are out.
         let g = dev.lock();
@@ -314,7 +316,7 @@ impl Inner {
                     }
                 }
                 self.progress(&id, "disks", Some(1.0));
-                if res.is_ok() && self.setup_flow.automatic(&image) {
+                if res.is_ok() && self.setup_flow.installs(&image) {
                     let progress = |stage: &str, f: Option<f64>| self.progress(&id, stage, f);
                     if let Err(e) =
                         self.setup_flow
@@ -411,6 +413,9 @@ impl Inner {
                 if let Some(rt) = &rt {
                     self.logs
                         .add_secret(rt.vnc.as_ref().map_or("", |v| v.password.as_str()));
+                    if let Ok(Some(frames)) = self.emu.frames(&cid) {
+                        self.logs.add_secret(&frames.token);
+                    }
                     for note in &rt.notes {
                         self.log(Some(&id), "info", note);
                     }
@@ -418,7 +423,8 @@ impl Inner {
                         Some(&id),
                         "info",
                         &format!(
-                            "QEMU started (pid {}, accelerator {}).",
+                            "The VM started ({} backend, pid {}, accelerator {}).",
+                            self.emu.backend_kind(),
                             rt.pid.unwrap_or(0),
                             rt.accelerator
                         ),
@@ -680,6 +686,13 @@ impl Inner {
                     if g.state != PState::Running || g.busy {
                         continue;
                     }
+                    if g.meta.setup == Setup::InProgress {
+                        self.probe_setup(
+                            &dev,
+                            g.guest_token.clone(),
+                            g.rt.as_ref().and_then(|r| r.guest_channel),
+                        );
+                    }
                 }
                 let Ok(Some(exit)) = self.emu.reconcile(&Self::core_id(&dev.id)) else {
                     continue;
@@ -690,7 +703,9 @@ impl Inner {
                 }
                 g.teardown();
                 match exit {
-                    VmExit::Crashed(why) => self.fail(&dev.id, &mut g, &why, Some("QEMU exited.")),
+                    VmExit::Crashed(why) => {
+                        self.fail(&dev.id, &mut g, &why, Some("The VM exited."))
+                    }
                     VmExit::Clean => self.set_state(
                         &dev.id,
                         &mut g,
@@ -701,12 +716,37 @@ impl Inner {
                         &dev.id,
                         &mut g,
                         PState::Stopped,
-                        Some("QEMU is no longer running."),
+                        Some("The VM is no longer running."),
                     ),
                 }
                 self.set_setup_back(&dev.id, &mut g);
             }
         }
+    }
+
+    /// Asks the setup flow, off the monitor's thread, whether the person has finished a device's setup; when so, takes
+    /// the baseline and marks it `done`. At most one probe per device runs at a time, a few seconds apart.
+    fn probe_setup(self: &Arc<Self>, dev: &Arc<Dev>, token: String, channel: Option<u16>) {
+        if channel.is_none() || dev.probing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (inner, dev) = (self.clone(), dev.clone());
+        std::thread::spawn(move || {
+            let cid = Self::core_id(&dev.id);
+            let mut pause = Duration::from_secs(3);
+            if inner.setup_flow.finished(&inner.emu, &cid, &token, channel) {
+                if let Err(e) = inner.finish_setup(&dev.id) {
+                    inner.log(
+                        Some(&dev.id),
+                        "warning",
+                        &format!("Setup finished, but: {e}"),
+                    );
+                    pause = Duration::from_secs(15);
+                }
+            }
+            std::thread::sleep(pause);
+            dev.probing.store(false, Ordering::Release);
+        });
     }
 
     /// What the end of the process does: stop the devices that run.

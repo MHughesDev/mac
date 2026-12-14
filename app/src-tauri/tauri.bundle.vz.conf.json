@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "files": { "MacOS/vz-helper": "stage/vz/vz-helper" }
+    }
+  }
+}

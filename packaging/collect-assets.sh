@@ -3,11 +3,11 @@
 #
 #   packaging/collect-assets.sh KIND VERSION OUT_DIR
 #
-# KIND: windows-x64 | linux-x64 | macos-x64 | macos-arm64. Reads target/release/bundle/.
+# KIND: windows-x64 | linux-x64 | macos-x64 | macos-arm64. Reads target/release/bundle/ (BUNDLE_DIR overrides it, relative to the repository).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 kind="${1:?KIND}"; v="${2:?VERSION}"; out="${3:?OUT_DIR}"
-b="$ROOT/target/release/bundle"
+b="$ROOT/${BUNDLE_DIR:-target/release/bundle}"
 mkdir -p "$out"
 one() { # one GLOB DEST: exactly one file must match
   local matches=()
