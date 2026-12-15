@@ -1,11 +1,15 @@
 //! The emulator: the store and a backend, driving each device through its lifecycle. Both clients (the window and
 //! headless mode) call this and nothing below it.
 
+use std::sync::Arc;
+
 use crate::backend::{
     Backend, BackendKind, HostCheck, RuntimeInfo, SnapshotInfo, StopOptions, VmExit,
 };
 use crate::device::{Device, DeviceId};
 use crate::error::{Error, Result};
+use crate::macos::osk;
+use crate::macos::setup::{self, Assessment, GuestProbe, NoGuestProbe, SetupSignals, SetupState};
 use crate::spec::{DeviceSpec, DisplaySpec};
 use crate::state::{DeviceState, Event};
 use crate::store::DeviceStore;
@@ -14,12 +18,33 @@ use crate::store::DeviceStore;
 pub struct Emulator {
     store: DeviceStore,
     backend: Box<dyn Backend>,
+    probe: Arc<dyn GuestProbe>,
+}
+
+/// Where a device's setup stands, with what the host can see of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupStatus {
+    pub state: SetupState,
+    pub signals: SetupSignals,
+    /// The install copied the system (a hint; see [`crate::macos::setup`]).
+    pub installed_hint: bool,
 }
 
 impl Emulator {
     /// An emulator over `store` with `backend`.
     pub fn new(store: DeviceStore, backend: Box<dyn Backend>) -> Self {
-        Emulator { store, backend }
+        Emulator {
+            store,
+            backend,
+            probe: Arc::new(NoGuestProbe),
+        }
+    }
+
+    /// Uses `probe` to ask the guest whether its agent is up (setup detection). MAC-E4 provides one over the guest
+    /// bridge; until then none answers.
+    pub fn with_guest_probe(mut self, probe: Arc<dyn GuestProbe>) -> Self {
+        self.probe = probe;
+        self
     }
 
     /// An emulator over `store` with this host's backend ([`BackendKind::for_host`]).
@@ -75,7 +100,8 @@ impl Emulator {
     }
 
     /// Duplicates a stopped device under `name`: the same settings and a full, independent copy of its disk
-    /// (never a backing-file chain), without its snapshots. The drive must have room for the copy; `progress`
+    /// (never a backing-file chain), without its snapshots but with its own `clean` baseline (the copy as it is, so a
+    /// reset returns to the moment of duplication), and for a Virtualization device a fresh machine identifier. The drive must have room for the copy; `progress`
     /// gets the fraction done (0 to 1) while the disk copies. The copy ends `stopped`; when anything fails
     /// nothing is kept.
     pub fn duplicate(&self, id: &DeviceId, name: &str, progress: &dyn Fn(f64)) -> Result<Device> {
@@ -117,6 +143,23 @@ impl Emulator {
                 "the {kind} backend does not offer the model {}",
                 spec.model
             )));
+        }
+        // The model's own newest macOS (the 2017 iMac Pro stops at 15). Only the QEMU backend has identities to check.
+        if kind == BackendKind::Qemu {
+            if let (Ok(info), crate::spec::ImageRef::Recovery { version }) =
+                (crate::macos::smbios::model_info(&spec.model.0), &spec.image)
+            {
+                let major = version
+                    .split('.')
+                    .next()
+                    .and_then(|m| m.parse::<u32>().ok());
+                if major.is_some_and(|m| m > info.max_macos) {
+                    return Err(Error::InvalidSpec(format!(
+                        "{} runs macOS up to {}, not {version}; pick another model or an older macOS",
+                        spec.model, info.max_macos
+                    )));
+                }
+            }
         }
         if let (Some(max), crate::spec::ImageRef::Recovery { version }) =
             (kind.max_macos_major(), &spec.image)
@@ -165,11 +208,130 @@ impl Emulator {
         Ok(device)
     }
 
-    /// Boots a `stopped` (or `error`, or `quarantined`) device; it ends `running`.
+    /// Boots a `stopped` (or `error`, or `quarantined`) device; it ends `running`. A device whose setup is
+    /// `required` boots into the installer and its setup becomes `in_progress`.
+    ///
+    /// Fails before anything changes when a prerequisite is missing: for example [`Error::OskRequired`] until the
+    /// person has entered the OSK key ([`set_osk`](Self::set_osk)).
     pub fn start(&self, id: &DeviceId) -> Result<Device> {
-        self.run(id, Event::Start, Event::Started, |b, d, dir| {
+        let device = self.store.get(id)?;
+        // Only a state that can start gets checked; an invalid transition is reported as such below.
+        if device.state.apply(Event::Start).is_ok() {
+            let dir = self.store.device_dir(id)?;
+            self.backend.preflight_start(&device, &dir)?;
+        }
+        let mut device = self.run(id, Event::Start, Event::Started, |b, d, dir| {
             b.start(d, dir)
+        })?;
+        if device.setup == SetupState::Required {
+            device.setup = SetupState::InProgress;
+            self.store.save(&device)?;
+        }
+        Ok(device)
+    }
+
+    /// Stores the OSK key in the system keychain, once, after checking its format. The key is Apple's and the
+    /// emulator never ships it: the person types it at first setup. Never logged.
+    pub fn set_osk(&self, key: &str) -> Result<()> {
+        let store = self
+            .backend
+            .osk_store()
+            .ok_or_else(|| Error::InvalidSpec("this backend does not use an OSK key".into()))?;
+        osk::save_osk(store.as_ref(), key)
+    }
+
+    /// Removes the stored OSK key (the person asked to forget it).
+    pub fn clear_osk(&self) -> Result<()> {
+        match self.backend.osk_store() {
+            Some(store) => store.delete(),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the OSK key is stored (true also when this backend needs none).
+    pub fn osk_stored(&self) -> Result<bool> {
+        match self.backend.osk_store() {
+            Some(store) => Ok(store.get()?.is_some()),
+            None => Ok(true),
+        }
+    }
+
+    /// Downloads macOS `version`'s recovery image from Apple (verified, resumable) into the emulator's cache, so
+    /// creating a device from it needs no download. `create` downloads it by itself when it is missing.
+    pub fn download_recovery(&self, version: &str) -> Result<()> {
+        self.backend
+            .download_recovery(version, &self.store.root().join("cache"))
+    }
+
+    /// Where the device's setup stands.
+    pub fn setup_status(&self, id: &DeviceId) -> Result<SetupStatus> {
+        let device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        let mut signals = self.backend.setup_signals(&device, &dir)?;
+        if device.setup == SetupState::InProgress && device.state == DeviceState::Running {
+            signals.agent_ready = self.probe.agent_ready(&device, &dir);
+        }
+        Ok(SetupStatus {
+            state: device.setup,
+            signals,
+            installed_hint: signals.installed(),
         })
+    }
+
+    /// Looks at an `in_progress` setup and, when the install and first boot are detected, finishes it (see
+    /// [`crate::macos::setup`]). Clients call this now and then while the person works in the installer. Returns the
+    /// setup state afterwards.
+    pub fn poll_setup(&self, id: &DeviceId) -> Result<SetupState> {
+        let status = self.setup_status(id)?;
+        match setup::assess(status.state, &status.signals, false) {
+            Assessment::Finished => self.finish_setup(id).map(|d| d.setup),
+            Assessment::Waiting => Ok(status.state),
+        }
+    }
+
+    /// The person says macOS is installed and has reached its first desktop: finishes an `in_progress` setup now,
+    /// without waiting for the guest agent.
+    pub fn complete_setup(&self, id: &DeviceId) -> Result<Device> {
+        let device = self.store.get(id)?;
+        if setup::assess(device.setup, &SetupSignals::default(), true) != Assessment::Finished {
+            return Err(Error::InvalidSpec(format!(
+                "setup is {}; only a setup that is in progress can be completed",
+                device.setup
+            )));
+        }
+        self.finish_setup(id)
+    }
+
+    /// Finishes an `in_progress` setup of a device that keeps running (headless mode, where the guest agent has
+    /// reported in): takes the `clean` baseline of the live VM and marks setup `done`. The installer and provisioning
+    /// disks stay attached (the baseline's saved state expects them); the window's own flow stops the device and
+    /// drops them instead ([`complete_setup`](Self::complete_setup)).
+    pub fn finish_setup_running(&self, id: &DeviceId) -> Result<Device> {
+        let mut device = self.store.get(id)?;
+        if device.setup != SetupState::InProgress || device.state != DeviceState::Running {
+            return Err(Error::InvalidSpec(format!(
+                "setup is {} and the device is {}; only a running device whose setup is in progress can finish",
+                device.setup, device.state
+            )));
+        }
+        self.snapshot(id, crate::backend::qemu::CLEAN_SNAPSHOT)?;
+        device.setup = SetupState::Done;
+        self.store.save(&device)?;
+        Ok(device)
+    }
+
+    /// Stops the device, lets the backend take the `clean` baseline and drop the installer and the token disk, and
+    /// marks setup `done`.
+    fn finish_setup(&self, id: &DeviceId) -> Result<Device> {
+        if self.store.get(id)?.state == DeviceState::Running {
+            self.stop(id)?;
+        }
+        let mut device = self.store.get(id)?;
+        let dir = self.store.device_dir(id)?;
+        self.backend.finish_setup(&device, &dir)?;
+        device.setup = SetupState::Done;
+        self.store.save(&device)?;
+        Ok(device)
     }
 
     /// Shuts a device down; it ends `stopped`.
@@ -258,7 +420,17 @@ impl Emulator {
         } else {
             Event::ResetStopped
         };
-        self.run(id, Event::Reset, done, |b, d, dir| b.reset(d, dir, running))
+        let mut device = self.run(id, Event::Reset, done, |b, d, dir| b.reset(d, dir, running))?;
+        // Before setup is done there is no baseline: a reset gives the blank disk and the installer again.
+        if device.setup != SetupState::Done {
+            device.setup = if device.state == DeviceState::Running {
+                SetupState::InProgress
+            } else {
+                SetupState::Required
+            };
+            self.store.save(&device)?;
+        }
+        Ok(device)
     }
 
     /// A `running` or `stopped` device and its directory: snapshots need a settled device.

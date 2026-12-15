@@ -1,10 +1,12 @@
 //! The guest channel: what the emulator does with the byte stream to the guest agent.
 //!
-//! **The channel.** On the QEMU backend the agent's stream is a virtio-serial port (`com.devicelab.guest`) whose host
-//! end QEMU serves on a loopback TCP port, the same on Windows, Linux and macOS hosts. (QEMU's vsock device is
-//! Linux-only on the host, and a macOS guest has no driver for either: the guest side needs a virtio-serial driver
-//! or a bridge, which belongs to the agent's packaging, MAC-F1.) Virtio-serial is one stream per port, so the
-//! channel serves one TCP connection at a time: the next connection waits in the listen queue until the first ends.
+//! **The channel.** On the QEMU backend a macOS guest has no vsock or virtio-serial driver, so the agent dials out over
+//! the guest's own network (vmxnet3) to `10.0.2.100:7070`, an address QEMU's user-mode network answers for
+//! (`guestfwd`, ADR-0030). QEMU hands that connection's bytes to a chardev it serves on a loopback TCP port, the same
+//! on Windows, Linux and macOS hosts; the emulator is the client of that port. The agent never speaks first: the
+//! emulator (or DeviceLab, through the bridge) sends `hello` with the token. Bytes written before the guest has
+//! dialed wait in QEMU's socket until it does. One guest connection exists at a time, so the channel serves one TCP
+//! connection at a time: the next connection waits in the listen queue until the first ends.
 //!
 //! **The bridge** ([`Bridge`], for `guest_connect`) is a loopback listener that relays every connection to the
 //! channel byte for byte, both ways, closing one side when the other closes.

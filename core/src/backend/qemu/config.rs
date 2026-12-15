@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::accel::Accelerator;
 use crate::error::{Error, Result};
+use crate::macos::ProvisionConfig;
 
 /// Overrides the directory the QEMU programs are taken from. Without it they are looked up on `PATH`.
 pub const QEMU_DIR_ENV: &str = "MACOS_EMULATOR_QEMU_DIR";
@@ -21,26 +22,6 @@ pub const CPU_ENV: &str = "MACOS_EMULATOR_QEMU_CPU";
 pub const QEMU_SYSTEM: &str = "qemu-system-x86_64";
 /// The disk tool's program name.
 pub const QEMU_IMG: &str = "qemu-img";
-
-/// How QMP, QEMU's control channel, is reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QmpTransport {
-    /// A Unix socket in the device's directory (Linux and macOS).
-    Unix,
-    /// A random loopback TCP port (Windows, where Unix sockets are awkward).
-    Tcp,
-}
-
-impl QmpTransport {
-    /// Unix sockets on Linux and macOS, loopback TCP on Windows.
-    pub fn for_host() -> Self {
-        if cfg!(unix) {
-            QmpTransport::Unix
-        } else {
-            QmpTransport::Tcp
-        }
-    }
-}
 
 /// UEFI firmware: the code (read-only, shared) and the template of each device's variables store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,8 +41,8 @@ pub struct QemuConfig {
     pub accel: Option<Accelerator>,
     /// The `-cpu` value. `None`: the backend's choice for the accelerator (see `machine::cpu_model`).
     pub cpu: Option<String>,
-    /// How QMP is reached.
-    pub qmp: QmpTransport,
+    /// Getting macOS onto devices: OpenCore, recovery downloads, the OSK key, the guest agent.
+    pub provision: ProvisionConfig,
     /// How long QEMU has to open QMP after it is started.
     pub start_timeout: Duration,
     /// How long the guest has to power off after the ACPI power button, before the backend asks QEMU to quit.
@@ -79,7 +60,7 @@ impl Default for QemuConfig {
             firmware: None,
             accel: None,
             cpu: None,
-            qmp: QmpTransport::for_host(),
+            provision: ProvisionConfig::default(),
             start_timeout: Duration::from_secs(30),
             powerdown_timeout: Duration::from_secs(60),
             quit_timeout: Duration::from_secs(10),
@@ -97,6 +78,7 @@ impl QemuConfig {
             qemu_dir: var(QEMU_DIR_ENV).map(PathBuf::from),
             accel: var(ACCEL_ENV).and_then(|v| v.to_str().and_then(Accelerator::parse)),
             cpu: var(CPU_ENV).and_then(|v| v.into_string().ok()),
+            provision: ProvisionConfig::from_env(),
             ..Default::default()
         };
         if let (Some(code), Some(vars)) = (var(FIRMWARE_CODE_ENV), var(FIRMWARE_VARS_ENV)) {

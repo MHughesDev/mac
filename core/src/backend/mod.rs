@@ -12,12 +12,15 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::device::Device;
 use crate::error::Result;
 pub use crate::frames::{Frame, FramesEndpoint, Subscription};
+use crate::macos::osk::OskStore;
+use crate::macos::setup::SetupSignals;
 
 pub mod qemu;
 pub mod vz;
@@ -108,8 +111,8 @@ pub struct RuntimeInfo {
     pub applied: Applied,
     /// The screen.
     pub vnc: Option<VncEndpoint>,
-    /// The loopback TCP port of the guest channel (the host end of a virtio-serial port in the guest, which the
-    /// guest agent speaks on), when the device has one.
+    /// The loopback TCP port of the guest channel (QEMU relays the guest agent's outbound connection to
+    /// `10.0.2.100:7070` here; see `qemu::machine::GUEST_FWD_ADDR`), when the device has one.
     #[serde(default)]
     pub guest_channel: Option<u16>,
     /// The VM's process id, when there is one.
@@ -256,8 +259,8 @@ impl BackendKind {
     pub fn models(self) -> Vec<MacModel> {
         let list: &[(&str, &str)] = match self {
             BackendKind::Qemu => &[
-                ("iMacPro1,1", "iMac Pro (2017)"),
                 ("MacPro7,1", "Mac Pro (2019)"),
+                ("iMacPro1,1", "iMac Pro (2017), up to macOS 15"),
                 ("iMac20,1", "iMac 27-inch (2020)"),
                 ("MacBookPro16,1", "MacBook Pro 16-inch (2019)"),
             ],
@@ -336,7 +339,8 @@ pub trait Backend: Send + Sync {
     /// was running before the reset); otherwise it ends shut down.
     fn reset(&self, device: &Device, dir: &Path, running: bool) -> Result<()>;
     /// Makes `copy`'s files in `copy_dir` as an independent copy of the stopped device `source`'s: a full copy of
-    /// its disk (not a backing-file chain), without its snapshots. Checks first that the drive has room, and
+    /// its disk (not a backing-file chain), without its snapshots but with its own `clean` baseline taken offline (so a
+    /// reset on the copy returns to the moment of duplication). Checks first that the drive has room, and
     /// reports the fraction done (0 to 1) as it copies. On failure it removes what it made.
     fn duplicate(
         &self,
@@ -361,6 +365,29 @@ pub trait Backend: Send + Sync {
     /// The device's saved snapshots, oldest first.
     fn snapshots(&self, _device: &Device, _dir: &Path) -> Result<Vec<SnapshotInfo>> {
         not_implemented(self.kind(), "snapshots")
+    }
+    /// Checks what [`start`](Self::start) needs before the device's state changes, so a missing prerequisite (the OSK
+    /// key not entered yet, a QEMU too old for this host) leaves the device `stopped` instead of in `error`.
+    fn preflight_start(&self, _device: &Device, _dir: &Path) -> Result<()> {
+        Ok(())
+    }
+    /// Where this backend keeps the OSK key, when it needs one (QEMU does; the Virtualization framework does not).
+    fn osk_store(&self) -> Option<Arc<dyn OskStore>> {
+        None
+    }
+    /// What the host can see of the device's install (see [`crate::macos::setup`]).
+    fn setup_signals(&self, _device: &Device, _dir: &Path) -> Result<SetupSignals> {
+        Ok(SetupSignals::default())
+    }
+    /// Downloads and verifies macOS `version`'s recovery image into `cache_dir`, so a later `create` finds it. This is
+    /// what "Download macOS" does; `create` does it by itself when the image is missing.
+    fn download_recovery(&self, _version: &str, _cache_dir: &Path) -> Result<()> {
+        not_implemented(self.kind(), "download_recovery")
+    }
+    /// Ends setup for a **stopped** device: removes the installer and the provisioning disk (which holds the
+    /// token) and takes the `clean` snapshot that [`reset`](Self::reset) returns to.
+    fn finish_setup(&self, _device: &Device, _dir: &Path) -> Result<()> {
+        Ok(())
     }
     /// What the device is running with, or `None` when it is not running.
     fn runtime(&self, _device: &Device, _dir: &Path) -> Result<Option<RuntimeInfo>> {

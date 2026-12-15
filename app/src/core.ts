@@ -130,7 +130,7 @@ export interface SetupStatus {
     percent: number | null;
     message: string;
   };
-  /** Set while MAC-E3's part is a placeholder; the text says so. */
+  /** Always null now that setup is real; kept so the shape does not change. */
   stub: string | null;
 }
 
@@ -205,6 +205,8 @@ export const openReleasePage = (url: string) => invoke<void>("open_release_page"
 export const setupStatus = () => invoke<SetupStatus>("setup_status");
 export const setupStoreOsk = (key: string) => invoke<void>("setup_store_osk", { key });
 export const setupClearOsk = () => invoke<void>("setup_clear_osk");
+/** The person says macOS reached its first desktop: finish setup now. */
+export const setupComplete = (id: string) => invoke<void>("setup_complete", { id });
 export const setupStartInstall = (id: string) => invoke<void>("setup_start_install", { id });
 
 /** Tauri rejects with the command's error string; anything else is an Error. */

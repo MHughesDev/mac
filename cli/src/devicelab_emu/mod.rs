@@ -7,8 +7,9 @@
 //!   protocol sees it. [`setup`]: the seam MAC-E3's install flow plugs into. [`guest`]: the guest channel.
 //!   [`input`]: key and pointer events. [`logs`], [`time`]: the log and its timestamps.
 //!
-//! The guest channel is a virtio-serial port (`com.devicelab.guest`) served by QEMU as a loopback TCP socket, because
-//! a macOS guest under QEMU has no vsock driver and QEMU's vsock device is Linux-only. `guest_connect` relays to it
+//! The guest channel is the agent's own connection out of the guest (to `10.0.2.100:7070`, which QEMU's user-mode
+//! network relays to a loopback TCP socket), because a macOS guest under QEMU has no vsock or virtio-serial driver.
+//! `guest_connect` relays to it
 //! and says `vsock-lines`, which names the guest protocol's framing, not the carrier. See `docs/` and the README.
 
 pub mod catalog;

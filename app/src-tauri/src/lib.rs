@@ -2,7 +2,7 @@
 //!
 //! The window is a client of the core (ADR-0030, "one core per emulator"); every command here is a thin call into
 //! [`macos_emulator_core::Emulator`] or [`macos_emulator_core::DisplaySession`]. The window's own settings are in
-//! [`settings`], the screen's path to the webview in [`display`], and the placeholder for MAC-E3's OSK key and
+//! [`settings`], the screen's path to the webview in [`display`], and MAC-E3's OSK key and
 //! install flow in [`setup`].
 
 mod display;
@@ -22,19 +22,24 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 
 use display::Displays;
 use settings::WindowSettings;
-use setup::{SetupStatus, SetupStub};
+use setup::{Setup, SetupStatus};
 
 /// The emulator, or why it could not open its data directory (shown in the window instead of crashing).
 struct AppState {
-    emulator: Result<Emulator, String>,
+    emulator: Result<std::sync::Arc<Emulator>, String>,
     displays: Displays,
     settings: std::sync::Mutex<WindowSettings>,
-    setup: SetupStub,
+    setup: Setup,
 }
 
 impl AppState {
     fn emulator(&self) -> Result<&Emulator, String> {
-        self.emulator.as_ref().map_err(Clone::clone)
+        self.emulator.as_deref().map_err(Clone::clone)
+    }
+
+    /// The emulator, shared with the thread that watches an install.
+    fn emulator_arc(&self) -> Result<std::sync::Arc<Emulator>, String> {
+        self.emulator.clone()
     }
 
     fn data_dir(&self) -> Result<std::path::PathBuf, String> {
@@ -490,28 +495,33 @@ async fn open_release_page(url: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn setup_status(state: tauri::State<'_, AppState>) -> Result<SetupStatus, String> {
-    Ok(state.setup.status())
+    Ok(state.setup.status(state.emulator()?))
 }
 
 #[tauri::command]
 async fn setup_store_osk(state: tauri::State<'_, AppState>, key: String) -> Result<(), String> {
-    state.setup.store_osk(&key)
+    state.setup.store_osk(state.emulator()?, &key)
 }
 
 #[tauri::command]
 async fn setup_clear_osk(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.setup.clear_osk();
-    Ok(())
+    state.setup.clear_osk(state.emulator()?)
 }
 
 #[tauri::command]
 async fn setup_start_install(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    state.setup.start_install(&id)
+    state.setup.start_install(&state.emulator_arc()?, &id)
+}
+
+/// The person says macOS reached its first desktop: finish setup now, without the guest agent.
+#[tauri::command]
+async fn setup_complete(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.setup.complete(state.emulator()?, &id)
 }
 
 /// Opens the emulator over the per-user data directory, after applying the saved acceleration choice (the QEMU
 /// backend reads it from the environment when it is built).
-fn open_emulator() -> (Result<Emulator, String>, WindowSettings) {
+fn open_emulator(setup: &Setup) -> (Result<std::sync::Arc<Emulator>, String>, WindowSettings) {
     let store = match DeviceStore::open_default() {
         Ok(s) => s,
         Err(e) => return (Err(e.to_string()), WindowSettings::default()),
@@ -520,21 +530,34 @@ fn open_emulator() -> (Result<Emulator, String>, WindowSettings) {
     if let Some(accel) = settings.accel_env() {
         std::env::set_var(macos_emulator_core::backend::qemu::config::ACCEL_ENV, accel);
     }
-    (Ok(Emulator::for_host(store)), settings)
+    // The QEMU backend reports its downloads (OpenCore, macOS) to the wizard's progress bar.
+    let emulator = match macos_emulator_core::BackendKind::for_host() {
+        macos_emulator_core::BackendKind::Qemu => {
+            let mut config = macos_emulator_core::backend::qemu::config::QemuConfig::from_env();
+            config.provision.progress = Some(setup.sink());
+            Emulator::new(
+                store,
+                Box::new(macos_emulator_core::backend::qemu::QemuBackend::with_config(config)),
+            )
+        }
+        _ => Emulator::for_host(store),
+    };
+    (Ok(std::sync::Arc::new(emulator)), settings)
 }
 
 /// Starts the window.
 pub fn run() {
     // An installed copy carries its own QEMU and guest agent package (MAC-E6): used unless MACOS_EMULATOR_QEMU_DIR / MACOS_EMULATOR_AGENT_PKG say otherwise.
     macos_emulator_core::bundled::use_bundled_resources();
-    let (emulator, settings) = open_emulator();
+    let setup = Setup::default();
+    let (emulator, settings) = open_emulator(&setup);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             emulator,
             displays: Displays::default(),
             settings: std::sync::Mutex::new(settings),
-            setup: SetupStub::default(),
+            setup,
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -564,6 +587,7 @@ pub fn run() {
             setup_store_osk,
             setup_clear_osk,
             setup_start_install,
+            setup_complete,
         ])
         .run(tauri::generate_context!())
         .expect("the macOS Emulator window failed to start");

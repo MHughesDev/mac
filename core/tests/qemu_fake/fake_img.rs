@@ -13,6 +13,9 @@ pub struct FakeSnapshot {
     pub name: String,
     pub vm_state_size: u64,
     pub date_sec: u64,
+    /// The disk's `content` when the snapshot was taken (a stand-in for the disk's bytes).
+    #[serde(default)]
+    pub content: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -21,6 +24,12 @@ pub struct FakeImage {
     pub virtual_size: u64,
     pub backing: Option<(String, String)>,
     pub snapshots: Vec<FakeSnapshot>,
+    /// What `info` reports as the bytes on the host (tests set it to play an install).
+    #[serde(default)]
+    pub actual_size: u64,
+    /// A stand-in for the disk's bytes: `convert` keeps it, `snapshot -c` saves it, `snapshot -a` puts it back.
+    #[serde(default)]
+    pub content: String,
 }
 
 impl FakeImage {
@@ -105,10 +114,20 @@ pub fn main(args: Vec<String>) {
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())))
                 .len();
             log(&dst, &args);
+            // A raw source (the OpenCore and provisioning disks) is kept beside the result so tests can read the
+            // FAT volume the backend built.
+            if value("-f").as_deref() == Some("raw") {
+                let mut keep = dst.clone().into_os_string();
+                keep.push(".raw");
+                fs::copy(&src, PathBuf::from(keep)).unwrap();
+            }
             // Like the real one: a qcow2 source becomes a flat qcow2 (no backing file, and no internal snapshots
             // since there is no `-l`); anything else is raw, as long as it is.
             let mut img = match FakeImage::load(&src) {
-                Some(src_img) => FakeImage::new(src_img.virtual_size),
+                Some(src_img) => FakeImage {
+                    content: src_img.content,
+                    ..FakeImage::new(src_img.virtual_size)
+                },
                 None => FakeImage::new(len),
             };
             img.backing = None;
@@ -137,8 +156,7 @@ pub fn main(args: Vec<String>) {
                         "actual-size": std::env::var("FAKE_IMG_ACTUAL_SIZE")
                             .ok()
                             .and_then(|v| v.parse::<u64>().ok())
-                            .or_else(|| fs::metadata(&file).ok().map(|m| m.len()))
-                            .unwrap_or(0),
+                            .unwrap_or(img.actual_size),
                     });
                     if let Some((b, _)) = &img.backing {
                         v["backing-filename"] = json!(b);
@@ -195,12 +213,14 @@ pub fn main(args: Vec<String>) {
                     name,
                     vm_state_size: 0,
                     date_sec: now(),
+                    content: img.content.clone(),
                 });
             } else if let Some(name) = value("-a") {
-                if !img.snapshots.iter().any(|s| s.name == name) {
-                    fail(&format!(
+                match img.snapshots.iter().find(|s| s.name == name) {
+                    Some(s) => img.content = s.content.clone(),
+                    None => fail(&format!(
                         "Could not apply snapshot '{name}': No such file or directory"
-                    ));
+                    )),
                 }
             } else if let Some(name) = value("-d") {
                 let before = img.snapshots.len();
