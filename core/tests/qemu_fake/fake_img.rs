@@ -105,7 +105,26 @@ pub fn main(args: Vec<String>) {
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())))
                 .len();
             log(&dst, &args);
-            FakeImage::new(len).save(&dst);
+            // Like the real one: a qcow2 source becomes a flat qcow2 (no backing file, and no internal snapshots
+            // since there is no `-l`); anything else is raw, as long as it is.
+            let mut img = match FakeImage::load(&src) {
+                Some(src_img) => FakeImage::new(src_img.virtual_size),
+                None => FakeImage::new(len),
+            };
+            img.backing = None;
+            if args.iter().any(|a| a == "-p") {
+                // `-p` rewrites one line with carriage returns.
+                for pct in ["0.00", "25.00", "50.00", "75.00", "100.00"] {
+                    print!("    ({pct}/100%)\r");
+                }
+                println!();
+            }
+            if std::env::var_os("FAKE_IMG_CONVERT_FAILS").is_some() {
+                // A partial file is left behind, as a real failure can.
+                img.save(&dst);
+                fail("error while writing the copy");
+            }
+            img.save(&dst);
         }
         Some("info") => {
             let file = PathBuf::from(positional[0]);
@@ -115,7 +134,15 @@ pub fn main(args: Vec<String>) {
                         "filename": file.display().to_string(),
                         "format": "qcow2",
                         "virtual-size": img.virtual_size,
+                        "actual-size": std::env::var("FAKE_IMG_ACTUAL_SIZE")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                            .or_else(|| fs::metadata(&file).ok().map(|m| m.len()))
+                            .unwrap_or(0),
                     });
+                    if let Some((b, _)) = &img.backing {
+                        v["backing-filename"] = json!(b);
+                    }
                     if !img.snapshots.is_empty() {
                         v["snapshots"] = img
                             .snapshots

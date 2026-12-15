@@ -106,3 +106,39 @@ fn boots_the_firmware_and_shows_a_screen() {
     emu.delete(&d.id).unwrap();
     assert!(emu.list().unwrap().is_empty());
 }
+
+/// A duplicate through the real `qemu-img`: its own full disk, the source's snapshot left behind, and progress.
+#[test]
+fn duplicate_copies_the_disk_without_snapshots() {
+    if std::env::var_os("MACOS_EMULATOR_REAL_QEMU").is_none() {
+        eprintln!("skipped: set MACOS_EMULATOR_REAL_QEMU=1 to run against real QEMU");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let store = DeviceStore::open(tmp.path()).unwrap();
+    let emu = Emulator::new(
+        store.clone(),
+        Box::new(QemuBackend::with_config(QemuConfig::from_env())),
+    );
+    let mut spec = DeviceSpec::new("Source", BackendKind::Qemu);
+    spec.disk_gib = 32;
+    let d = emu.create(spec).unwrap();
+    emu.snapshot(&d.id, "before").unwrap();
+    assert_eq!(emu.snapshots(&d.id).unwrap().len(), 1);
+
+    let last = std::sync::Mutex::new(0.0f64);
+    let copy = emu
+        .duplicate(&d.id, "Copy", &|f| *last.lock().unwrap() = f)
+        .unwrap();
+    assert_eq!(*last.lock().unwrap(), 1.0);
+    assert!(emu.snapshots(&copy.id).unwrap().is_empty());
+    assert_eq!(emu.snapshots(&d.id).unwrap().len(), 1);
+    let disk = store.device_dir(&copy.id).unwrap().join("disk.qcow2");
+    let info = std::process::Command::new("qemu-img")
+        .args(["info", "--output=json"])
+        .arg(&disk)
+        .output()
+        .unwrap();
+    let json = String::from_utf8_lossy(&info.stdout);
+    assert!(!json.contains("backing-filename"), "{json}");
+}

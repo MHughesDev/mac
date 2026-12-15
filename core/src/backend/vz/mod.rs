@@ -715,6 +715,53 @@ impl Backend for VzBackend {
         Ok(self.live_run(device).map(|r| r.info.clone()))
     }
 
+    fn duplicate(
+        &self,
+        _source: &Device,
+        source_dir: &Path,
+        _copy: &Device,
+        copy_dir: &Path,
+        progress: &dyn Fn(f64),
+    ) -> Result<()> {
+        // The bundle's own files, each a full file of its own: an APFS clone where the volume has them (instant,
+        // sharing blocks until either changes), else a plain copy with progress after a check for room. The
+        // copy gets no snapshots, no shared folder and no `config.json` (so a new NAT address); it is the same
+        // installed Mac otherwise, setup state included.
+        std::fs::create_dir_all(copy_dir).map_err(|e| Error::io(copy_dir, e))?;
+        let result = (|| {
+            crate::disk::clone_or_copy(
+                &source_dir.join(files::DISK),
+                &copy_dir.join(files::DISK),
+                &|f| progress(f * 0.99),
+            )?;
+            for f in [
+                files::AUXILIARY,
+                files::HARDWARE_MODEL,
+                files::MACHINE_ID,
+                files::VZ_JSON,
+            ] {
+                let from = source_dir.join(f);
+                if from.exists() {
+                    crate::disk::clone_or_copy(&from, &copy_dir.join(f), &|_| {})?;
+                }
+            }
+            progress(1.0);
+            Ok(())
+        })();
+        if result.is_err() {
+            for f in [
+                files::DISK,
+                files::AUXILIARY,
+                files::HARDWARE_MODEL,
+                files::MACHINE_ID,
+                files::VZ_JSON,
+            ] {
+                let _ = files::remove_file(&copy_dir.join(f));
+            }
+        }
+        result
+    }
+
     fn delete(&self, device: &Device, dir: &Path) -> Result<()> {
         self.shut_down(device, false, Duration::from_secs(1))?;
         for f in [
@@ -932,5 +979,50 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
             }
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use crate::spec::DeviceSpec;
+
+    #[test]
+    fn a_duplicate_has_its_own_disk_and_none_of_the_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(src.join(files::SNAPSHOTS).join("s1")).unwrap();
+        for (f, body) in [
+            (files::DISK, "disk"),
+            (files::AUXILIARY, "aux"),
+            (files::HARDWARE_MODEL, "hw"),
+            (files::MACHINE_ID, "id"),
+            (files::VZ_JSON, "{\"installed\":true}"),
+            ("config.json", "{\"mac_address\":\"x\"}"),
+        ] {
+            std::fs::write(src.join(f), body).unwrap();
+        }
+        let kind = BackendKind::Vz;
+        let device = Device::new(DeviceSpec::new("vz", kind), kind);
+        let seen = std::sync::Mutex::new(Vec::new());
+        VzBackend::new()
+            .duplicate(&device, &src, &device, &dst, &|f| {
+                seen.lock().unwrap().push(f)
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dst.join(files::DISK)).unwrap(),
+            "disk"
+        );
+        assert!(files::read_meta(&dst).installed);
+        assert!(!dst.join(files::SNAPSHOTS).exists());
+        assert!(!dst.join("config.json").exists());
+        assert_eq!(seen.lock().unwrap().last(), Some(&1.0));
+        // Changing the copy leaves the source alone.
+        std::fs::write(dst.join(files::DISK), "changed").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(src.join(files::DISK)).unwrap(),
+            "disk"
+        );
     }
 }

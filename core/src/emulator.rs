@@ -74,6 +74,40 @@ impl Emulator {
         Ok(device)
     }
 
+    /// Duplicates a stopped device under `name`: the same settings and a full, independent copy of its disk
+    /// (never a backing-file chain), without its snapshots. The drive must have room for the copy; `progress`
+    /// gets the fraction done (0 to 1) while the disk copies. The copy ends `stopped`; when anything fails
+    /// nothing is kept.
+    pub fn duplicate(&self, id: &DeviceId, name: &str, progress: &dyn Fn(f64)) -> Result<Device> {
+        let source = self.store.get(id)?;
+        if !matches!(
+            source.state,
+            DeviceState::Stopped | DeviceState::Error | DeviceState::Quarantined
+        ) {
+            return Err(Error::InvalidSpec(format!(
+                "stop the device before duplicating it; it is {}",
+                source.state
+            )));
+        }
+        let mut spec = source.spec.clone();
+        spec.name = name.to_string();
+        self.check_spec(&spec)?;
+        let mut copy = Device::with_id(DeviceId::random(), spec, self.backend.kind());
+        self.store.save(&copy)?;
+        let source_dir = self.store.device_dir(&source.id)?;
+        let copy_dir = self.store.device_dir(&copy.id)?;
+        if let Err(e) = self
+            .backend
+            .duplicate(&source, &source_dir, &copy, &copy_dir, progress)
+        {
+            let _ = self.store.remove(&copy.id);
+            return Err(e);
+        }
+        copy.state = copy.state.apply(Event::Created)?;
+        self.store.save(&copy)?;
+        Ok(copy)
+    }
+
     /// The spec rules: the core's limits, and the newest macOS this backend runs.
     fn check_spec(&self, spec: &DeviceSpec) -> Result<()> {
         spec.validate()?;

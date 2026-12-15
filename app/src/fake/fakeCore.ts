@@ -67,6 +67,9 @@ export interface FakeCoreHandle {
   guestCopy(text: string): void;
   /** Closes the open screen as if the VM had stopped. */
   dropScreen(): void;
+  /** While true, a duplicate stops at 40% until `releaseDuplicate` is called (so a test can see the progress). */
+  holdDuplicate: boolean;
+  releaseDuplicate(): void;
   devices(): Device[];
 }
 
@@ -239,8 +242,14 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
       paint(true);
     },
     dropScreen: () => closeScreen("the connection closed"),
+    holdDuplicate: false,
+    releaseDuplicate() {
+      handle.holdDuplicate = false;
+      releaseHeld?.();
+    },
     devices: () => devices,
   };
+  let releaseHeld: (() => void) | undefined;
   window.__fakeCore = handle;
 
   const find = (idv: string): Device => {
@@ -293,9 +302,23 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
         }
         case "duplicate_device": {
           const src = find(a.id as string);
+          if (!["stopped", "error", "quarantined"].includes(src.state))
+            throw `invalid device spec: stop the device before duplicating it; it is ${src.state}`;
           const spec = structuredClone(src.spec);
           spec.name = a.name as string;
           validate(spec);
+          // The real core reports the disk copy's progress over a channel while it works.
+          const report = (fraction: number) => (a.onProgress as unknown as { onmessage: (m: { fraction: number }) => void }).onmessage({ fraction });
+          const tick = () => new Promise((r) => setTimeout(r, 15));
+          for (const f of [0, 0.2, 0.4]) {
+            report(f);
+            await tick();
+          }
+          if (handle.holdDuplicate) await new Promise<void>((r) => (releaseHeld = r));
+          for (const f of [0.7, 1]) {
+            report(f);
+            await tick();
+          }
           return structuredClone(add(spec, "stopped"));
         }
         case "delete_device": {
