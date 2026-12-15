@@ -29,6 +29,13 @@ pub enum Error {
         backend: &'static str,
         message: String,
     },
+    /// There is not enough free disk space for what was asked (copying a device's disk).
+    #[error("not enough free disk space: {} needed, {} free on the drive holding {}", gib(.needed), gib(.available), .path.display())]
+    InsufficientSpace {
+        path: PathBuf,
+        needed: u64,
+        available: u64,
+    },
     /// The device spec breaks a rule; the message says which.
     #[error("invalid device spec: {0}")]
     InvalidSpec(String),
@@ -73,6 +80,11 @@ pub enum Error {
         #[source]
         source: serde_json::Error,
     },
+}
+
+/// Bytes as GiB with one decimal, for messages.
+fn gib(bytes: &u64) -> String {
+    format!("{:.1} GiB", *bytes as f64 / (1u64 << 30) as f64)
 }
 
 impl Error {

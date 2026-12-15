@@ -115,6 +115,27 @@ test.describe("the device manager", () => {
     await expect(row).toContainText("8 CPU, 8 GiB, 100 GiB");
   });
 
+  test("a duplicate shows its progress while the disk copies", async ({ page }) => {
+    await manager(page);
+    await page.evaluate(() => {
+      if (window.__fakeCore) window.__fakeCore.holdDuplicate = true;
+    });
+    await page.getByRole("button", { name: "Duplicate Tahoe clean", exact: true }).click();
+    const bar = page.getByRole("progressbar", { name: "Duplicate progress" });
+    await expect(bar).toHaveAttribute("aria-valuenow", "40");
+    await expect(page.getByRole("region", { name: "Duplicating" })).toContainText("Copying Tahoe clean to Tahoe clean copy (40%)");
+    await shot(page, "16-duplicate-progress");
+    await page.evaluate(() => window.__fakeCore?.releaseDuplicate());
+    await expect(page.getByTestId("device-row-Tahoe clean copy")).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect(page.getByText("The copy has its own copy of the disk and no snapshots.")).toBeVisible();
+  });
+
+  test("a running device cannot be duplicated", async ({ page }) => {
+    await manager(page);
+    await expect(page.getByRole("button", { name: "Duplicate Sequoia dev", exact: true })).toBeDisabled();
+  });
+
   test("duplicates and deletes with a confirmation", async ({ page }) => {
     await manager(page);
     await page.getByRole("button", { name: "Duplicate Tahoe clean", exact: true }).click();

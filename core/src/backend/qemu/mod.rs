@@ -740,6 +740,45 @@ impl Backend for QemuBackend {
         remove_if_exists(&dir.join(PROVISION_FILE))
     }
 
+    fn duplicate(
+        &self,
+        _source: &Device,
+        source_dir: &Path,
+        _copy: &Device,
+        copy_dir: &Path,
+        progress: &dyn Fn(f64),
+    ) -> Result<()> {
+        let img = self.img()?;
+        let (disk, vars) = (source_dir.join(DISK_FILE), source_dir.join(VARS_FILE));
+        let info = img.info(&disk, Some("qcow2"))?;
+        // The copy is flat: an overlay on the person's image grows to hold what it was reading from there, so
+        // the room needed is the whole chain's bytes (an upper bound: the copy skips unallocated space).
+        let mut needed = info.actual_size;
+        let mut next = info.backing_filename;
+        for _ in 0..8 {
+            let Some(name) = next else { break };
+            let base = source_dir.join(&name);
+            let base_info = img.info(&base, None)?;
+            needed = needed.saturating_add(base_info.actual_size);
+            next = base_info.backing_filename;
+        }
+        fs::create_dir_all(copy_dir).map_err(|e| Error::io(copy_dir, e))?;
+        crate::disk::ensure_space(copy_dir, needed)?;
+        let made = [copy_dir.join(DISK_FILE), copy_dir.join(VARS_FILE)];
+        let result = (|| {
+            img.convert_qcow2_copy(&disk, &made[0], &|f| progress(f * 0.99))?;
+            img.convert_qcow2_copy(&vars, &made[1], &|_| {})?;
+            progress(1.0);
+            Ok(())
+        })();
+        if result.is_err() {
+            for f in &made {
+                let _ = fs::remove_file(f);
+            }
+        }
+        result
+    }
+
     fn start(&self, device: &Device, dir: &Path) -> Result<()> {
         // A restart (from `quarantined`, or `error` with QEMU still up) ends the old QEMU first.
         self.shut_down(device, dir, false)?;
@@ -768,31 +807,41 @@ impl Backend for QemuBackend {
                 device.spec.cpus
             ));
         }
-        let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir);
-        let cfg = MachineConfig {
-            name: device.id.0.clone(),
-            accel: choice.accel,
-            cpu: self
-                .config
-                .cpu
-                .clone()
-                .unwrap_or_else(|| machine::cpu_model(choice.accel)),
-            cpus,
-            memory_mib: device.spec.memory_mib,
-            firmware_code: absolute(&firmware.code),
-            display: device.spec.display,
-            qmp: arg_ep,
-            smbios,
-            osk,
-            installer: dir.join(INSTALLER_FILE).is_file(),
-            provision: dir.join(PROVISION_FILE).is_file(),
-            guest_channel: Some(
-                process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
-            ),
+        // The loopback ports are picked here and bound by QEMU a moment later, so another process can take one in
+        // between: when QEMU exits at once because a port is in use, pick again.
+        let mut attempt = 0;
+        let (connect_ep, guest_channel) = loop {
+            attempt += 1;
+            let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir);
+            let cfg = MachineConfig {
+                name: device.id.0.clone(),
+                accel: choice.accel,
+                cpu: self
+                    .config
+                    .cpu
+                    .clone()
+                    .unwrap_or_else(|| machine::cpu_model(choice.accel)),
+                cpus,
+                memory_mib: device.spec.memory_mib,
+                firmware_code: absolute(&firmware.code),
+                display: device.spec.display,
+                qmp: arg_ep,
+                smbios: smbios.clone(),
+                osk: osk.clone(),
+                installer: dir.join(INSTALLER_FILE).is_file(),
+                provision: dir.join(PROVISION_FILE).is_file(),
+                guest_channel: Some(
+                    process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
+                ),
+            };
+            let guest_channel = cfg.guest_channel;
+            let args = machine::build_args(&cfg);
+            match self.spawn_and_wait(device, dir, &qemu, &args, &connect_ep) {
+                Ok(()) => break (connect_ep, guest_channel),
+                Err(e) if attempt < 5 && port_in_use(&e) => continue,
+                Err(e) => return Err(e),
+            }
         };
-        let guest_channel = cfg.guest_channel;
-        let args = machine::build_args(&cfg);
-        self.spawn_and_wait(device, dir, &qemu, &args, &connect_ep)?;
         match self.finish_start(
             &img,
             device,
@@ -984,6 +1033,19 @@ pub(crate) fn plan_qmp_endpoint(
         let _ = fs::remove_file(&p);
         (QmpEndpoint::Unix(p.clone()), QmpEndpoint::Unix(p))
     }
+}
+
+/// Whether a failed start says QEMU could not bind a port it was given because something else holds it.
+fn port_in_use(e: &Error) -> bool {
+    let text = e.to_string().to_lowercase();
+    text.contains("exited at start")
+        && [
+            "address already in use",
+            "addrinuse",
+            "only one usage of each socket address",
+        ]
+        .iter()
+        .any(|m| text.contains(m))
 }
 
 /// Snapshot names go onto HMP command lines, so only a safe set of characters is allowed.

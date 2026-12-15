@@ -19,6 +19,9 @@ pub struct ImageInfo {
     pub actual_size: u64,
     #[serde(default)]
     pub snapshots: Vec<ImageSnapshot>,
+    /// The file this image is an overlay on, when it is one.
+    #[serde(rename = "backing-filename", default)]
+    pub backing_filename: Option<String>,
 }
 
 /// One internal snapshot of a qcow2 file.
@@ -137,6 +140,62 @@ impl QemuImg {
         })
     }
 
+    /// A full, independent qcow2 copy of a qcow2 file: no backing file (an overlay's chain is flattened into the
+    /// copy) and no internal snapshots (`convert` leaves them behind unless given `-l`). `progress` gets the
+    /// fraction done (0 to 1) as `-p` reports it.
+    pub fn convert_qcow2_copy(&self, src: &Path, dst: &Path, progress: &dyn Fn(f64)) -> Result<()> {
+        let mut cmd = Command::new(&self.path);
+        cmd.args(["convert", "-p", "-f", "qcow2", "-O", "qcow2"])
+            .arg(src)
+            .arg(dst)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        super::process::hide_console(&mut cmd);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| Error::backend("qemu", format!("{}: {e}", self.path.display())))?;
+        let mut stderr = child.stderr.take();
+        let err_reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(e) = stderr.as_mut() {
+                let _ = std::io::Read::read_to_string(e, &mut text);
+            }
+            text
+        });
+        if let Some(mut out) = child.stdout.take() {
+            // `-p` rewrites one line with carriage returns: `    (12.34/100%)`.
+            let mut line = Vec::new();
+            let mut buf = [0u8; 256];
+            while let Ok(n) = std::io::Read::read(&mut out, &mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for &b in &buf[..n] {
+                    if b == b'\r' || b == b'\n' {
+                        if let Some(f) = parse_progress(&String::from_utf8_lossy(&line)) {
+                            progress(f);
+                        }
+                        line.clear();
+                    } else {
+                        line.push(b);
+                    }
+                }
+            }
+        }
+        let status = child
+            .wait()
+            .map_err(|e| Error::backend("qemu", format!("{}: {e}", self.path.display())))?;
+        let stderr = err_reader.join().unwrap_or_default();
+        if !status.success() {
+            return Err(Error::backend(
+                "qemu",
+                format!("qemu-img convert failed: {}", stderr.trim()),
+            ));
+        }
+        Ok(())
+    }
+
     /// What the image is. `format`: the format to assume (`None` lets qemu-img probe, only for images the person
     /// chose). `-U` lets it read an image a running QEMU holds.
     pub fn info(&self, file: &Path, format: Option<&str>) -> Result<ImageInfo> {
@@ -174,6 +233,25 @@ impl QemuImg {
             file.as_os_str(),
         ];
         self.run(args).map(drop)
+    }
+}
+
+/// The fraction in a `qemu-img -p` line (`    (12.34/100%)`), 0 to 1.
+fn parse_progress(line: &str) -> Option<f64> {
+    let inner = line.trim().strip_prefix('(')?.strip_suffix("/100%)")?;
+    let percent: f64 = inner.parse().ok()?;
+    Some((percent / 100.0).clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_parse() {
+        assert_eq!(parse_progress("    (12.50/100%)"), Some(0.125));
+        assert_eq!(parse_progress("(100.00/100%)"), Some(1.0));
+        assert_eq!(parse_progress("something else"), None);
     }
 }
 

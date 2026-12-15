@@ -135,18 +135,34 @@ async fn update_device(
         .map_err(|e| e.to_string())
 }
 
-/// A new device with the same settings under `name`. DRIFT: the disk is not copied (the core has no disk
-/// cloning yet), so the copy installs macOS afresh.
+/// How far a duplicate has got, sent to the window while the disk copies.
+#[derive(Clone, Debug, Serialize)]
+struct DuplicateProgress {
+    /// 0 to 1.
+    fraction: f64,
+}
+
+/// A new device under `name` with the same settings and its own full copy of the stopped device's disk (no
+/// snapshots). `on_progress` gets the fraction done as the disk copies.
 #[tauri::command]
 async fn duplicate_device(
     state: tauri::State<'_, AppState>,
     id: String,
     name: String,
+    on_progress: Channel<DuplicateProgress>,
 ) -> Result<Device, String> {
-    let emulator = state.emulator()?;
-    let mut spec = emulator.get(&DeviceId(id)).map_err(|e| e.to_string())?.spec;
-    spec.name = name;
-    emulator.create(spec).map_err(|e| e.to_string())
+    let last = std::sync::Mutex::new(-1.0f64);
+    state
+        .emulator()?
+        .duplicate(&DeviceId(id), &name, &|fraction| {
+            // At most one message per percent.
+            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+            if fraction >= 1.0 || fraction - *last >= 0.01 {
+                *last = fraction;
+                let _ = on_progress.send(DuplicateProgress { fraction });
+            }
+        })
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -492,6 +492,43 @@ impl Inner {
         })
     }
 
+    // ----- open_url ---------------------------------------------------------------------------------------------
+
+    /// Revision 1.1's `open_url`: the guest agent opens the URL with its default handler (`devicelab-guest/1`'s
+    /// `open_url`), on either backend, over the same guest channel `set_display` uses.
+    pub(super) fn m_open_url(self: &Arc<Self>, rq: &mut Req) -> PResult<Value> {
+        let url = valid_url(rq.p.get("url"))?;
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let g = self.lock_idle(&dev, rq);
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "open a URL"));
+        }
+        let channel = g.rt.as_ref().and_then(|r| r.guest_channel);
+        let token = g.guest_token.clone();
+        self.run_blocking(&dev, g, rq, move |inner, _| {
+            let Some(channel) = channel else {
+                return (
+                    Err(ProtoError::failed("the device has no guest channel")),
+                    vec![],
+                );
+            };
+            match guest::call(channel, &token, "open_url", json!({"url": url}), GUEST_CALL) {
+                Ok(_) => (Ok(json!({})), vec![]),
+                Err(why) => {
+                    let why = inner.logs.redact(&why);
+                    inner.log(Some(&id), "warning", &format!("open_url: {why}"));
+                    (
+                        Err(ProtoError::failed(format!(
+                            "the guest agent did not open the URL: {why}"
+                        ))),
+                        vec![],
+                    )
+                }
+            }
+        })
+    }
+
     // ----- input ------------------------------------------------------------------------------------------------
 
     pub(super) fn m_input(self: &Arc<Self>, method: &str, rq: &mut Req) -> PResult<Value> {
@@ -698,4 +735,65 @@ fn send_text(c: &mut RfbClient, text: &str) -> Sent {
         }
     }
     Ok(())
+}
+
+/// The longest `url` `open_url` takes.
+const MAX_URL: usize = 8192;
+
+/// `open_url`'s `url`: an absolute URL (a scheme, `:`, then the rest; at most 8192 characters) with no whitespace or
+/// control characters, the same rule the guest agent applies.
+fn valid_url(v: Option<&Value>) -> PResult<String> {
+    let bad = |m: &str| ProtoError::bad_params(m.to_string());
+    let text = v
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| bad("url must be a non-empty string"))?;
+    if text.chars().count() > MAX_URL {
+        return Err(bad("url is at most 8192 characters"));
+    }
+    if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(bad("url must not contain spaces or control characters"));
+    }
+    let scheme_ok = text.split_once(':').is_some_and(|(s, _)| {
+        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    if !scheme_ok {
+        return Err(bad(
+            "url must be an absolute URL with a scheme, such as https://example.com",
+        ));
+    }
+    Ok(text.to_string())
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::valid_url;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_absolute_urls() {
+        for u in ["https://example.com/a?b=c", "mailto:a@b.c", "x-app+v1.2:/p"] {
+            assert_eq!(valid_url(Some(&json!(u))).unwrap(), u);
+        }
+    }
+
+    #[test]
+    fn refuses_the_rest() {
+        let long = format!("https://e.com/{}", "a".repeat(8192));
+        for v in [
+            json!(""),
+            json!("/just/a/path"),
+            json!("example.com"),
+            json!("1http://x"),
+            json!("ht tp://x"),
+            json!("https://x\ny"),
+            json!(5),
+            json!(long),
+        ] {
+            assert_eq!(valid_url(Some(&v)).unwrap_err().code, "bad_params", "{v}");
+        }
+        assert!(valid_url(None).is_err());
+    }
 }
