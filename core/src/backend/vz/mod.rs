@@ -725,8 +725,11 @@ impl Backend for VzBackend {
     ) -> Result<()> {
         // The bundle's own files, each a full file of its own: an APFS clone where the volume has them (instant,
         // sharing blocks until either changes), else a plain copy with progress after a check for room. The
-        // copy gets no snapshots, no shared folder and no `config.json` (so a new NAT address); it is the same
-        // installed Mac otherwise, setup state included.
+        // copy gets no snapshots from the source, no shared folder and no `config.json` (so a new NAT address); it
+        // is the same installed Mac otherwise, setup state included. Two things are made new, not copied: its
+        // `MachineIdentifier` (two running VMs must not share one; the helper writes a fresh one) and its `clean`
+        // baseline (the copy as it is now, so a reset returns here).
+        let helper = self.helper_program()?;
         std::fs::create_dir_all(copy_dir).map_err(|e| Error::io(copy_dir, e))?;
         let result = (|| {
             crate::disk::clone_or_copy(
@@ -734,17 +737,30 @@ impl Backend for VzBackend {
                 &copy_dir.join(files::DISK),
                 &|f| progress(f * 0.99),
             )?;
-            for f in [
-                files::AUXILIARY,
-                files::HARDWARE_MODEL,
-                files::MACHINE_ID,
-                files::VZ_JSON,
-            ] {
+            for f in [files::AUXILIARY, files::HARDWARE_MODEL, files::VZ_JSON] {
                 let from = source_dir.join(f);
                 if from.exists() {
                     crate::disk::clone_or_copy(&from, &copy_dir.join(f), &|_| {})?;
                 }
             }
+            let id = copy_dir.join(files::MACHINE_ID);
+            run_oneshot(
+                &helper,
+                &[
+                    "machine-id".into(),
+                    "--out".into(),
+                    id.display().to_string(),
+                ],
+                Some(Duration::from_secs(30)),
+                |_| {},
+            )?;
+            if !id.is_file() {
+                return Err(Error::backend(
+                    BACKEND,
+                    "the helper wrote no machine identifier for the copy",
+                ));
+            }
+            files::save_snapshot(copy_dir, CLEAN_SNAPSHOT, now(), None, None)?;
             progress(1.0);
             Ok(())
         })();
@@ -758,6 +774,7 @@ impl Backend for VzBackend {
             ] {
                 let _ = files::remove_file(&copy_dir.join(f));
             }
+            let _ = files::remove_dir(&copy_dir.join(files::SNAPSHOTS));
         }
         result
     }
@@ -979,50 +996,5 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
             }
             result
         }
-    }
-}
-
-#[cfg(test)]
-mod duplicate_tests {
-    use super::*;
-    use crate::spec::DeviceSpec;
-
-    #[test]
-    fn a_duplicate_has_its_own_disk_and_none_of_the_snapshots() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (src, dst) = (tmp.path().join("a"), tmp.path().join("b"));
-        std::fs::create_dir_all(src.join(files::SNAPSHOTS).join("s1")).unwrap();
-        for (f, body) in [
-            (files::DISK, "disk"),
-            (files::AUXILIARY, "aux"),
-            (files::HARDWARE_MODEL, "hw"),
-            (files::MACHINE_ID, "id"),
-            (files::VZ_JSON, "{\"installed\":true}"),
-            ("config.json", "{\"mac_address\":\"x\"}"),
-        ] {
-            std::fs::write(src.join(f), body).unwrap();
-        }
-        let kind = BackendKind::Vz;
-        let device = Device::new(DeviceSpec::new("vz", kind), kind);
-        let seen = std::sync::Mutex::new(Vec::new());
-        VzBackend::new()
-            .duplicate(&device, &src, &device, &dst, &|f| {
-                seen.lock().unwrap().push(f)
-            })
-            .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dst.join(files::DISK)).unwrap(),
-            "disk"
-        );
-        assert!(files::read_meta(&dst).installed);
-        assert!(!dst.join(files::SNAPSHOTS).exists());
-        assert!(!dst.join("config.json").exists());
-        assert_eq!(seen.lock().unwrap().last(), Some(&1.0));
-        // Changing the copy leaves the source alone.
-        std::fs::write(dst.join(files::DISK), "changed").unwrap();
-        assert_eq!(
-            std::fs::read_to_string(src.join(files::DISK)).unwrap(),
-            "disk"
-        );
     }
 }

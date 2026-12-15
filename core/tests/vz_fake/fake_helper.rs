@@ -3,14 +3,15 @@
 //! `vz` backend runs on Linux CI.
 //!
 //! - `probe`, `latest-ipsw`, `fetch`, `install` are scripted one-shots. `install` makes the bundle's files.
+//!   `machine-id --out F` writes a fresh (never repeated) machine identifier to F.
 //! - `run` serves the stdin protocol. `frame` answers a real JPEG of the screen's size (a gradient, so it is never
 //!   blank); `pointer`, `scroll`, `key` and `keys` are appended to `fake-vz.log` in the bundle; `display` resizes;
 //!   `save_state` writes a small file while paused; `boot {restore}` fails when the state file is missing.
 //! - The guest channel is a loopback listener with a minimal `devicelab-guest/1` agent behind it (token in the
 //!   bundle's `guest-token`: `hello`, `health`, `set_display_size`).
 //! - `FAKE_VZ_SCENARIO` (comma separated): `no_save_restore` (the probe and `ready` say memory cannot be saved),
-//!   `install_fails`, `exit_at_start`, `no_ready`, `boot_fails`, `ignore_stop` (a graceful stop does nothing),
-//!   `ignore_force` (only a kill ends it), `no_guest` (nobody answers on the guest channel).
+//!   `install_fails`, `machine_id_fails`, `exit_at_start`, `no_ready`, `boot_fails`, `ignore_stop` (a graceful
+//!   stop does nothing), `ignore_force` (only a kill ends it), `no_guest` (nobody answers on the guest channel).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -65,12 +66,27 @@ pub fn main(args: Vec<String>) {
             say(json!({"done": true}));
         }
         Some("install") => install(&args),
+        Some("machine-id") => machine_id(&args),
         Some("run") => run(&args),
         _ => {
             eprintln!("fake vz-helper: unknown command");
             std::process::exit(2);
         }
     }
+}
+
+/// A fresh machine identifier at `--out` (never the same twice, as the real one's random bytes are not).
+fn machine_id(args: &[String]) {
+    if scenario("machine_id_fails") {
+        say(json!({"error": "could not write the machine identifier"}));
+        std::process::exit(1);
+    }
+    let out = opt(args, "--out").expect("--out");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    fs::write(out, format!("fake-id-{}-{nanos}", std::process::id())).unwrap();
+    say(json!({"done": true}));
 }
 
 fn install(args: &[String]) {

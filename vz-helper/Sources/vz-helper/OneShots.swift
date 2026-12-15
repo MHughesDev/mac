@@ -1,4 +1,4 @@
-// The one-shot commands: probe, latest-ipsw, fetch, install. Each prints JSON lines on stdout and exits.
+// The one-shot commands: probe, latest-ipsw, fetch, install, machine-id. Each prints JSON lines on stdout and exits.
 
 import Foundation
 import Virtualization
@@ -82,6 +82,23 @@ func runFetch() -> Never {
     }
     task.resume()
     dispatchMain()
+}
+
+// MARK: - machine-id
+
+/// Writes a fresh machine identifier to `--out`. A duplicated device gets one so that two copies of a Mac can run at
+/// the same time (the identifier is the VM's identity; `install` writes the first one the same way).
+func runMachineID() -> Never {
+    guard let out = argValue("--out") else {
+        fail("usage: vz-helper machine-id --out <file>")
+    }
+    do {
+        try VZMacMachineIdentifier().dataRepresentation.write(to: URL(fileURLWithPath: out), options: .atomic)
+    } catch {
+        fail("could not write the machine identifier to \(out): \(error.localizedDescription)")
+    }
+    emit(["done": true])
+    exit(0)
 }
 
 // MARK: - install

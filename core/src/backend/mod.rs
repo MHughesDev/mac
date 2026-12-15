@@ -336,7 +336,8 @@ pub trait Backend: Send + Sync {
     /// was running before the reset); otherwise it ends shut down.
     fn reset(&self, device: &Device, dir: &Path, running: bool) -> Result<()>;
     /// Makes `copy`'s files in `copy_dir` as an independent copy of the stopped device `source`'s: a full copy of
-    /// its disk (not a backing-file chain), without its snapshots. Checks first that the drive has room, and
+    /// its disk (not a backing-file chain), without its snapshots but with its own `clean` baseline taken offline (so a
+    /// reset on the copy returns to the moment of duplication). Checks first that the drive has room, and
     /// reports the fraction done (0 to 1) as it copies. On failure it removes what it made.
     fn duplicate(
         &self,
