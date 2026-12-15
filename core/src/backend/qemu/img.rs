@@ -14,11 +14,11 @@ pub struct ImageInfo {
     #[serde(rename = "virtual-size")]
     pub virtual_size: u64,
     pub format: String,
-    #[serde(default)]
-    pub snapshots: Vec<ImageSnapshot>,
-    /// The bytes the file takes on disk (not its virtual size).
+    /// Bytes the file occupies on the host (a sparse file's allocated size).
     #[serde(rename = "actual-size", default)]
     pub actual_size: u64,
+    #[serde(default)]
+    pub snapshots: Vec<ImageSnapshot>,
     /// The file this image is an overlay on, when it is one.
     #[serde(rename = "backing-filename", default)]
     pub backing_filename: Option<String>,
@@ -115,6 +115,29 @@ impl QemuImg {
             dst.as_os_str(),
         ];
         self.run(args).map(drop)
+    }
+
+    /// Converts a macOS recovery `.dmg` to a qcow2 image (QEMU reads the DMG's partitions as one disk).
+    pub fn convert_dmg_to_qcow2(&self, src: &Path, dst: &Path) -> Result<()> {
+        let args: [&OsStr; 7] = [
+            "convert".as_ref(),
+            "-f".as_ref(),
+            "dmg".as_ref(),
+            "-O".as_ref(),
+            "qcow2".as_ref(),
+            src.as_os_str(),
+            dst.as_os_str(),
+        ];
+        self.run(args).map(drop).map_err(|e| {
+            Error::backend(
+                "qemu",
+                format!(
+                    "{e}; QEMU could not read the recovery image. Its DMG reader needs a QEMU built with DMG \
+                     support (zlib and bzip2; lzfse-compressed images need the optional dmg-lzfse module); \
+                     convert the .dmg with `dmg2img` and give the device the result as a disk image instead"
+                ),
+            )
+        })
     }
 
     /// A full, independent qcow2 copy of a qcow2 file: no backing file (an overlay's chain is flattened into the

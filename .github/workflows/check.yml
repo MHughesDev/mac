@@ -111,6 +111,10 @@ jobs:
       - run: cargo test -p macos-emulator-core --locked --test real_qemu -- --nocapture
         env:
           MACOS_EMULATOR_REAL_QEMU: "1"
+      - name: The pinned OpenCore release downloads, the config.plist builds and passes ocvalidate
+        run: cargo test -p macos-emulator-core --locked --test real_assets -- --nocapture
+        env:
+          MACOS_EMULATOR_REAL_ASSETS: "1"
   rust-check:
     # The whole workspace, window included, compiles on Windows and macOS too. macOS runs on an Intel runner:
     # Apple-silicon runner capacity is scarce, and `cargo check` compiles the same macOS code either way.
@@ -131,6 +135,8 @@ jobs:
         working-directory: app
         run: bun install --frozen-lockfile && bun run build
       - run: cargo check --workspace --all-targets --locked
+      - name: The core's unit tests (the Windows QMP argument tests run here)
+        run: cargo test -p macos-emulator-core --lib --locked
   agent:
     # The macOS guest agent's library and tests build on Linux; only the vsock
     # listener is macOS-only (see agent/README.md).

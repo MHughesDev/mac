@@ -20,6 +20,8 @@
 //! - Skips are counted and printed with their reasons. `cargo test -p macos-emulator-cli --test conformance` runs all;
 //!   an argument filters by vector name.
 
+#[path = "../../core/tests/common/mod.rs"]
+mod common;
 #[path = "../../core/tests/vz_fake/fake_helper.rs"]
 mod fake_helper;
 #[path = "../../core/tests/qemu_fake/fake_img.rs"]
@@ -164,7 +166,11 @@ fn load_vectors() -> Vec<Vector> {
 
 /// The directory with the fake programs and firmware, made once, and the environment that points the emulator at it.
 fn fake_env() -> &'static [(String, String)] {
-    static ENV: OnceLock<(tempfile::TempDir, Vec<(String, String)>)> = OnceLock::new();
+    // The fake GitHub and Apple servers stay up for the whole run: `create` downloads OpenCore and the recovery image
+    // from them (the manifest, the recovery URL and the chunklist key are the emulator's test seams).
+    type Fakes = (common::fixtures::FakeGithub, common::fixtures::FakeApple);
+    type Env = (tempfile::TempDir, Vec<(String, String)>, Fakes);
+    static ENV: OnceLock<Env> = OnceLock::new();
     &ENV.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let me = std::env::current_exe().unwrap();
@@ -179,7 +185,37 @@ fn fake_env() -> &'static [(String, String)] {
         std::fs::write(dir.path().join("code.fd"), vec![0u8; 4096]).unwrap();
         std::fs::write(dir.path().join("vars.fd"), vec![0u8; 1024]).unwrap();
         let p = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+        let github = common::fixtures::FakeGithub::start();
+        let apple = common::fixtures::FakeApple::start();
+        let asset = |a: &macos_emulator_core::macos::opencore::Asset| {
+            json!({
+                "name": a.name, "version": a.version, "url": a.url, "sha256": a.sha256,
+                "license": a.license, "bundle": a.bundle, "comment": a.comment,
+            })
+        };
+        let manifest = json!({
+            "opencore": asset(&github.manifest.opencore),
+            "kexts": github.manifest.kexts.iter().map(asset).collect::<Vec<_>>(),
+        });
+        std::fs::write(dir.path().join("assets.json"), manifest.to_string()).unwrap();
         let env = vec![
+            (
+                "MACOS_EMULATOR_ASSETS_MANIFEST".to_string(),
+                p("assets.json"),
+            ),
+            (
+                "MACOS_EMULATOR_RECOVERY_URL".to_string(),
+                apple.url().to_string(),
+            ),
+            (
+                "MACOS_EMULATOR_RECOVERY_KEY_N".to_string(),
+                common::fixtures::test_key().0.to_str_radix(16),
+            ),
+            // A key-shaped string that is not the real key.
+            (
+                "MACOS_EMULATOR_OSK".to_string(),
+                "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
+            ),
             (
                 "MACOS_EMULATOR_QEMU_DIR".to_string(),
                 dir.path().to_string_lossy().into_owned(),
@@ -187,7 +223,7 @@ fn fake_env() -> &'static [(String, String)] {
             ("MACOS_EMULATOR_FIRMWARE_CODE".to_string(), p("code.fd")),
             ("MACOS_EMULATOR_FIRMWARE_VARS".to_string(), p("vars.fd")),
         ];
-        (dir, env)
+        (dir, env, (github, apple))
     })
     .1
 }
@@ -529,6 +565,98 @@ fn launch_checks(profile: Profile) -> Result<(), String> {
     Ok(())
 }
 
+/// Headless setup, end to end on the fake QEMU: a new device is `required`; starting it makes it `in_progress`; the
+/// fake guest agent dials in and answers `health`, and the emulator, with nobody calling it, takes the `clean`
+/// baseline and moves the device to `done` (the setup event is sent too), the device still running (a stop afterwards keeps the baseline).
+fn headless_setup_check() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let ps = |r: Res<Value>| {
+        r.map_err(|e| match e {
+            Fail::Failure(m) | Fail::Skipped(m) => m,
+        })
+    };
+    let (mut child, target) = launch(Profile::Qemu, &tmp.path().join("data"), false, &[]);
+    let mut sess =
+        Session::open(&target, HashMap::new()).map_err(|_| "cannot connect".to_string())?;
+    ps(sess.rpc(
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL, "token": target.token}),
+    ))?;
+    let hello = probe_hello(&target).map_err(|_| "probe hello".to_string())?;
+    let vars = variables(&hello, &target);
+    let dev = fresh_id("setup-");
+    let r = ps(sess.rpc(
+        2,
+        "create",
+        json!({"device": dev, "spec": vars["spec"], "guest_token": GUEST_TOKEN}),
+    ))?;
+    if r.get("result").is_none() {
+        return Err(format!("create: {r}"));
+    }
+    wait_state(&mut sess, &dev, "stopped")?;
+    let setup_of = |sess: &mut Session, n: i64| -> Result<Value, String> {
+        let r = ps(sess.rpc(n, "list", json!({})))?;
+        Ok(r["result"]["devices"]
+            .as_array()
+            .and_then(|a| a.iter().find(|d| d["id"] == json!(dev)))
+            .map(|d| d["setup"].clone())
+            .unwrap_or(Value::Null))
+    };
+    let first = setup_of(&mut sess, 10)?;
+    if first != "required" {
+        return Err(format!("a new device's setup is {first}, not required"));
+    }
+    ps(sess.rpc(11, "start", json!({"device": dev})))?;
+    let during = setup_of(&mut sess, 12)?;
+    if during != "in_progress" {
+        return Err(format!(
+            "a starting device's setup is {during}, not in_progress"
+        ));
+    }
+    wait_state(&mut sess, &dev, "running")?;
+    // The emulator polls every few seconds; nobody calls anything.
+    let mut done = false;
+    for i in 0..400 {
+        if setup_of(&mut sess, 100 + i)? == "done" {
+            done = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !done {
+        return Err("setup never became done after the guest agent answered".into());
+    }
+    wait_state(&mut sess, &dev, "running")?;
+    ps(sess.rpc(599, "stop", json!({"device": dev})))?;
+    wait_state(&mut sess, &dev, "stopped")?;
+    if setup_of(&mut sess, 598)? != "done" {
+        return Err("a stop after setup undid it".into());
+    }
+    // The protocol keeps the baseline out of `snapshot_list`; the core's record says setup is done, which only
+    // happens after the `clean` snapshot of the running VM was taken.
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(
+            tmp.path()
+                .join("data/devices")
+                .join(&dev)
+                .join("device.json"),
+        )
+        .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if record["setup"] != "done" {
+        return Err(format!(
+            "the core's record says setup is {}",
+            record["setup"]
+        ));
+    }
+    drop(sess);
+    drop(child.stdin.take());
+    wait_exit(&mut child);
+    Ok(())
+}
+
 fn wait_state(s: &mut Session, dev: &str, want: &str) -> Result<(), String> {
     for i in 0..100 {
         let r = s
@@ -603,6 +731,15 @@ fn run_profile(
         Err(why) => {
             println!("FAILED  launch: {why}");
             ok = false;
+        }
+    }
+    if profile == Profile::Qemu {
+        match headless_setup_check() {
+            Ok(()) => println!("ok      setup: required, in_progress, done by itself when the guest agent answers, clean baseline taken"),
+            Err(why) => {
+                println!("FAILED  setup: {why}");
+                ok = false;
+            }
         }
     }
     let real = launch_real(profile);

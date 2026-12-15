@@ -91,7 +91,7 @@ impl Catalog {
             models: vec![Model {
                 id: "mac-q35".into(),
                 name: "Mac (QEMU q35)".into(),
-                identifier: DeviceModel("iMacPro1,1".into()),
+                identifier: DeviceModel("MacPro7,1".into()),
                 display: (1920, 1080, 1),
             }],
             ipsw_dir: None,
@@ -371,7 +371,7 @@ mod tests {
         let c = Catalog::macos_qemu();
         assert_eq!(c.images[0].id, "macos-26");
         assert!(c.image("macos-15").is_some() && c.image("macos-9").is_none());
-        assert_eq!(c.model("mac-q35").unwrap().identifier.0, "iMacPro1,1");
+        assert_eq!(c.model("mac-q35").unwrap().identifier.0, "MacPro7,1");
         assert_eq!(c.arch, "x86_64");
     }
 

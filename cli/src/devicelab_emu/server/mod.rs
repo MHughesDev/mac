@@ -34,7 +34,7 @@ use serde_json::{json, Map, Value};
 use super::catalog::{Catalog, Limits};
 use super::device::{Dev, DevState, PState};
 use super::logs::Logs;
-use super::setup::{InteractiveSetup, SetupFlow, VzSetup};
+use super::setup::{QemuSetup, SetupFlow, VzSetup};
 use super::wire::{self, Envelope, Line, PResult, ProtoError};
 use super::PROTOCOL;
 
@@ -129,7 +129,7 @@ impl ServerConfig {
         let kind = emulator.backend_kind();
         let catalog = Catalog::for_backend(kind, emulator.store().root());
         let setup: Arc<dyn SetupFlow> = match kind {
-            BackendKind::Qemu => Arc::new(InteractiveSetup),
+            BackendKind::Qemu => Arc::new(QemuSetup),
             BackendKind::Vz => Arc::new(VzSetup),
         };
         ServerConfig {

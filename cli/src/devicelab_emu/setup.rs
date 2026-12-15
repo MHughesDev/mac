@@ -90,6 +90,44 @@ impl SetupFlow for InteractiveSetup {
     }
 }
 
+/// The real QEMU flow (MAC-E3): the person (or DeviceLab's automation) installs macOS on the device's screen, the
+/// provisioning disk puts the guest agent in, and the agent dials out to the emulator over the guest's network
+/// (`guest-dialout`, `10.0.2.100:7070`, relayed by QEMU to the loopback channel). The first `health` it answers with
+/// the device's token means installation and first boot are done: the `clean` baseline is taken of the running VM,
+/// the core marks its own setup `done`, and the server sends the `setup` event. The same signal as [`VzSetup`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QemuSetup;
+
+impl SetupFlow for QemuSetup {
+    fn automatic(&self, _image: &str) -> bool {
+        false
+    }
+
+    fn finished(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        guest_token: &str,
+        guest_channel: Option<u16>,
+    ) -> bool {
+        let Some(port) = guest_channel else {
+            return false;
+        };
+        guest::call(
+            port,
+            guest_token,
+            "health",
+            serde_json::json!({}),
+            Duration::from_secs(3),
+        )
+        .is_ok()
+    }
+
+    fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
+        emulator.finish_setup_running(id).map(drop)
+    }
+}
+
 /// The setup of a Virtualization device: macOS is installed from an IPSW at `create`; at the first start a person
 /// finishes Setup Assistant and installs the guest agent from the shared folder (its `INSTALL.txt`); the setup is
 /// finished when the agent answers on vsock with the device's guest token. Then the baseline is the `clean`

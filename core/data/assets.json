@@ -1,0 +1,30 @@
+{
+  "_comment": "Pinned by url and sha256. Fetched on first use into the cache (never committed). To bump one: download it, check the release notes, update version, url and sha256 together, and run the real_assets test (it checks the generated config.plist with the release's own ocvalidate).",
+  "opencore": {
+    "name": "OpenCore",
+    "version": "1.0.8",
+    "url": "https://github.com/acidanthera/OpenCorePkg/releases/download/1.0.8/OpenCore-1.0.8-RELEASE.zip",
+    "sha256": "2011e8b7216ecb2645d97ea710df965947edd406846e92050b9bc4190be6d27b",
+    "license": "BSD-3-Clause"
+  },
+  "kexts": [
+    {
+      "name": "Lilu",
+      "version": "1.7.2",
+      "url": "https://github.com/acidanthera/Lilu/releases/download/1.7.2/Lilu-1.7.2-RELEASE.zip",
+      "sha256": "53967d7dcfaab01023a33df2e969a89522f13d6654a6a56ac4711b62dabf3ab8",
+      "license": "BSD-3-Clause",
+      "bundle": "Lilu.kext",
+      "comment": "Patch engine (RestrictEvents needs it)"
+    },
+    {
+      "name": "RestrictEvents",
+      "version": "1.1.6",
+      "url": "https://github.com/acidanthera/RestrictEvents/releases/download/1.1.6/RestrictEvents-1.1.6-RELEASE.zip",
+      "sha256": "98170dfae195ddd28b5d95e3f040125a13ca783bcb9bd1e5b8c588e217b14ee6",
+      "license": "BSD-3-Clause",
+      "bundle": "RestrictEvents.kext",
+      "comment": "revpatch=sbvmm keeps Software Update working in a VM"
+    }
+  ]
+}

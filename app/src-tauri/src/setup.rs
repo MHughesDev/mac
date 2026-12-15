@@ -1,36 +1,32 @@
-//! First-setup state for the wizard, and the install flow's progress.
+//! First-setup state for the wizard, and the install flow's progress (MAC-E3).
 //!
-//! STUB (MAC-E3): MAC-E3 owns the OSK key (kept in the OS keychain through `keyring`) and the install flow
-//! (OpenCore, downloading macOS recovery from Apple). Until it merges, these commands have the interface the
-//! window is built against, but do not do the work:
+//! - `setup_status`: whether the OSK key is stored (in the OS keychain, through the core) and how the install stands.
+//! - `setup_store_osk` / `setup_clear_osk`: the OSK key goes into the keychain, checked by format first. It is never
+//!   written to a file or a log and no message here repeats it.
+//! - `setup_start_install`: starts the device (its recovery image was downloaded and its disks made by `create`) and
+//!   watches the person's install until the core detects that it finished (`Emulator::poll_setup`), at which point
+//!   the core takes the `clean` baseline.
+//! - `setup_complete`: the person says macOS reached its first desktop; the same finish without the guest agent.
 //!
-//! - `setup_status`: reports whether the OSK key was given. The stub holds it in memory only (never on disk, never
-//!   in a log) so it is asked for again at every start.
-//! - `setup_store_osk` / `setup_clear_osk`: the in-memory stand-ins for the keychain calls.
-//! - `setup_start_install`: always fails, naming MAC-E3.
-//!
-//! To wire MAC-E3: replace the bodies below with calls into the core, keep the names and the JSON shapes
-//! (`app/src/core.ts` has the mirror types), and delete [`STUB_NOTE`].
+//! Downloads report through [`Setup::sink`], which the emulator's QEMU backend is given at start-up, so the wizard's
+//! progress bar moves while `create` downloads OpenCore and macOS.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use macos_emulator_core::macos::fetch::{Progress, ProgressSink};
+use macos_emulator_core::{DeviceId, Emulator, SetupState as CoreSetup};
 use serde::Serialize;
 
-/// Shown in the window next to anything this module stands in for.
-pub const STUB_NOTE: &str =
-    "MAC-E3 (the OSK key in the OS keychain, OpenCore and the macOS download) has not landed; \
-this part of the window is a placeholder.";
-
-/// The OSK key is a 64-character ASCII string.
-pub const OSK_LEN: usize = 64;
+/// How often the install is checked for being finished.
+const POLL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupState {
     /// Something must be given or done before a device can install macOS.
     Required,
-    /// MAC-E3's install flow is running. Nothing sets it until MAC-E3 lands.
-    #[allow(dead_code)]
+    /// A download or the install is running.
     InProgress,
     Done,
 }
@@ -49,76 +45,218 @@ pub struct SetupStatus {
     pub state: SetupState,
     pub osk_stored: bool,
     pub install: InstallProgress,
-    /// Present while this is the MAC-E3 stub.
+    /// Always `None` now that the setup is real; the field stays so the window's types do not change.
     pub stub: Option<&'static str>,
 }
 
-#[derive(Default)]
-pub struct SetupStub {
-    osk: Mutex<Option<String>>,
+struct Inner {
+    phase: &'static str,
+    percent: Option<f32>,
+    message: String,
+    /// The device whose install is being watched.
+    device: Option<String>,
 }
 
-impl SetupStub {
-    pub fn status(&self) -> SetupStatus {
-        let stored = self.osk.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-        SetupStatus {
-            state: if stored {
-                SetupState::Done
-            } else {
-                SetupState::Required
-            },
-            osk_stored: stored,
-            install: InstallProgress {
+/// The install's progress, shared between the download callbacks, the watcher thread and the commands.
+#[derive(Clone)]
+pub struct Setup {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Setup {
+            inner: Arc::new(Mutex::new(Inner {
                 phase: "idle",
                 percent: None,
                 message: "Nothing is installing.".into(),
+                device: None,
+            })),
+        }
+    }
+}
+
+impl Setup {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Receives the core's download progress.
+    pub fn sink(&self) -> ProgressSink {
+        let this = self.clone();
+        ProgressSink::new(move |p: &Progress| this.on_progress(p))
+    }
+
+    fn on_progress(&self, p: &Progress) {
+        let mut g = self.lock();
+        // A download after a finished or failed install starts a new run.
+        if g.phase != "installing" {
+            g.phase = "downloading";
+        }
+        g.percent = p.fraction().map(|f| (f * 100.0) as f32);
+        g.message = match p.stage {
+            "download" => format!("Downloading {}", p.what),
+            "verify" => format!("Checking {}", p.what),
+            _ => format!("Preparing {}", p.what),
+        };
+    }
+
+    pub fn status(&self, emulator: &Emulator) -> SetupStatus {
+        let stored = emulator.osk_stored().unwrap_or(false);
+        let g = self.lock();
+        let state = match g.phase {
+            "downloading" | "installing" => SetupState::InProgress,
+            "done" => SetupState::Done,
+            "failed" => SetupState::Required,
+            _ if stored => SetupState::Done,
+            _ => SetupState::Required,
+        };
+        SetupStatus {
+            state,
+            osk_stored: stored,
+            install: InstallProgress {
+                phase: g.phase,
+                percent: g.percent,
+                message: g.message.clone(),
             },
-            stub: Some(STUB_NOTE),
+            stub: None,
         }
     }
 
-    /// Checks the key's shape and holds it in memory.
-    pub fn store_osk(&self, key: &str) -> Result<(), String> {
-        let key = key.trim();
-        if key.len() != OSK_LEN || !key.is_ascii() {
-            return Err(format!(
-                "the OSK key is {OSK_LEN} ASCII characters; this one has {}",
-                key.chars().count()
-            ));
+    /// Checks the key's shape and puts it in the keychain. The message never repeats the key.
+    pub fn store_osk(&self, emulator: &Emulator, key: &str) -> Result<(), String> {
+        emulator.set_osk(key.trim()).map_err(|e| e.to_string())
+    }
+
+    pub fn clear_osk(&self, emulator: &Emulator) -> Result<(), String> {
+        emulator.clear_osk().map_err(|e| e.to_string())
+    }
+
+    fn set(&self, phase: &'static str, percent: Option<f32>, message: impl Into<String>) {
+        let mut g = self.lock();
+        g.phase = phase;
+        g.percent = percent;
+        g.message = message.into();
+    }
+
+    /// Starts the device and watches its setup until the core says it is done (or the device stops).
+    pub fn start_install(&self, emulator: &Arc<Emulator>, device_id: &str) -> Result<(), String> {
+        if !emulator.osk_stored().map_err(|e| e.to_string())? {
+            return Err("the OSK key is not stored yet: give it first".into());
         }
-        *self.osk.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.to_string());
+        let id = DeviceId(device_id.to_string());
+        {
+            let mut g = self.lock();
+            if g.phase == "installing" && g.device.as_deref() == Some(device_id) {
+                return Ok(());
+            }
+            g.device = Some(device_id.to_string());
+        }
+        let device = emulator.get(&id).map_err(|e| e.to_string())?;
+        if device.setup == CoreSetup::Done {
+            self.set(
+                "done",
+                Some(100.0),
+                "macOS is already set up on this device.",
+            );
+            return Ok(());
+        }
+        emulator.start(&id).map_err(|e| {
+            self.set("failed", None, e.to_string());
+            e.to_string()
+        })?;
+        self.set(
+            "installing",
+            None,
+            "Finish the macOS installer in the window. DeviceLab notices when it is done.",
+        );
+        let (this, emulator) = (self.clone(), Arc::clone(emulator));
+        std::thread::spawn(move || this.watch(&emulator, &id));
         Ok(())
     }
 
-    pub fn clear_osk(&self) {
-        *self.osk.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    fn watch(&self, emulator: &Emulator, id: &DeviceId) {
+        loop {
+            std::thread::sleep(POLL);
+            if self.lock().phase != "installing" {
+                return;
+            }
+            match emulator.poll_setup(id) {
+                Ok(CoreSetup::Done) => {
+                    self.set(
+                        "done",
+                        Some(100.0),
+                        "macOS is installed. The clean baseline is taken.",
+                    );
+                    return;
+                }
+                Ok(_) => {
+                    // The person stopped the device: the install is no longer being watched.
+                    let running = emulator
+                        .get(id)
+                        .map(|d| d.state == macos_emulator_core::DeviceState::Running)
+                        .unwrap_or(false);
+                    if !running {
+                        self.set(
+                            "idle",
+                            None,
+                            "The device was stopped before setup finished.",
+                        );
+                        return;
+                    }
+                }
+                Err(e) => {
+                    self.set("failed", None, e.to_string());
+                    return;
+                }
+            }
+        }
     }
 
-    pub fn start_install(&self, _device_id: &str) -> Result<(), String> {
-        Err(format!(
-            "installing macOS is not available yet: {STUB_NOTE}"
-        ))
+    /// The person says macOS reached its first desktop.
+    pub fn complete(&self, emulator: &Emulator, device_id: &str) -> Result<(), String> {
+        emulator
+            .complete_setup(&DeviceId(device_id.to_string()))
+            .map_err(|e| e.to_string())?;
+        self.set(
+            "done",
+            Some(100.0),
+            "macOS is installed. The clean baseline is taken.",
+        );
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use macos_emulator_core::macos::fetch::Progress;
 
     #[test]
-    fn the_stub_checks_the_key_shape_and_never_echoes_it() {
-        let s = SetupStub::default();
-        assert_eq!(s.status().state, SetupState::Required);
-        let err = s.store_osk("short").unwrap_err();
-        assert!(err.contains("64") && !err.contains("short"), "{err}");
-        assert!(s.store_osk(&"é".repeat(64)).is_err());
-        let key = "k".repeat(OSK_LEN);
-        s.store_osk(&format!("  {key}\n")).unwrap();
-        let st = s.status();
-        assert!(st.osk_stored && st.state == SetupState::Done);
-        assert!(!serde_json::to_string(&st).unwrap().contains(&key));
-        s.clear_osk();
-        assert!(!s.status().osk_stored);
-        assert!(s.start_install("id").unwrap_err().contains("MAC-E3"));
+    fn progress_becomes_a_percentage_and_a_sentence() {
+        let s = Setup::default();
+        s.sink().report(&Progress {
+            stage: "download",
+            what: "macOS Tahoe".into(),
+            done: 25,
+            total: Some(100),
+        });
+        let g = s.lock();
+        assert_eq!(g.phase, "downloading");
+        assert_eq!(g.percent, Some(25.0));
+        assert!(g.message.contains("macOS Tahoe"));
+    }
+
+    #[test]
+    fn a_download_does_not_overwrite_a_running_install() {
+        let s = Setup::default();
+        s.set("installing", None, "x");
+        s.sink().report(&Progress {
+            stage: "download",
+            what: "a".into(),
+            done: 1,
+            total: None,
+        });
+        assert_eq!(s.lock().phase, "installing");
     }
 }

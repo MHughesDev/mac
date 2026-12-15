@@ -1,7 +1,7 @@
 //! The QEMU backend: macOS as an x86_64 guest under QEMU, on Windows, Linux and Intel Macs.
 //!
 //! - **Machine** ([`machine`]): q35, a Haswell-class Intel CPU, an AHCI disk, a vmxnet3 NIC, USB keyboard and
-//!   tablet, VGA, VNC on loopback with a password, QMP on a Unix socket (loopback TCP on Windows).
+//!   tablet, VGA, the Apple SMC, VNC on loopback with a password, QMP on a Unix-domain socket (also on Windows).
 //! - **Acceleration** ([`accel`]): KVM on Linux, WHPX on Windows, HVF on Intel Macs; TCG otherwise, reported as
 //!   `slow` in the device's [`RuntimeInfo`].
 //! - **Disks** ([`img`]): qcow2 made and grown with `qemu-img`; the UEFI variables are a qcow2 copy of the
@@ -12,7 +12,11 @@
 //! - **Resources**: the spec's CPUs (at most the host's), memory and disk size are applied, and what QEMU reports
 //!   back over QMP is the device's [`Applied`].
 //!
-//! OpenCore, the Apple SMC key and getting macOS are MAC-E3: until then a device boots the UEFI firmware alone.
+//! - **Getting macOS** (MAC-E3, [`crate::macos`]): `create` builds the device's OpenCore disk (with its own SMBIOS
+//!   identity), downloads the recovery image from Apple when asked for one and turns it into the installer disk, and
+//!   builds the provisioning disk (guest agent and token). `start` needs the OSK key from the keychain. When setup
+//!   is done, the installer and provisioning disks are dropped and the `clean` snapshot is taken.
+//!
 //! macOS guests stop at macOS 26, the last release for Intel.
 //!
 //! Files in the device's directory:
@@ -20,9 +24,13 @@
 //! ```text
 //! disk.qcow2       the system disk (snapshots live inside it)
 //! efi-vars.qcow2   the UEFI variables
+//! opencore.qcow2   the OpenCore disk (read-only to the guest)
+//! smbios.json      the device's synthetic Mac identity
+//! installer.qcow2  the recovery installer (an overlay on the cached image); removed when setup is done
+//! provision.qcow2  the guest agent and token; removed when setup is done
 //! runtime.json     while running: the accelerator, the applied resources, VNC and QMP endpoints (owner-only)
 //! qemu.pid         while running: QEMU's process id
-//! qmp.sock         while running, on Linux and macOS: QMP
+//! qmp.sock         while running: QMP (a Unix-domain socket on every host, Windows included)
 //! qemu.log         QEMU's own messages from the last start
 //! serial.log       the guest's serial console
 //! ```
@@ -33,21 +41,24 @@ pub mod img;
 pub mod machine;
 pub mod process;
 pub mod qmp;
+pub mod version;
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use self::accel::{AccelChoice, Accelerator};
-use self::config::{QemuConfig, QmpTransport, QEMU_IMG, QEMU_SYSTEM};
+use self::config::{QemuConfig, QEMU_IMG, QEMU_SYSTEM};
 use self::img::{QemuImg, SnapshotOp};
-use self::machine::{MachineConfig, DISK_FILE, PID_FILE, VARS_FILE};
+use self::machine::{
+    MachineConfig, DISK_FILE, INSTALLER_FILE, OPENCORE_FILE, PID_FILE, PROVISION_FILE, VARS_FILE,
+};
 use self::qmp::{Qmp, QmpEndpoint};
 use super::{
     Applied, Backend, BackendKind, HostCheck, RuntimeInfo, SnapshotInfo, StopOptions, VmExit,
@@ -55,17 +66,24 @@ use super::{
 };
 use crate::device::Device;
 use crate::error::{Error, Result};
+use crate::macos::fetch::Progress;
+use crate::macos::osk::OskStore;
+use crate::macos::setup::SetupSignals;
+use crate::macos::smbios::{OsEntropy, Smbios};
+use crate::macos::{opencore, provision, recovery};
 use crate::spec::ImageRef;
 
-/// The snapshot [`reset`](Backend::reset) returns to, when the device has one (MAC-E3 takes it after macOS is
-/// installed). Without it, reset gives the device a blank disk and fresh UEFI variables.
+/// The snapshot [`reset`](Backend::reset) returns to, when the device has one: MAC-E3 takes it when setup is done
+/// (macOS installed, first boot finished, agent provisioned), so it is the protocol's setup baseline. Without it,
+/// reset gives the device a blank disk and fresh UEFI variables (and setup starts over).
 pub const CLEAN_SNAPSHOT: &str = "clean";
 
 const RUNTIME_FILE: &str = "runtime.json";
 const QEMU_LOG: &str = "qemu.log";
 const QMP_SOCKET: &str = "qmp.sock";
+const SMBIOS_FILE: &str = "smbios.json";
 const GIB: u64 = 1024 * 1024 * 1024;
-/// Unix socket paths are limited to about 104 bytes (macOS) or 108 (Linux).
+/// Unix socket paths are limited to about 104 bytes (macOS) or 108 (Linux, Windows).
 const UNIX_PATH_MAX: usize = 100;
 /// How long a single QMP connection attempt waits for the greeting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -187,6 +205,114 @@ impl QemuBackend {
             )));
         }
         Ok(have)
+    }
+
+    // ----- getting macOS (MAC-E3) --------------------------------------------------------------------------------
+
+    fn progress(&self, stage: &'static str, what: &str, fraction_done: u64, total: Option<u64>) {
+        if let Some(sink) = &self.config.provision.progress {
+            sink.report(&Progress {
+                stage,
+                what: what.to_string(),
+                done: fraction_done,
+                total,
+            });
+        }
+    }
+
+    /// Where downloads are kept: configured, or `cache/` beside `devices/` in the data directory.
+    fn cache_dir(&self, device_dir: &Path) -> PathBuf {
+        self.config.provision.cache_dir.clone().unwrap_or_else(|| {
+            device_dir
+                .parent()
+                .and_then(Path::parent)
+                .map(|root| root.join("cache"))
+                .unwrap_or_else(|| device_dir.join("cache"))
+        })
+    }
+
+    fn osk(&self) -> Result<crate::macos::secret::Secret> {
+        self.config.provision.osk.get()?.ok_or(Error::OskRequired)
+    }
+
+    fn load_smbios(dir: &Path) -> Result<Smbios> {
+        let path = dir.join(SMBIOS_FILE);
+        let bytes = fs::read(&path).map_err(|_| {
+            Error::backend(
+                "qemu",
+                "the device has no Mac identity (smbios.json); it was made before macOS support, delete it and create it again",
+            )
+        })?;
+        serde_json::from_slice(&bytes).map_err(|source| Error::Record { path, source })
+    }
+
+    /// Downloads and verifies a recovery image into `cache` (or finds it there), and converts it to a qcow2 image
+    /// the devices layer overlays on. Returns the qcow2 path.
+    fn recovery_qcow2(&self, version: &str, cache: &Path, img: &QemuImg) -> Result<PathBuf> {
+        let release = recovery::release_for(version)?;
+        let dir = cache.join("recovery").join(release.major);
+        let mut client = recovery::RecoveryClient::new(&self.config.provision.recovery_url)
+            .with_progress(self.config.provision.progress.clone());
+        if let Some(key) = &self.config.provision.recovery_key {
+            client = client.with_public_key(key.clone());
+        }
+        let image = client.download(version, &dir)?;
+        let qcow2 = dir.join("BaseSystem.qcow2");
+        let marker = dir.join("BaseSystem.qcow2.product");
+        let current = fs::read_to_string(&marker).unwrap_or_default();
+        if !qcow2.is_file() || current.trim() != image.product {
+            self.progress("provision", release.name, 0, None);
+            let tmp = dir.join("BaseSystem.qcow2.tmp");
+            let _ = fs::remove_file(&tmp);
+            img.convert_dmg_to_qcow2(&image.dmg, &tmp)?;
+            fs::rename(&tmp, &qcow2).map_err(|e| Error::io(&qcow2, e))?;
+            fs::write(&marker, &image.product).map_err(|e| Error::io(&marker, e))?;
+        }
+        Ok(qcow2)
+    }
+
+    /// The files that make the disks a Mac: the identity, the OpenCore disk, the installer and the provisioning disk.
+    fn prepare_machine_files(&self, device: &Device, dir: &Path) -> Result<()> {
+        let img = self.img()?;
+        let cache = self.cache_dir(dir);
+        let prov = &self.config.provision;
+        let mac = machine::mac_address(&device.id.0);
+        let smbios = Smbios::generate(&device.spec.model.0, &mac, &mut OsEntropy)?;
+        let json = serde_json::to_vec_pretty(&smbios).map_err(|source| Error::Record {
+            path: dir.join(SMBIOS_FILE),
+            source,
+        })?;
+        fs::write(dir.join(SMBIOS_FILE), json).map_err(|e| Error::io(dir.join(SMBIOS_FILE), e))?;
+
+        let archives =
+            opencore::fetch_archives(&prov.manifest, &cache, prov.kexts, prov.progress.as_ref())?;
+        self.progress("provision", "OpenCore disk", 0, None);
+        opencore::build_disk(
+            &archives,
+            &smbios,
+            (device.spec.display.width, device.spec.display.height),
+            &img,
+            &dir.join(OPENCORE_FILE),
+        )?;
+
+        if let ImageRef::Recovery { version } = &device.spec.image {
+            let base = fs::canonicalize(self.recovery_qcow2(version, &cache, &img)?)
+                .map_err(|e| Error::io(&cache, e))?;
+            let info = img.info(&base, Some("qcow2"))?;
+            let installer = dir.join(INSTALLER_FILE);
+            remove_if_exists(&installer)?;
+            img.create(&installer, info.virtual_size, Some((&base, "qcow2")))?;
+        }
+
+        self.progress("provision", "guest agent disk", 0, None);
+        let pkg = prov.agent_pkg.clone().or_else(|| find_agent_pkg(&cache));
+        provision::build_disk(
+            &device.guest_token,
+            pkg.as_deref(),
+            &img,
+            &dir.join(PROVISION_FILE),
+        )?;
+        Ok(())
     }
 
     // ----- runtime state -----------------------------------------------------------------------------------------
@@ -344,29 +470,9 @@ impl QemuBackend {
     }
 
     /// Where QMP will listen: as QEMU is told (relative to the device directory when possible) and as this process
-    /// connects to it.
-    fn qmp_endpoint(&self, device: &Device, dir: &Path) -> Result<(QmpEndpoint, QmpEndpoint)> {
-        match self.config.qmp {
-            QmpTransport::Tcp => {
-                let port = process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?;
-                Ok((QmpEndpoint::Tcp(port), QmpEndpoint::Tcp(port)))
-            }
-            QmpTransport::Unix => {
-                let in_dir = absolute(dir).join(QMP_SOCKET);
-                if in_dir.as_os_str().len() <= UNIX_PATH_MAX {
-                    let _ = fs::remove_file(&in_dir);
-                    Ok((
-                        QmpEndpoint::Unix(PathBuf::from(QMP_SOCKET)),
-                        QmpEndpoint::Unix(in_dir),
-                    ))
-                } else {
-                    // A deep data directory: the socket goes to the temporary directory instead.
-                    let p = std::env::temp_dir().join(format!("macos-emulator-{}.qmp", device.id));
-                    let _ = fs::remove_file(&p);
-                    Ok((QmpEndpoint::Unix(p.clone()), QmpEndpoint::Unix(p)))
-                }
-            }
-        }
+    /// connects to it. A Unix-domain socket on every host.
+    fn qmp_endpoint(&self, device: &Device, dir: &Path) -> (QmpEndpoint, QmpEndpoint) {
+        plan_qmp_endpoint(&absolute(dir), &device.id.0, &std::env::temp_dir())
     }
 
     /// The tail of QEMU's log, for error messages.
@@ -584,7 +690,54 @@ impl Backend for QemuBackend {
     fn create(&self, device: &Device, dir: &Path) -> Result<()> {
         self.config.tool(QEMU_SYSTEM)?;
         fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-        self.make_disks(device, dir)
+        self.make_disks(device, dir)?;
+        self.prepare_machine_files(device, dir)
+    }
+
+    fn preflight_start(&self, _device: &Device, _dir: &Path) -> Result<()> {
+        self.osk()?;
+        let qemu = self.config.tool(QEMU_SYSTEM)?;
+        let version = if cfg!(windows) {
+            version::query(&qemu)
+        } else {
+            None
+        };
+        version::check_unix_qmp(version, cfg!(windows))
+    }
+
+    fn osk_store(&self) -> Option<Arc<dyn OskStore>> {
+        Some(self.config.provision.osk.clone())
+    }
+
+    fn download_recovery(&self, version: &str, cache_dir: &Path) -> Result<()> {
+        self.recovery_qcow2(version, cache_dir, &self.img()?)
+            .map(drop)
+    }
+
+    fn setup_signals(&self, _device: &Device, dir: &Path) -> Result<SetupSignals> {
+        let installed_bytes = self
+            .img()?
+            .info(&dir.join(DISK_FILE), Some("qcow2"))?
+            .actual_size;
+        Ok(SetupSignals {
+            installed_bytes,
+            agent_ready: false,
+        })
+    }
+
+    fn finish_setup(&self, device: &Device, dir: &Path) -> Result<()> {
+        if self.is_alive(device, dir) {
+            return Err(Error::backend(
+                "qemu",
+                "stop the device before finishing setup",
+            ));
+        }
+        // The baseline first: disks only (the device is stopped), so it works under every accelerator, and a
+        // reset boots the installed system fresh.
+        self.offline_snapshot(dir, SnapshotOp::Create, CLEAN_SNAPSHOT)?;
+        // Then the installer and the disk that carries the token are no longer needed.
+        remove_if_exists(&dir.join(INSTALLER_FILE))?;
+        remove_if_exists(&dir.join(PROVISION_FILE))
     }
 
     fn duplicate(
@@ -635,7 +788,12 @@ impl Backend for QemuBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&device.id.0);
+        let osk = self.osk()?;
+        let smbios = Self::load_smbios(dir)?;
         let qemu = self.config.tool(QEMU_SYSTEM)?;
+        if cfg!(windows) {
+            version::check_unix_qmp(version::query(&qemu), true)?;
+        }
         let img = self.img()?;
         let firmware = self.config.firmware()?;
         self.fit_disk(&img, device, dir)?;
@@ -656,7 +814,7 @@ impl Backend for QemuBackend {
         let mut attempt = 0;
         let (connect_ep, guest_channel) = loop {
             attempt += 1;
-            let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir)?;
+            let (arg_ep, connect_ep) = self.qmp_endpoint(device, dir);
             let cfg = MachineConfig {
                 name: device.id.0.clone(),
                 accel: choice.accel,
@@ -670,6 +828,10 @@ impl Backend for QemuBackend {
                 firmware_code: absolute(&firmware.code),
                 display: device.spec.display,
                 qmp: arg_ep,
+                smbios: smbios.clone(),
+                osk: osk.clone(),
+                installer: dir.join(INSTALLER_FILE).is_file(),
+                provision: dir.join(PROVISION_FILE).is_file(),
                 guest_channel: Some(
                     process::free_loopback_port().map_err(|e| Error::io("127.0.0.1", e))?,
                 ),
@@ -839,10 +1001,39 @@ impl Backend for QemuBackend {
 
     fn delete(&self, device: &Device, dir: &Path) -> Result<()> {
         self.shut_down(device, dir, false)?;
-        for f in [DISK_FILE, VARS_FILE] {
+        for f in [
+            DISK_FILE,
+            VARS_FILE,
+            OPENCORE_FILE,
+            INSTALLER_FILE,
+            PROVISION_FILE,
+            SMBIOS_FILE,
+        ] {
             remove_if_exists(&dir.join(f))?;
         }
         Ok(())
+    }
+}
+
+/// Where the QMP socket goes: `qmp.sock` in the device directory (QEMU runs there, so it is passed relative, which
+/// keeps non-ASCII data directories off its command line), or, when that path would be too long for a socket, in
+/// the temporary directory. Returns the endpoint QEMU is told and the one this process connects to.
+pub(crate) fn plan_qmp_endpoint(
+    dir: &Path,
+    device_id: &str,
+    temp_dir: &Path,
+) -> (QmpEndpoint, QmpEndpoint) {
+    let in_dir = dir.join(QMP_SOCKET);
+    let _ = fs::remove_file(&in_dir);
+    if in_dir.as_os_str().len() <= UNIX_PATH_MAX {
+        (
+            QmpEndpoint::Unix(PathBuf::from(QMP_SOCKET)),
+            QmpEndpoint::Unix(in_dir),
+        )
+    } else {
+        let p = temp_dir.join(format!("macos-emulator-{device_id}.qmp"));
+        let _ = fs::remove_file(&p);
+        (QmpEndpoint::Unix(p.clone()), QmpEndpoint::Unix(p))
     }
 }
 
@@ -893,6 +1084,17 @@ fn remove_if_exists(path: &Path) -> Result<()> {
     }
 }
 
+/// The guest agent's installer package, when the person or the packaging put one in `<cache>/agent/`.
+fn find_agent_pkg(cache: &Path) -> Option<PathBuf> {
+    let mut pkgs: Vec<PathBuf> = fs::read_dir(cache.join("agent"))
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "pkg"))
+        .collect();
+    pkgs.sort();
+    pkgs.pop()
+}
+
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -933,6 +1135,21 @@ mod tests {
         for bad in ["", "a b", "x;quit", "naïve", "a\nb", &"x".repeat(129)] {
             assert!(validate_snapshot_name(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_qmp_socket_is_relative_when_the_path_is_short_and_in_temp_when_it_is_long() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (told, connect) = plan_qmp_endpoint(tmp.path(), "id-1", Path::new("/tmp"));
+        assert_eq!(told, QmpEndpoint::Unix(PathBuf::from("qmp.sock")));
+        assert_eq!(connect, QmpEndpoint::Unix(tmp.path().join("qmp.sock")));
+        // Windows' AF_UNIX paths are limited to 108 bytes too: a deep data directory moves the socket.
+        let deep = tmp.path().join("d".repeat(UNIX_PATH_MAX));
+        let temp = Path::new(r"C:\Users\Ada\AppData\Local\Temp");
+        let (told, connect) = plan_qmp_endpoint(&deep, "id-2", temp);
+        assert_eq!(told, connect);
+        let QmpEndpoint::Unix(p) = told;
+        assert!(p.starts_with(temp) && p.to_string_lossy().ends_with("macos-emulator-id-2.qmp"));
     }
 
     #[test]
