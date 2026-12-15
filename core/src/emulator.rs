@@ -75,7 +75,8 @@ impl Emulator {
     }
 
     /// Duplicates a stopped device under `name`: the same settings and a full, independent copy of its disk
-    /// (never a backing-file chain), without its snapshots. The drive must have room for the copy; `progress`
+    /// (never a backing-file chain), without its snapshots but with its own `clean` baseline (the copy as it is, so a
+    /// reset returns to the moment of duplication), and for a Virtualization device a fresh machine identifier. The drive must have room for the copy; `progress`
     /// gets the fraction done (0 to 1) while the disk copies. The copy ends `stopped`; when anything fails
     /// nothing is kept.
     pub fn duplicate(&self, id: &DeviceId, name: &str, progress: &dyn Fn(f64)) -> Result<Device> {

@@ -35,6 +35,7 @@ Each prints JSON lines on stdout and exits 0, or prints `{"error": "..."}` and e
 | `latest-ipsw` | `{"url", "build", "os_version"}`: the newest restore image this Mac supports (from Apple) |
 | `fetch --url U --out F` | `{"progress": 0..1}` lines, then `{"done": true}` |
 | `install --bundle D --ipsw F [--cpus N --memory-mb M --disk-gb G --width W --height H --ppi P]` | `{"os_version", "build"}` (read from the IPSW), `{"progress": 0..1}` lines, `{"done": true}` |
+| `machine-id --out F` | writes a fresh `VZMacMachineIdentifier` (its `dataRepresentation`) to `F`, then `{"done": true}`. A duplicated device gets one so two copies can run at once |
 
 `install` creates the bundle `D`: `Disk.img` (sparse), `AuxiliaryStorage`, `HardwareModel`, `MachineIdentifier` and
 `config.json` (`mac_address`, `os_version`, `build`), then installs macOS from the IPSW. It does not boot the guest.

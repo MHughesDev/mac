@@ -6,6 +6,7 @@
 //   vz-helper latest-ipsw
 //   vz-helper fetch   --url <url> --out <file>
 //   vz-helper install --bundle <dir> --ipsw <file> [--cpus N --memory-mb M --disk-gb G --width W --height H --ppi P]
+//   vz-helper machine-id --out <file>
 //   vz-helper run     --bundle <dir> [--share <dir>] [--cpus N --memory-mb M --width W --height H --ppi P]
 //                     [--window background|visible]
 
@@ -25,9 +26,11 @@ case "fetch":
     runFetch()
 case "install":
     runInstall()
+case "machine-id":
+    runMachineID()
 case "run":
     runVM()
 default:
-    logLine("usage: vz-helper (--version | probe | latest-ipsw | fetch ... | install ... | run ...)")
+    logLine("usage: vz-helper (--version | probe | latest-ipsw | fetch ... | install ... | machine-id ... | run ...)")
     exit(2)
 }
