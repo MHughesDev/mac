@@ -135,7 +135,15 @@ jobs:
             patchelf xz-utils squashfs-tools
       - name: macOS packages (what QEMU needs to build)
         if: runner.os == 'macOS' && matrix.qemu == 'unix'
-        run: brew install ninja pkg-config glib pixman libslirp dylibbundler
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_ENV_HINTS: '1'
+        run: |
+          # Bottles only: a formula that falls back to compiling from source would take hours here, so fail fast and say so.
+          brew config | head -20
+          brew install --force-bottle ninja pkg-config glib pixman libslirp dylibbundler
 
       # QEMU: built from the pinned source (Linux, macOS) or unpacked from the pinned Windows build, then checked.
       - name: Cache the staged QEMU
