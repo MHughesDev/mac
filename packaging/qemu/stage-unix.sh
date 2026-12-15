@@ -8,7 +8,8 @@
 # The core finds the QEMU programs in OUT_DIR/bin and the firmware in OUT_DIR/share/qemu.
 #
 # Needs (Linux): build-essential ninja-build pkg-config python3 libglib2.0-dev libpixman-1-dev libslirp-dev patchelf
-# Needs (macOS): Xcode tools and `brew install ninja pkg-config glib pixman libslirp dylibbundler`
+# Needs (macOS): Xcode tools, `brew install dylibbundler`, and ninja, pkg-config, glib, pixman and libslirp (Homebrew, or
+# a conda-forge environment whose prefix is in QEMU_DEPS_PREFIX, which is what the release workflow does)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -39,6 +40,12 @@ case "$OS" in
   Linux) flags+=(--enable-kvm) ;;
   Darwin) flags+=(--enable-hvf) ;;
 esac
+# Libraries that are not in the system (macOS CI: a conda-forge environment; see release.yml) are found there, and
+# the binaries get an rpath to it so they run from the build tree.
+deps="${QEMU_DEPS_PREFIX:-}"
+if [ -n "$deps" ]; then
+  flags+=(--extra-cflags="-I$deps/include" --extra-ldflags="-L$deps/lib -Wl,-rpath,$deps/lib")
+fi
 
 ( cd "$src" && mkdir -p build && cd build && ../configure "${flags[@]}" && ninja -j"$JOBS" && ninja install )
 
@@ -81,7 +88,9 @@ case "$OS" in
   Darwin)
     args=()
     for exe in "$OUT/bin/"*; do args+=(-x "$exe"); done
-    dylibbundler -b -cd -of "${args[@]}" -d "$OUT/lib" -p '@executable_path/../lib'
+    search=()
+    if [ -n "$deps" ]; then search=(-s "$deps/lib"); fi
+    dylibbundler -b -cd -of "${args[@]}" ${search[@]+"${search[@]}"} -d "$OUT/lib" -p '@executable_path/../lib'
     # The hypervisor entitlement lets QEMU use HVF. Signed ad hoc here; the release signs it with the Developer ID
     # (packaging/qemu/sign-macos.sh) when the secrets are present.
     for f in "$OUT/lib/"*.dylib; do codesign --force --sign - "$f"; done
