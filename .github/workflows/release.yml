@@ -142,7 +142,7 @@ jobs:
         with:
           environment-name: qemu-deps
           create-args: >-
-            pkg-config glib pixman libslirp ninja
+            python=3.12 setuptools wheel pip pkg-config glib pixman libslirp ninja
           cache-environment: true
           init-shell: none
       - name: macOS packages (dylibbundler, and where QEMU finds its libraries)
