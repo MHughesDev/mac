@@ -16,6 +16,7 @@
 //!   snapshots.
 
 pub mod backend;
+pub mod bundled;
 pub mod device;
 pub mod disk;
 pub mod display;

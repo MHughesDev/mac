@@ -83,7 +83,7 @@ cargo run -p macos-emulator-cli -- --headless
 cd app && bun install && bun run tauri dev
 ```
 
-`bun run tauri build` (in `app/`) builds a release binary. Installers (NSIS, AppImage and deb, dmg) are MAC-E6. All the checks are in [TESTING.md](TESTING.md).
+`bun run tauri build` (in `app/`) builds a release binary. The installers are built by the release workflow ([Releases](#releases)). All the checks are in [TESTING.md](TESTING.md).
 
 ## Headless mode
 
@@ -97,6 +97,88 @@ What it serves, against the emulator protocol:
 - **Guest channel:** a macOS guest under QEMU has no vsock or virtio-serial driver, so the agent dials out over the guest's own network (vmxnet3) to `10.0.2.100:7070`. QEMU's user-mode network answers for that address (`guestfwd`) and hands the connection to a chardev it serves on a loopback TCP port (`-chardev socket,...,host=127.0.0.1,server=on`); `guest_connect` relays to that port, the same on Windows, Linux and Intel Macs. The agent never speaks first: DeviceLab sends `hello` with the token (bytes written before the guest has dialed wait in QEMU until it does), one connection at a time. The address goes to the guest on the provisioning disk as `guest-dialout` (one line, `10.0.2.100:7070`) next to `guest-token`; the scripts on that disk copy both into `/Library/Application Support/DeviceLab/`. The framing is still `vsock-lines`. On Apple silicon (MAC-E7) the agent listens on vsock as before. One connection to the channel at a time. The guest token DeviceLab gives `create` is kept in `guest-token` (0600) in the device's directory and never sent anywhere.
 - **Devices:** DeviceLab chooses the device id. Each device's directory has the core's `device.json` and the protocol layer's `emu.json`. Every device is `stopped` when the process starts. The core's `quarantined` (a failed reset) is reported as `error`, and `deleting` is never shown.
 
+## Releases
+
+Every release is a GitHub release tagged `v<version>` (the version in `Cargo.toml` and `app/package.json`; the workflow refuses a tag that disagrees). `.github/workflows/release.yml` builds everything on Windows, Linux and macOS runners, installs each installer on its runner and starts the headless command from the installed copy, then publishes. Only a `v*` tag publishes. A manual run (workflow dispatch) and every pull request build and verify the same files and keep them as the `release-assets` artifact.
+
+### Asset names and checksums
+
+| File | For |
+|---|---|
+| `macOS-Emulator-<version>-windows-x64-setup.exe` | Windows 10 and 11, x64 (NSIS, per-user) |
+| `macOS-Emulator-<version>-linux-x64.deb` | Debian and Ubuntu |
+| `macOS-Emulator-<version>-linux-x64.AppImage` | other Linux distributions |
+| `macOS-Emulator-<version>-macos-x64.dmg` | Intel Macs, with QEMU |
+| `macOS-Emulator-<version>-macos-arm64.dmg` | Apple silicon (the Virtualization-framework backend, MAC-E7; no QEMU in it) |
+| `devicelab-guest-agent-<agent version>-macos-universal.pkg` | the guest agent, installed inside a macOS guest (`agent/VERSION`, see [agent/README.md](agent/README.md)) |
+| `SHA256SUMS` | the checksum of every file above |
+
+`SHA256SUMS` is the output of `sha256sum`: one line per file, `<64 lowercase hex digits>`, two spaces, the file name (no directory), sorted by name. `sha256sum -c SHA256SUMS` and `shasum -a 256 -c SHA256SUMS` read it. On Windows, compare `(Get-FileHash .\<file name>).Hash` (it prints upper case) with the file's line, ignoring case. The URL of a file is `https://github.com/MHughesDev/mac/releases/download/v<version>/<file name>`; DeviceLab's components pin that URL and the file's sha256 from `SHA256SUMS`. (The guest agent package is also inside every installer, in an `agent` folder beside `qemu`, and the emulator finds it there; DeviceLab does not need to pin it.) Assets are never replaced once published: a fix is a new version. The names are fixed in `packaging/release-assets.sh`, and the workflow fails if this table and the script disagree.
+
+### Where the command is installed
+
+DeviceLab finds the headless `macos-emulator` where its [emulator protocol](https://github.com/MHughesDev/device_lab/blob/master/docs/api/emulator-protocol.md) says. The installers put it there, next to the window's program (`macos-emulator-app`), and the release workflow checks these exact paths on each runner:
+
+| Installer | Command |
+|---|---|
+| Windows `-setup.exe` (per-user) | `%LOCALAPPDATA%\Programs\macOS Emulator\macos-emulator.exe` |
+| Linux `.deb` | `/usr/bin/macos-emulator` |
+| macOS `.dmg` (drag the app to `/Applications` or `~/Applications`) | `macOS Emulator.app/Contents/MacOS/macos-emulator` |
+
+The AppImage is not a place DeviceLab looks: set the path in DeviceLab's settings or use the `.deb`.
+
+### The guest agent package in the installers
+
+Every installer also carries the guest agent `.pkg` of the same release (built by the release's `agent` job): `agent\` beside the program on Windows, `/usr/lib/macOS Emulator/agent/` on Linux, `Contents/Resources/agent/` in the macOS app. At startup the app and the headless command point `MACOS_EMULATOR_AGENT_PKG` at it unless it is already set, which is how the guest setup finds the package; DeviceLab sets nothing. The workflow checks the file is in each installer.
+
+### QEMU in the installers
+
+The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `qemu-img`, their libraries and the UEFI firmware), so nothing else needs installing. The emulator uses it unless `MACOS_EMULATOR_QEMU_DIR` names another (the bundled folder is `qemu` beside the program on Windows, `/usr/lib/macOS Emulator/qemu/bin` on Linux, `Contents/Resources/qemu/bin` in the app on macOS). Apple silicon uses the Virtualization framework and carries no QEMU. The Apple-silicon dmg carries `vz-helper` in `Contents/MacOS`, next to `macos-emulator`, signed with `vz-helper/vz-helper.entitlements` (the virtualization entitlement; ad hoc unless a Developer ID is configured), and needs macOS 14 or later. The first time a Mac VM shows its window, macOS asks to let `vz-helper` record the screen: grant **Screen Recording** to `vz-helper` in System Settings, Privacy and Security (the helper captures the VM's window, and it is a separate program from the app, so it is listed on its own). The Apple-silicon installer is cross-built on an Intel runner, so CI checks its contents (architecture, entitlement) but cannot start it; that needs an Apple-silicon Mac.
+
+The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every download is checked against them and the build stops on a mismatch. Linux and macOS build QEMU from the pinned source release (`packaging/qemu/stage-unix.sh`); Windows unpacks the pinned QEMU for Windows installer by Stefan Weil (`packaging/qemu/stage-windows.sh`), which is QEMU 7.1 or newer (the core's QMP uses AF_UNIX there). QEMU is GPL-2.0: each installer includes its licence texts in `qemu/licenses/` and `qemu/SOURCE.txt`, which points to the corresponding source (a pinned URL and checksum, and the recipe).
+
+### Installing an unsigned build
+
+The builds are unsigned until the maintainer adds signing secrets (below). That is fine to use, but the system warns:
+
+- **Windows (SmartScreen):** "Windows protected your PC" appears for an unsigned installer. Choose **More info**, then **Run anyway**. Check the file against `SHA256SUMS` first (`Get-FileHash .\macOS-Emulator-...-setup.exe`).
+- **macOS (Gatekeeper):** open the dmg and drag the app to Applications. The first time, Control-click the app, choose **Open**, then **Open** again. If macOS says the app is damaged (a quarantined download), run `xattr -dr com.apple.quarantine "/Applications/macOS Emulator.app"`. The guest agent `.pkg` installs with `sudo installer -pkg devicelab-guest-agent-<version>-macos-universal.pkg -target /`.
+- **Linux:** `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb`, or `chmod +x` the AppImage and run it.
+
+### Update notice
+
+At startup the window asks GitHub (`/repos/MHughesDev/mac/releases/latest`: published releases only, not drafts or pre-releases) whether a newer version exists and shows a notice with a link to its release page. It never downloads or installs anything. It can be turned off in Settings, and `MACOS_EMULATOR_UPDATE_URL` points it at another server (for tests). The headless command does not check. The logic is `app/src-tauri/src/update.rs`, tested against a fake HTTP server.
+
+### Cutting a release
+
+1. In a PR, set the version in `Cargo.toml` (`[workspace.package]`) and `app/package.json`, and refresh `Cargo.lock`. Bump `agent/VERSION` and `AgentInfo.version` only when the agent changed.
+2. Merge it, then push the tag: `git tag v<version> && git push origin v<version>`.
+3. The workflow builds, verifies and publishes. Download one file and check it against `SHA256SUMS`.
+
+### Signing (optional)
+
+Signing switches on when these repository secrets exist; without them the same workflow produces unsigned builds. It never signs on a pull request.
+
+| Secret | What |
+|---|---|
+| `WINDOWS_SIGNING_PFX`, `WINDOWS_SIGNING_PFX_PASSWORD` | base64 of an Authenticode `.pfx`, and its password. `WINDOWS_TIMESTAMP_URL` is optional (default `http://timestamp.digicert.com`) |
+| `MACOS_SIGNING_P12`, `MACOS_SIGNING_P12_PASSWORD` | base64 of a `.p12` with the Developer ID Application and Developer ID Installer identities |
+| `MACOS_CODESIGN_IDENTITY`, `MACOS_INSTALLER_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` and `Developer ID Installer: Name (TEAMID)` |
+| `APPLE_NOTARY_APPLE_ID`, `APPLE_NOTARY_TEAM_ID`, `APPLE_NOTARY_PASSWORD` | optional: notarize with an Apple ID and an app-specific password |
+
+The signing paths have not run yet (no certificates exist); check the first signed release with `signtool verify /pa`, `codesign --verify --deep --strict` and `spctl -a -vv` on real machines.
+
+### Building an installer by hand
+
+```sh
+packaging/qemu/stage-unix.sh app/src-tauri/stage/qemu      # Linux or macOS; stage-windows.sh on Windows (Git Bash)
+packaging/stage-app.sh                                      # the headless command, as Tauri's sidecar
+agent/packaging/build-pkg.sh && mkdir -p app/src-tauri/stage/agent && cp agent/out/*.pkg app/src-tauri/stage/agent/   # on a Mac; any .pkg will do for a trial build
+cd app && bun install --frozen-lockfile && bun run tauri build --bundles deb --config src-tauri/tauri.bundle.conf.json
+```
+
+The installers appear in `target/release/bundle/`. For a build without QEMU, put any file in `app/src-tauri/stage/qemu/`.
+
 ## Plan
 
 | PR | What |
@@ -106,7 +188,7 @@ What it serves, against the emulator protocol:
 | MAC-E3 | Getting macOS: OpenCore, the recovery download from Apple, the install flow, first-boot provisioning of the guest agent, the OSK key in the keychain. Built: see [docs/macos-setup.md](docs/macos-setup.md). Headless setup finishes when the guest agent reports in; no real macOS install has been run on real hardware yet. |
 | MAC-E4 | Headless mode serving `devicelab-emu/1`, passing DeviceLab's conformance vectors. |
 | MAC-E5 | The window: the display with scaling and HiDPI, the toolbar, the device manager, the settings. |
-| MAC-E6 | Packaging and releases, with the guest agent `.pkg` built in the same release. |
+| MAC-E6 | Packaging and releases: installers with QEMU bundled, the guest agent `.pkg` in the same release, SHA256SUMS, an update notice. See [Releases](#releases). |
 | MAC-E7 | The Virtualization-framework backend for Apple silicon. |
 
 ## Contributing

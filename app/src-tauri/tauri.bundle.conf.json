@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "externalBin": ["binaries/macos-emulator"],
+    "resources": { "stage/qemu": "qemu", "stage/agent": "agent" },
+    "licenseFile": "../../LICENSE",
+    "longDescription": "Real macOS in a window on Windows, Linux and Intel Macs (QEMU), and on Apple silicon (Virtualization framework). Also a headless command that DeviceLab drives.",
+    "linux": {
+      "deb": { "section": "devel", "priority": "optional" }
+    },
+    "windows": {
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "languages": ["English"], "template": "windows/installer.nsi" }
+    },
+    "macOS": { "minimumSystemVersion": "12.0" }
+  }
+}

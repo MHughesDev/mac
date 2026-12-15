@@ -50,11 +50,15 @@ export type Scenario = "ready" | "first-run" | "slow" | "one-model";
 export interface FakeCoreOptions {
   scenario: Scenario;
   hostOs: string;
+  /** Pretend a newer release exists (`?update=1`). */
+  update?: boolean;
 }
 
 export interface FakeCoreHandle {
   /** Every input event the guest received, as short strings: `key 65515 down`, `pointer 10,20 b=1`. */
   inputLog: string[];
+  /** The release pages the window asked the browser to open. */
+  openedUrls: string[];
   guestClipboard: string;
   /** Whether the install steps advance on their own. Tests turn it off and call `setInstall`. */
   autoInstall: boolean;
@@ -163,6 +167,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     release_chord: "ctrl+alt",
     accelerator: "auto",
     clipboard_sync: true,
+    check_updates: true,
     setup_dismissed: opts.scenario !== "first-run",
     shared_folders: {},
   };
@@ -224,6 +229,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
 
   const handle: FakeCoreHandle = {
     inputLog: [],
+    openedUrls: [],
     guestClipboard: "",
     autoInstall: true,
     setInstall(phase, percent, message) {
@@ -447,6 +453,13 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
             note: "Saved, but not shared yet: the emulator cannot share a folder with the guest yet.",
           };
         }
+        case "check_for_update":
+          return settings.check_updates && opts.update
+            ? { current: "0.1.0", latest: "9.9.9", url: "https://github.com/MHughesDev/mac/releases/tag/v9.9.9", name: "macOS Emulator v9.9.9" }
+            : null;
+        case "open_release_page":
+          handle.openedUrls.push(String(a.url));
+          return null;
         case "get_settings":
           return structuredClone(settings);
         case "set_settings": {

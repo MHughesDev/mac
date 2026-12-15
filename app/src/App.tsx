@@ -10,6 +10,7 @@ import { Badge, Button, cx, Modal } from "./components/ui";
 import {
   type AppInfo,
   appInfo,
+  checkForUpdate,
   createDevice,
   type Device,
   type DeviceSpec,
@@ -21,6 +22,7 @@ import {
   getSettings,
   listDevices,
   listSnapshots,
+  openReleasePage,
   restoreSnapshot,
   type RuntimeView,
   runtimeInfo,
@@ -28,6 +30,7 @@ import {
   saveSnapshot,
   type SetupStatus,
   type SnapshotInfo,
+  type UpdateNotice,
   setSettings,
   setSharedFolder,
   setupClearOsk,
@@ -77,6 +80,8 @@ export function App() {
   const [epoch, setEpoch] = useState(0);
   const [captured, setCaptured] = useState(false);
   const [guestClip, setGuestClip] = useState("");
+  const [update, setUpdate] = useState<UpdateNotice | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const displayRef = useRef<DisplayHandle>(null);
 
@@ -106,6 +111,15 @@ export function App() {
     const t = setInterval(() => void refresh(), 2500);
     return () => clearInterval(t);
   }, [refresh]);
+
+  // Once, at startup: is there a newer release? Only a notice comes of it; a failed check shows nothing.
+  useEffect(() => {
+    if (!settings) return;
+    void checkForUpdate()
+      .then(setUpdate)
+      .catch(() => setUpdate(null));
+    // Only the first load of the settings: changing the toggle takes effect at the next start.
+  }, [settings === null]);
 
   // Keep a valid selection: the first running device, else the first one.
   useEffect(() => {
@@ -260,6 +274,20 @@ export function App() {
             ) : null}
           </div>
         </header>
+      ) : null}
+
+      {update && !updateDismissed && !fullscreen ? (
+        <div role="status" data-testid="update-notice" className="flex items-center gap-3 border-b border-sky-900 bg-sky-950 px-4 py-1.5 text-sm text-sky-100">
+          <span>
+            macOS Emulator {update.latest} is available (you have {update.current}).
+          </span>
+          <button type="button" className="rounded px-2 py-0.5 underline outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-sky-400" onClick={() => void openReleasePage(update.url).catch((e) => setToast({ kind: "error", text: errorText(e) }))}>
+            See what is new
+          </button>
+          <button type="button" aria-label="Dismiss" className="ml-auto rounded px-2 py-0.5 hover:text-white" onClick={() => setUpdateDismissed(true)}>
+            Dismiss
+          </button>
+        </div>
       ) : null}
 
       {view === "display" ? (

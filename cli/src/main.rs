@@ -46,6 +46,9 @@ fn banner() -> String {
 }
 
 fn main() -> ExitCode {
+    // An installed copy carries its own QEMU and guest agent package (MAC-E6): used unless MACOS_EMULATOR_QEMU_DIR / MACOS_EMULATOR_AGENT_PKG say otherwise. Done
+    // first, while the process is still single-threaded.
+    macos_emulator_core::bundled::use_bundled_resources();
     // clap ends an unknown option with status 2 and a sentence on standard error, as the protocol asks.
     let args = Args::parse();
     if args.protocols {

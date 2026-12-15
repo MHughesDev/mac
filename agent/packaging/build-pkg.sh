@@ -2,7 +2,7 @@
 # Builds the DeviceLab macOS guest agent installer package: the root daemon
 # (LaunchDaemon) and the per-user session helper (LaunchAgent).
 #
-#   VERSION=0.1.0 agent/packaging/build-pkg.sh
+#   agent/packaging/build-pkg.sh [VERSION]      (default: agent/VERSION)
 #
 # Output (in agent/out/):
 #   devicelab-guest-agent-$VERSION-macos-universal.pkg
@@ -11,13 +11,17 @@
 # The binaries are universal (arm64 + x86_64): Apple-silicon VMs (VZ) run the arm64 slice, and macOS guests
 # under QEMU (an Intel Mac model) run the x86_64 slice. The script fails if a binary lacks either slice.
 #
-# DeviceLab pins the .pkg by url and sha256 in its apple_vz components.json.
+# The release workflow (.github/workflows/release.yml) runs this, checks the
+# result with verify-pkg.py, bundles the .pkg into every installer (the
+# emulator installs it into the guests it creates) and attaches it to the
+# GitHub release v<release>.
 #
 # Signing is optional and parameterised; no secrets live in this repository.
 # Identities and the notary profile come from the build machine's keychain:
-#   CODESIGN_IDENTITY   "Developer ID Application: ..."  signs the binary (hardened runtime)
+#   CODESIGN_IDENTITY   "Developer ID Application: ..."  signs both binaries (hardened runtime)
 #   INSTALLER_IDENTITY  "Developer ID Installer: ..."    signs the .pkg
 #   NOTARY_PROFILE      a `xcrun notarytool store-credentials` profile name; notarizes and staples
+#   KEYCHAIN            optional keychain to look the identities up in (CI uses a temporary one)
 # Unset, the package is built unsigned (fine for local testing in a VM).
 set -eu
 
@@ -29,10 +33,15 @@ fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 AGENT="$(cd "$HERE/.." && pwd)"
 IDENTIFIER=dev.devicelab.guest-agent
+FILE_VERSION="$(tr -d '[:space:]' < "$AGENT/VERSION")"
 SOURCE_VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' "$AGENT/Sources/DeviceLabGuestAgent/Health.swift")"
-VERSION="${VERSION:-$SOURCE_VERSION}"
-if [ "$VERSION" != "$SOURCE_VERSION" ]; then
-	echo "VERSION=$VERSION but AgentInfo.version is $SOURCE_VERSION; bump Health.swift first" >&2
+VERSION="${1:-${VERSION:-$FILE_VERSION}}"
+if [ "$VERSION" != "$FILE_VERSION" ]; then
+	echo "version $VERSION but agent/VERSION is $FILE_VERSION; bump agent/VERSION first" >&2
+	exit 1
+fi
+if [ "$SOURCE_VERSION" != "$FILE_VERSION" ]; then
+	echo "agent/VERSION is $FILE_VERSION but AgentInfo.version (Health.swift) is $SOURCE_VERSION; bump both" >&2
 	exit 1
 fi
 
@@ -71,11 +80,15 @@ install -m 0644 "$HERE/dev.devicelab.guest-agent.plist" "$ROOT/Library/LaunchDae
 install -m 0644 "$HERE/$HELPER_IDENTIFIER.plist" "$ROOT/Library/LaunchAgents/$HELPER_IDENTIFIER.plist"
 plutil -lint "$ROOT/Library/LaunchDaemons/$IDENTIFIER.plist" "$ROOT/Library/LaunchAgents/$HELPER_IDENTIFIER.plist"
 
+set --
+if [ -n "${KEYCHAIN:-}" ]; then
+	set -- --keychain "$KEYCHAIN"
+fi
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
 	codesign --force --options runtime --timestamp --identifier "$IDENTIFIER" \
-		--sign "$CODESIGN_IDENTITY" "$LIBEXEC/devicelab-guest-agent"
+		--sign "$CODESIGN_IDENTITY" "$@" "$LIBEXEC/devicelab-guest-agent"
 	codesign --force --options runtime --timestamp --identifier "$HELPER_IDENTIFIER" \
-		--sign "$CODESIGN_IDENTITY" "$LIBEXEC/devicelab-guest-session"
+		--sign "$CODESIGN_IDENTITY" "$@" "$LIBEXEC/devicelab-guest-session"
 fi
 
 # Still both slices after signing.
@@ -88,15 +101,16 @@ pkgbuild --root "$ROOT" --scripts "$HERE/scripts" --identifier "$IDENTIFIER" \
 mkdir -p "$OUT"
 PKG="$OUT/$NAME.pkg"
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then
-	productbuild --package "$WORK/component.pkg" --sign "$INSTALLER_IDENTITY" "$PKG"
+	productbuild --package "$WORK/component.pkg" --sign "$INSTALLER_IDENTITY" "$@" "$PKG"
 else
 	productbuild --package "$WORK/component.pkg" "$PKG"
 fi
 
 if [ -n "${NOTARY_PROFILE:-}" ]; then
-	xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait
+	xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" "$@" --wait
 	xcrun stapler staple "$PKG"
 fi
 
+rm -f "$PKG.sha256"
 (cd "$OUT" && shasum -a 256 "$NAME.pkg" > "$NAME.pkg.sha256")
 cat "$OUT/$NAME.pkg.sha256"
