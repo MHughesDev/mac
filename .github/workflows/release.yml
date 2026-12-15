@@ -544,7 +544,7 @@ jobs:
         run: packaging/release-assets.sh check dist "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.agent }}"
       - name: Verify the guest agent package once more
         run: |
-          python3 agent/packaging/verify-pkg.py "dist/devicelab-guest-agent-${{ needs.version.outputs.agent }}-macos-universal.pkg" --version "${{ needs.version.outputs.agent }}"
+          python3 agent/packaging/verify-pkg.py "dist/devicelab-guest-agent-${{ needs.version.outputs.agent }}-macos-universal.pkg" --version "${{ needs.version.outputs.agent }}" --no-sidecar
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a guest agent release package before it is published, or the same package after a download.
 
-Usage: agent/packaging/verify-pkg.py <devicelab-guest-agent-<version>-macos-universal.pkg> [--version X.Y.Z]
+Usage: agent/packaging/verify-pkg.py <devicelab-guest-agent-<version>-macos-universal.pkg> [--version X.Y.Z] [--no-sidecar]
 
 Reads the product archive itself (xar, with its gzip or pbzx cpio payload), so it runs on Linux as well as macOS,
 and checks:
@@ -276,7 +276,7 @@ def is_universal_executable(data: bytes) -> bool:
     return cpus == {CPU_TYPE_ARM64, CPU_TYPE_X86_64}
 
 
-def verify(pkg: Path, version: str | None) -> list[str]:
+def verify(pkg: Path, version: str | None, sidecar: bool = True) -> list[str]:
     errors: list[str] = []
     stem = pkg.name.removesuffix(".pkg")
     match = NAME_RE.match(stem)
@@ -287,7 +287,9 @@ def verify(pkg: Path, version: str | None) -> list[str]:
     version = version or match.group(1)
 
     sums = pkg.with_name(pkg.name + ".sha256")
-    if not sums.is_file():
+    if not sidecar:
+        pass  # the release publishes SHA256SUMS instead, which the release check verifies
+    elif not sums.is_file():
         errors.append(f"missing {sums.name}")
     else:
         text = sums.read_text()
@@ -446,9 +448,10 @@ def check_scripts(entries: list[CpioEntry]) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("pkg", type=Path)
+    parser.add_argument("--no-sidecar", action="store_true", help="do not require the .sha256 file next to the package (the release's SHA256SUMS covers it)")
     parser.add_argument("--version", help="the version the package must carry (default: the one in its name)")
     args = parser.parse_args()
-    errors = verify(args.pkg, args.version)
+    errors = verify(args.pkg, args.version, sidecar=not args.no_sidecar)
     for error in errors:
         print(f"verify-pkg: {error}", file=sys.stderr)
     if not errors:
