@@ -311,6 +311,7 @@ fn hmp(st: &State, line: &str) -> String {
                 name: name.into(),
                 vm_state_size: st.memory_mib * 1024 * 1024 / 4,
                 date_sec: now(),
+                content: img.content.clone(),
             });
             String::new()
         }

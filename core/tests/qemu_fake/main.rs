@@ -132,6 +132,10 @@ fn main() {
             duplicate_makes_an_independent_full_copy,
         ),
         (
+            "reset_on_a_duplicate_returns_to_the_duplicate_time_state",
+            reset_on_a_duplicate_returns_to_the_duplicate_time_state,
+        ),
+        (
             "duplicate_flattens_an_overlay",
             duplicate_flattens_an_overlay,
         ),
@@ -1294,7 +1298,9 @@ fn duplicate_makes_an_independent_full_copy() {
     assert_ne!(h.dir(&copy), h.dir(&d));
     let disk = h.disk(&copy);
     assert!(disk.backing.is_none(), "{disk:?}");
-    assert!(disk.snapshots.is_empty(), "{disk:?}");
+    // ... but with its own `clean` baseline (the source's other snapshots stay behind).
+    let names: Vec<_> = disk.snapshots.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, [CLEAN_SNAPSHOT], "{disk:?}");
     assert_eq!(disk.virtual_size, h.disk(&d).virtual_size);
     assert!(h.dir(&copy).join("efi-vars.qcow2").exists());
     assert_eq!(
@@ -1302,7 +1308,9 @@ fn duplicate_makes_an_independent_full_copy() {
         1,
         "the source keeps its snapshots"
     );
-    assert!(h.emu.snapshots(&copy.id).unwrap().is_empty());
+    let snaps = h.emu.snapshots(&copy.id).unwrap();
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].name, CLEAN_SNAPSHOT);
 
     // Changing one does not touch the other.
     let mut grown = h.disk(&copy);
@@ -1327,6 +1335,33 @@ fn duplicate_makes_an_independent_full_copy() {
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
     assert_eq!(seen.last(), Some(&1.0));
     assert!(seen.iter().any(|f| *f > 0.0 && *f < 1.0), "{seen:?}");
+}
+
+fn reset_on_a_duplicate_returns_to_the_duplicate_time_state() {
+    let h = harness();
+    let d = h.emu.create(spec()).unwrap();
+    // The source's disk, as it is when duplicated.
+    let mut disk = h.disk(&d);
+    disk.content = "at duplicate time".into();
+    disk.save(&h.dir(&d).join("disk.qcow2"));
+    let copy = h.emu.duplicate(&d.id, "Copy", &|_| {}).unwrap();
+    assert_eq!(h.disk(&copy).content, "at duplicate time");
+    assert!(h
+        .dir(&copy)
+        .join("efi-vars.qcow2")
+        .metadata()
+        .is_ok_and(|m| m.len() > 0));
+
+    // The copy changes, and so does the source; resetting the copy undoes only the copy's changes.
+    for (dev, content) in [(&copy, "the copy changed"), (&d, "the source changed")] {
+        let mut disk = h.disk(dev);
+        disk.content = content.into();
+        disk.save(&h.dir(dev).join("disk.qcow2"));
+    }
+    assert_eq!(h.emu.reset(&copy.id).unwrap().state, DeviceState::Stopped);
+    assert!(h.tools_log(&copy).contains("snapshot -a clean"));
+    assert_eq!(h.disk(&copy).content, "at duplicate time");
+    assert_eq!(h.disk(&d).content, "the source changed");
 }
 
 fn duplicate_flattens_an_overlay() {

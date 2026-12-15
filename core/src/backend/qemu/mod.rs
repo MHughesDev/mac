@@ -768,6 +768,8 @@ impl Backend for QemuBackend {
         let result = (|| {
             img.convert_qcow2_copy(&disk, &made[0], &|f| progress(f * 0.99))?;
             img.convert_qcow2_copy(&vars, &made[1], &|_| {})?;
+            // The copy's reset baseline: what it is now, taken offline as a fresh device's is after setup.
+            self.offline_snapshot(copy_dir, SnapshotOp::Create, CLEAN_SNAPSHOT)?;
             progress(1.0);
             Ok(())
         })();

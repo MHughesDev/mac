@@ -128,9 +128,9 @@ fn boots_the_firmware_and_shows_a_screen() {
     assert!(emu.list().unwrap().is_empty());
 }
 
-/// A duplicate through the real `qemu-img`: its own full disk, the source's snapshot left behind, and progress.
+/// A duplicate through the real `qemu-img`: its own full disk, the source's snapshot left behind, its own `clean` baseline, and progress.
 #[test]
-fn duplicate_copies_the_disk_without_snapshots() {
+fn duplicate_copies_the_disk_with_its_own_baseline() {
     if std::env::var_os("MACOS_EMULATOR_REAL_QEMU").is_none() {
         eprintln!("skipped: set MACOS_EMULATOR_REAL_QEMU=1 to run against real QEMU");
         return;
@@ -152,7 +152,9 @@ fn duplicate_copies_the_disk_without_snapshots() {
         .duplicate(&d.id, "Copy", &|f| *last.lock().unwrap() = f)
         .unwrap();
     assert_eq!(*last.lock().unwrap(), 1.0);
-    assert!(emu.snapshots(&copy.id).unwrap().is_empty());
+    let snaps = emu.snapshots(&copy.id).unwrap();
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].name, "clean");
     assert_eq!(emu.snapshots(&d.id).unwrap().len(), 1);
     let disk = store.device_dir(&copy.id).unwrap().join("disk.qcow2");
     let info = std::process::Command::new("qemu-img")

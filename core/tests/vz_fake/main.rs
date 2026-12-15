@@ -61,6 +61,18 @@ fn main() {
             "a_guest_that_shuts_down_is_noticed",
             a_guest_that_shuts_down_is_noticed,
         ),
+        (
+            "a_duplicate_has_its_own_identity_and_baseline",
+            a_duplicate_has_its_own_identity_and_baseline,
+        ),
+        (
+            "reset_on_a_duplicate_returns_to_the_duplicate_time_state",
+            reset_on_a_duplicate_returns_to_the_duplicate_time_state,
+        ),
+        (
+            "a_duplicate_that_cannot_get_an_identity_keeps_nothing",
+            a_duplicate_that_cannot_get_an_identity_keeps_nothing,
+        ),
         ("failures_name_the_helper", failures_name_the_helper),
         ("check_says_what_is_missing", check_says_what_is_missing),
     ];
@@ -578,6 +590,97 @@ fn reset_returns_to_the_baseline() {
         h.emu.runtime(&d.id).unwrap().unwrap().pid,
         before.pid,
         "the same helper"
+    );
+}
+
+fn a_duplicate_has_its_own_identity_and_baseline() {
+    let h = harness();
+    let d = h.installed();
+    let src = h.dir(&d);
+    std::fs::write(src.join("Disk.img"), b"set up").unwrap();
+    h.emu.snapshot(&d.id, "mine").unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let copy = h
+        .emu
+        .duplicate(&d.id, "Fake copy", &|f| seen.borrow_mut().push(f))
+        .unwrap();
+    let dst = h.dir(&copy);
+    assert_eq!(copy.state, DeviceState::Stopped);
+    assert_eq!(std::fs::read(dst.join("Disk.img")).unwrap(), b"set up");
+    for f in ["AuxiliaryStorage", "HardwareModel", "vz.json"] {
+        assert_eq!(
+            std::fs::read(dst.join(f)).unwrap(),
+            std::fs::read(src.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+    // A fresh machine identifier from the helper, not the source's.
+    let (id_src, id_dst) = (
+        std::fs::read(src.join("MachineIdentifier")).unwrap(),
+        std::fs::read(dst.join("MachineIdentifier")).unwrap(),
+    );
+    assert!(!id_dst.is_empty());
+    assert_ne!(id_dst, id_src, "two copies must not share an identifier");
+    assert!(!dst.join("config.json").exists(), "a new NAT address");
+    // None of the source's snapshots, but its own `clean` baseline.
+    let names: Vec<_> = h
+        .emu
+        .snapshots(&copy.id)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(names, [CLEAN_SNAPSHOT]);
+    assert_eq!(
+        h.emu.snapshots(&d.id).unwrap().len(),
+        2,
+        "the source keeps its own"
+    );
+    assert_eq!(seen.borrow().last(), Some(&1.0));
+    // Each copy gets its own identifier.
+    let other = h.emu.duplicate(&d.id, "Another", &|_| {}).unwrap();
+    assert_ne!(
+        std::fs::read(h.dir(&other).join("MachineIdentifier")).unwrap(),
+        id_dst
+    );
+    // The copy and the source are independent.
+    std::fs::write(dst.join("Disk.img"), b"changed").unwrap();
+    assert_eq!(std::fs::read(src.join("Disk.img")).unwrap(), b"set up");
+}
+
+fn reset_on_a_duplicate_returns_to_the_duplicate_time_state() {
+    let h = harness();
+    let d = h.installed();
+    std::fs::write(h.dir(&d).join("Disk.img"), b"set up").unwrap();
+    let copy = h.emu.duplicate(&d.id, "Copy", &|_| {}).unwrap();
+    let dir = h.dir(&copy);
+    // The source moves on and so does the copy; reset undoes only the copy's changes, back to duplicate time (not
+    // to the freshly installed disk, which is what a device with no baseline falls back to).
+    std::fs::write(h.dir(&d).join("Disk.img"), b"source moved on").unwrap();
+    std::fs::write(dir.join("Disk.img"), b"copy messed up").unwrap();
+    assert_eq!(h.emu.reset(&copy.id).unwrap().state, DeviceState::Stopped);
+    assert_eq!(std::fs::read(dir.join("Disk.img")).unwrap(), b"set up");
+    // And a running copy is restarted on it.
+    std::fs::write(dir.join("Disk.img"), b"messed up again").unwrap();
+    h.emu.start(&copy.id).unwrap();
+    assert_eq!(h.emu.reset(&copy.id).unwrap().state, DeviceState::Running);
+    assert_eq!(std::fs::read(dir.join("Disk.img")).unwrap(), b"set up");
+    h.emu.stop(&copy.id).unwrap();
+}
+
+fn a_duplicate_that_cannot_get_an_identity_keeps_nothing() {
+    let h = harness();
+    let d = h.installed();
+    std::env::set_var("FAKE_VZ_SCENARIO", "machine_id_fails");
+    let err = h.emu.duplicate(&d.id, "Broken", &|_| {}).unwrap_err();
+    assert!(err.to_string().contains("machine identifier"), "{err}");
+    assert_eq!(h.emu.list().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read_dir(h.tmp.path().join("devices"))
+            .unwrap()
+            .count(),
+        1,
+        "no half-made directory"
     );
 }
 
