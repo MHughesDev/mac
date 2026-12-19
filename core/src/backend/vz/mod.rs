@@ -827,14 +827,21 @@ impl Backend for VzBackend {
             .helper
             .call("display", json!({"width": width, "height": height}), CALL)?;
         let got = (
-            r.u64("width").map_or(width, |v| v as u32),
-            r.u64("height").map_or(height, |v| v as u32),
+            display_dimension(r.u64("width"))?,
+            display_dimension(r.u64("height"))?,
         );
         let mut c = run.cfg.lock().unwrap_or_else(|e| e.into_inner());
         c.width = got.0;
         c.height = got.1;
         Ok(got)
     }
+}
+
+fn display_dimension(value: Option<u64>) -> Result<u32> {
+    value
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n > 0)
+        .ok_or_else(|| Error::backend(BACKEND, "invalid display size from vz-helper"))
 }
 
 fn no_snapshot(name: &str) -> Error {
@@ -992,9 +999,23 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
             let mut up = modifier_strokes(modifiers, false);
             up.reverse();
             if !up.is_empty() {
-                let _ = keys_call(helper, &up, 0);
+                // Always attempt release. A failed release leaves input state uncertain.
+                return result.and(keys_call(helper, &up, 0));
             }
             result
+        }
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::display_dimension;
+
+    #[test]
+    fn only_confirmed_dimensions_can_update_pointer_geometry() {
+        assert_eq!(display_dimension(Some(1440)).ok(), Some(1440));
+        for invalid in [None, Some(0), Some(u64::from(u32::MAX) + 1)] {
+            assert!(display_dimension(invalid).is_err());
         }
     }
 }
