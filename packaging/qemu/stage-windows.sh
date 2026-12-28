@@ -50,14 +50,12 @@ esac
 major="${QEMU_WINDOWS_VERSION%%.*}"; rest="${QEMU_WINDOWS_VERSION#*.}"; minor="${rest%%.*}"
 if [ "$major" -lt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -lt 1 ]; }; then die "QEMU $QEMU_WINDOWS_VERSION is older than 7.1"; fi
 
-write_notices "$OUT"
+write_notices "$OUT" windows
 cat >> "$OUT/SOURCE.txt" <<NOTICE
 How this build was made
 -----------------------
-These programs are Stefan Weil's QEMU for Windows build ($QEMU_WINDOWS_URL, sha256 $QEMU_WINDOWS_SHA256),
-QEMU $QEMU_WINDOWS_VERSION, a development snapshot built from QEMU git commit $QEMU_WINDOWS_SOURCE_COMMIT
-(https://gitlab.com/qemu-project/qemu/-/commit/$QEMU_WINDOWS_SOURCE_COMMIT). The licence texts above are those of the
-QEMU $QEMU_VERSION release, which this snapshot shares. The installer was unpacked and trimmed by packaging/qemu/stage-windows.sh in https://github.com/MHughesDev/mac. Its build recipe and
+These programs are Stefan Weil's QEMU for Windows development snapshot ($QEMU_WINDOWS_URL, sha256 $QEMU_WINDOWS_SHA256).
+The installer was unpacked and trimmed by packaging/qemu/stage-windows.sh in https://github.com/MHughesDev/mac. Its build recipe and
 the source of its DLLs are at https://qemu.weilnetz.de/ (and https://github.com/stweil/qemu). The DLLs beside the
 programs are MinGW-w64 builds of glib, pixman, libslirp and similar libraries under the LGPL, MIT and BSD licences.
 NOTICE
