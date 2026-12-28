@@ -158,9 +158,10 @@ def check_launch(exe: str, version: str, env: dict[str, str], *, token_file: boo
                 if proc.wait(timeout=30) != 0:
                     raise SmokeFailure(f"Nonzero exit after {mode}")
                 log.seek(0)
-                diagnostics = log.read(MAX_MESSAGE + 1)
-                if len(diagnostics) > MAX_MESSAGE or token.encode() in diagnostics:
-                    raise SmokeFailure("Excessive stderr or control token in child log")
+                for stream in (log, proc.stdout):
+                    diagnostics = stream.read(MAX_MESSAGE + 1)
+                    if len(diagnostics) > MAX_MESSAGE or token.encode() in diagnostics:
+                        raise SmokeFailure("Excessive output or control token in child log")
             finally:
                 timer.cancel()
                 if proc.poll() is None:
