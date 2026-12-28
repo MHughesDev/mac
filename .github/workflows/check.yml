@@ -111,6 +111,16 @@ jobs:
       - run: cargo test -p macos-emulator-core --locked --test real_qemu -- --nocapture
         env:
           MACOS_EMULATOR_REAL_QEMU: "1"
+      - name: Verify headless control and both shutdown paths with the built CLI
+        run: |
+          PYTHONPATH=packaging python3 -O -m unittest discover -v -s packaging/tests -p test_smoke_headless.py
+          cargo build -p macos-emulator-cli --locked
+          staged="$(mktemp -d)"
+          mkdir "$staged/qemu"
+          cp target/debug/macos-emulator "$staged/"
+          ln -s "$(command -v qemu-system-x86_64)" "$staged/qemu/qemu-system-x86_64"
+          ln -s "$(command -v qemu-img)" "$staged/qemu/qemu-img"
+          python3 -O packaging/smoke_headless.py "$staged/macos-emulator" --version "$(packaging/version.sh)"
       - name: The pinned OpenCore release downloads, the config.plist builds and passes ocvalidate
         run: cargo test -p macos-emulator-core --locked --test real_assets -- --nocapture
         env:
