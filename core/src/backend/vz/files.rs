@@ -185,10 +185,79 @@ pub fn save_snapshot(
 /// Puts snapshot `name`'s disk files back as the device's (the VM must be stopped or halted).
 pub fn apply_snapshot(dir: &Path, name: &str) -> Result<()> {
     let from = snapshot_dir(dir, name);
-    for f in SNAPSHOT_FILES {
-        clone_file(&from.join(f), &dir.join(f))?;
+    let meta = read_snapshot(dir, name)
+        .ok_or_else(|| Error::backend("vz", format!("cannot read snapshot {name}")))?;
+    let stage = dir.join(format!(".restore-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&stage).map_err(|e| Error::io(&stage, e))?;
+    let mut previous = Vec::new();
+    let result = (|| -> Result<()> {
+        // Keep APFS cloning and all renames on the same volume. Finish both copies
+        // before touching either live file, even if the second copy runs out of space.
+        for f in SNAPSHOT_FILES
+            .into_iter()
+            .chain(meta.includes_memory.then_some(STATE))
+        {
+            let src = from.join(f);
+            let info = fs::symlink_metadata(&src).map_err(|e| Error::io(&src, e))?;
+            if !info.is_file() || info.len() == 0 {
+                return Err(Error::backend(
+                    "vz",
+                    format!("invalid snapshot file {}", src.display()),
+                ));
+            }
+            if f == STATE {
+                // The helper will read this in place when resuming a live snapshot.
+                fs::File::open(&src).map_err(|e| Error::io(&src, e))?;
+            } else {
+                clone_file(&src, &stage.join(f))?;
+            }
+        }
+        for f in SNAPSHOT_FILES {
+            let live = dir.join(f);
+            let backup = match fs::symlink_metadata(&live) {
+                Ok(info) if info.is_file() => {
+                    let old = stage.join(format!("{f}.old"));
+                    fs::rename(&live, &old).map_err(|e| Error::io(&live, e))?;
+                    Some(old)
+                }
+                Ok(_) => {
+                    return Err(Error::backend(
+                        "vz",
+                        format!("expected a file at {}", live.display()),
+                    ))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::io(&live, e)),
+            };
+            previous.push((live.clone(), backup));
+            fs::rename(stage.join(f), &live).map_err(|e| Error::io(&live, e))?;
+        }
+        Ok(())
+    })();
+    if let Err(cause) = &result {
+        let mut failure = None;
+        for (live, backup) in previous.into_iter().rev() {
+            let restored = match backup {
+                Some(old) => fs::rename(old, &live).map_err(|e| Error::io(&live, e)),
+                None => remove_file(&live),
+            };
+            if let Err(e) = restored {
+                failure = Some(e);
+            }
+        }
+        if let Some(e) = failure {
+            // Never clean up a backup that could not be put back.
+            return Err(Error::backend(
+                "vz",
+                format!(
+                    "{cause}. Rollback failed ({e}). Recovery files retained in {}",
+                    stage.display()
+                ),
+            ));
+        }
     }
-    Ok(())
+    let _ = remove_dir(&stage);
+    result
 }
 
 pub fn state_path(dir: &Path, name: &str) -> PathBuf {
@@ -282,6 +351,51 @@ mod tests {
         assert_eq!(list_snapshots(d).len(), 2);
         assert_eq!(read_snapshot(d, "one").unwrap().created_at, 30);
         assert!(!read_snapshot(d, "one").unwrap().includes_memory);
+    }
+
+    #[test]
+    fn damaged_snapshot_leaves_both_live_files_untouched() {
+        for damaged in [DISK, AUXILIARY, STATE] {
+            let b = bundle();
+            let dir = b.path();
+            let state = dir.join("tmp.state");
+            fs::write(&state, b"ram").unwrap();
+            save_snapshot(dir, "one", 1, None, Some(&state)).unwrap();
+            fs::write(dir.join(DISK), b"current disk").unwrap();
+            fs::write(dir.join(AUXILIARY), b"current aux").unwrap();
+            let path = snapshot_dir(dir, "one").join(damaged);
+            fs::remove_file(&path).unwrap();
+            for empty in [false, true] {
+                if empty {
+                    fs::write(&path, b"").unwrap();
+                }
+                assert!(apply_snapshot(dir, "one").is_err());
+                assert_eq!(fs::read(dir.join(DISK)).unwrap(), b"current disk");
+                assert_eq!(fs::read(dir.join(AUXILIARY)).unwrap(), b"current aux");
+                assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+            }
+        }
+    }
+
+    #[test]
+    fn failure_replacing_auxiliary_rolls_back_the_disk() {
+        let b = bundle();
+        let dir = b.path();
+        save_snapshot(dir, "one", 1, None, None).unwrap();
+        fs::write(dir.join(DISK), b"current disk").unwrap();
+        // A directory in the way of the second rename must never be deleted.
+        let aux = dir.join(AUXILIARY);
+        fs::remove_file(&aux).unwrap();
+        fs::create_dir(&aux).unwrap();
+        assert!(apply_snapshot(dir, "one").is_err());
+        assert_eq!(fs::read(dir.join(DISK)).unwrap(), b"current disk");
+        assert!(aux.is_dir());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+        // A valid restore can still repair a missing live file.
+        fs::remove_dir(&aux).unwrap();
+        apply_snapshot(dir, "one").unwrap();
+        assert_eq!(fs::read(dir.join(DISK)).unwrap(), b"disk-1");
+        assert_eq!(fs::read(aux).unwrap(), b"aux-1");
     }
 
     #[test]
