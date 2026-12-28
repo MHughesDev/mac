@@ -36,6 +36,7 @@ fn main() {
     type Test = (&'static str, fn());
     let tests: &[Test] = &[
         ("install_and_full_lifecycle", install_and_full_lifecycle),
+        ("desktop_restore_and_boot", desktop_restore_and_boot),
         ("desktop_folder_grants", desktop_folder_grants),
         ("live_restore_rechecks_folder", live_restore_rechecks_folder),
         ("invalid_and_stale_folders", invalid_and_stale_folders),
@@ -376,6 +377,27 @@ fn install_and_full_lifecycle() {
     tmp.emu.delete(&d.id).unwrap();
     assert!(!dir.join("Disk.img").exists());
     assert!(tmp.emu.list().unwrap().is_empty());
+}
+
+fn desktop_restore_and_boot() {
+    let h = harness_with(|cfg| cfg.ipsw_dir = None);
+    let ipsw = h.tmp.path().join("ipsw");
+    std::fs::create_dir_all(&ipsw).unwrap();
+    std::fs::write(ipsw.join("UniversalMac_15.2_24C101_Restore.ipsw"), b"ipsw").unwrap();
+    let device = h
+        .emu
+        .create_prepared(spec("15.2"), &|_, _| {
+            assert!(h.emu.list().unwrap().is_empty());
+        })
+        .unwrap();
+    assert_eq!(h.emu.get(&device.id).unwrap(), device);
+    assert!(h.dir(&device).join("Disk.img").is_file());
+    assert!(h
+        .dir(&device)
+        .join("snapshots/installed/Disk.img")
+        .is_file());
+    assert_eq!(h.emu.start(&device.id).unwrap().state, DeviceState::Running);
+    assert_eq!(h.emu.stop(&device.id).unwrap().state, DeviceState::Stopped);
 }
 
 fn the_latest_macos_is_downloaded_once() {

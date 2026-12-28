@@ -931,7 +931,7 @@ fn snapshot_names_and_unknown_snapshots() {
 
 fn create_builds_the_files_that_make_the_disks_a_mac() {
     let h = harness();
-    let d = h.emu.create(spec()).unwrap();
+    let d = h.emu.create_prepared(spec(), &|_, _| {}).unwrap();
     assert_eq!(d.setup, SetupState::Required);
     assert_eq!(d.spec.model.0, "MacPro7,1");
     assert_eq!(d.guest_token.expose().len(), 64);
@@ -1154,7 +1154,8 @@ fn setup_goes_required_in_progress_done_and_takes_the_clean_baseline() {
 
 fn the_person_can_complete_setup_without_the_agent() {
     let h = harness();
-    let d = h.emu.create(spec()).unwrap();
+    let d = h.emu.create_prepared(spec(), &|_, _| {}).unwrap();
+    assert_eq!(h.emu.get(&d.id).unwrap(), d);
     let err = h.emu.complete_setup(&d.id).unwrap_err().to_string();
     assert!(
         err.contains("required") && err.contains("in progress"),
