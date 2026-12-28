@@ -17,9 +17,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use macos_emulator_core::backend::{DesktopDisplay, DisplayInput};
 use macos_emulator_core::backend::{InputEvent, KeyPress, PointerAction, PointerButton};
-use macos_emulator_core::frames::Subscription;
-use macos_emulator_core::{DeviceId, DisplayEvent, DisplaySession, Emulator};
+use macos_emulator_core::{DisplayEvent, DisplaySession};
 
 pub const KIND_SIZE: u8 = 1;
 pub const KIND_FRAME: u8 = 2;
@@ -72,35 +72,111 @@ fn text_message(kind: u8, text: &str) -> Vec<u8> {
     v
 }
 
+#[derive(Default)]
+struct HeldInput {
+    keys: Vec<u32>,
+    buttons: u8,
+    point: (u16, u16),
+}
+
+/// Input and teardown share one lock so a pending down cannot land after the final up.
+pub struct NativeInput {
+    send: DisplayInput,
+    held: Mutex<HeldInput>,
+    stopped: AtomicBool,
+}
+
+fn key_event(keysym: u32, press: KeyPress) -> InputEvent {
+    InputEvent::Key {
+        keysym,
+        press,
+        modifiers: vec![],
+    }
+}
+
+impl NativeInput {
+    fn new(send: DisplayInput) -> Self {
+        Self {
+            send,
+            held: Mutex::new(HeldInput::default()),
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    fn key(&self, keysym: u32, down: bool) -> Result<(), String> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::Acquire) {
+            return Err("The display is disconnected.".into());
+        }
+        let pressed = held.keys.contains(&keysym);
+        if !down && !pressed {
+            return Ok(());
+        }
+        let press = if down { KeyPress::Down } else { KeyPress::Up };
+        (self.send)(&key_event(keysym, press)).map_err(|e| e.to_string())?;
+        if !down {
+            held.keys.retain(|k| *k != keysym);
+        } else if !pressed {
+            held.keys.push(keysym);
+        }
+        Ok(())
+    }
+
+    fn pointer(&self, x: u16, y: u16, mask: u8) -> Result<(), String> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::Acquire) {
+            return Err("The display is disconnected.".into());
+        }
+        let HeldInput { buttons, point, .. } = &mut *held;
+        pointer_events(buttons, x, y, mask, |event| {
+            (self.send)(&event).map_err(|e| e.to_string())?;
+            *point = (x, y);
+            Ok(())
+        })
+    }
+
+    fn close(&self) {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // The guest may already be gone. A failed release should not skip other inputs.
+        if held.buttons != 0 {
+            let (x, y) = held.point;
+            let _ = pointer_events(&mut held.buttons, x, y, 0, |event| {
+                let _ = (self.send)(&event);
+                Ok(())
+            });
+        }
+        for key in held.keys.drain(..).rev() {
+            let _ = (self.send)(&key_event(key, KeyPress::Up));
+        }
+    }
+}
+
 /// A native display has no RFB clipboard or socket. Keep its subscription inside
 /// this process so neither an endpoint nor a bearer token reaches the webview.
 pub enum Screen {
     Rfb(Box<DisplaySession>),
-    Native {
-        emulator: Arc<Emulator>,
-        device: DeviceId,
-        buttons: Mutex<u8>,
-        stopped: Arc<AtomicBool>,
-    },
+    Native(Arc<NativeInput>),
 }
 
 impl Screen {
     pub fn native(
-        emulator: Arc<Emulator>,
-        device: DeviceId,
-        subscription: Subscription,
+        desktop: DesktopDisplay,
         send: impl Fn(Vec<u8>) -> bool + Send + 'static,
     ) -> Result<Self, String> {
-        let stopped = Arc::new(AtomicBool::new(false));
-        let cancel = Arc::clone(&stopped);
+        let subscription = desktop.subscription;
+        let input = Arc::new(NativeInput::new(desktop.input));
+        let worker = Arc::clone(&input);
         std::thread::Builder::new()
             .name("desktop-frames".into())
             .spawn(move || {
                 let mut last = Instant::now();
-                while !cancel.load(Ordering::Acquire) {
+                while !worker.stopped.load(Ordering::Acquire) {
                     match subscription.frames.recv_timeout(Duration::from_millis(100)) {
                         Ok(frame) => {
-                            if cancel.load(Ordering::Acquire) {
+                            if worker.stopped.load(Ordering::Acquire) {
                                 break;
                             }
                             let mut bytes = Vec::with_capacity(frame.jpeg.len() + 1);
@@ -117,88 +193,51 @@ impl Screen {
                                 RecvTimeoutError::Timeout => "No display frames received. Check Screen Recording access for vz-helper and reconnect.",
                                 RecvTimeoutError::Disconnected => "The virtual machine display stopped.",
                             };
+                            worker.close();
                             send(text_message(KIND_CLOSED, message));
                             break;
                         }
                     }
                 }
-                cancel.store(true, Ordering::Release);
+                worker.close();
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self::Native {
-            emulator,
-            device,
-            buttons: Mutex::new(0),
-            stopped,
-        })
+        Ok(Self::Native(input))
     }
 
     fn close(&self) {
         match self {
             Self::Rfb(s) => s.close(),
-            Self::Native { stopped, .. } => stopped.store(true, Ordering::Release),
+            Self::Native(input) => input.close(),
         }
     }
 
     pub fn key(&self, keysym: u32, down: bool) -> Result<(), String> {
         match self {
-            Self::Rfb(s) => s.key(keysym, down),
-            Self::Native {
-                emulator,
-                device,
-                stopped,
-                ..
-            } => {
-                if stopped.load(Ordering::Acquire) {
-                    return Err("The display is disconnected.".into());
-                }
-                emulator.send_input(
-                    device,
-                    &InputEvent::Key {
-                        keysym,
-                        press: if down { KeyPress::Down } else { KeyPress::Up },
-                        modifiers: vec![],
-                    },
-                )
-            }
+            Self::Rfb(s) => s.key(keysym, down).map_err(|e| e.to_string()),
+            Self::Native(input) => input.key(keysym, down),
         }
-        .map_err(|e| e.to_string())
     }
 
     pub fn pointer(&self, x: u16, y: u16, mask: u8) -> Result<(), String> {
         match self {
             Self::Rfb(s) => s.pointer(x, y, mask).map_err(|e| e.to_string()),
-            Self::Native {
-                emulator,
-                device,
-                buttons,
-                stopped,
-            } => {
-                let mut held = buttons.lock().unwrap_or_else(|e| e.into_inner());
-                pointer_events(&mut held, x, y, mask, |event| {
-                    if stopped.load(Ordering::Acquire) {
-                        return Err("The display is disconnected.".into());
-                    }
-                    emulator
-                        .send_input(device, &event)
-                        .map_err(|e| e.to_string())
-                })
-            }
+            Self::Native(input) => input.pointer(x, y, mask),
         }
     }
 
     pub fn cut_text(&self, text: &str) -> Result<(), String> {
         match self {
             Self::Rfb(s) => s.cut_text(text).map_err(|e| e.to_string()),
-            Self::Native { .. } => Err("Clipboard sharing is unavailable on this display.".into()),
+            Self::Native(_) => Err("Clipboard sharing is unavailable on this display.".into()),
         }
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        if let Self::Native { stopped, .. } = self {
-            stopped.store(true, Ordering::Release);
+        if let Self::Native(input) = self {
+            input.close();
         }
     }
 }
@@ -255,13 +294,18 @@ pub struct Displays {
 impl Displays {
     /// Keeps `session` for `id`, closing the one it replaces.
     pub fn insert(&self, id: &str, session: Screen) {
-        let old = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_string(), Arc::new(session));
-        if let Some(old) = old {
-            old.close();
+        // Do not expose the replacement until the previous session has finished
+        // lifting its keys. A slow guest must not block other devices' input.
+        let new = Arc::new(session);
+        loop {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old) = sessions.get(id).cloned() {
+                drop(sessions);
+                self.retire(id, old);
+            } else {
+                sessions.insert(id.to_string(), new);
+                return;
+            }
         }
     }
 
@@ -276,13 +320,16 @@ impl Displays {
 
     /// Closes and forgets the screen of `id`, if open.
     pub fn close(&self, id: &str) {
-        let old = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
-        if let Some(old) = old {
-            old.close();
+        if let Ok(old) = self.get(id) {
+            self.retire(id, old);
+        }
+    }
+
+    fn retire(&self, id: &str, old: Arc<Screen>) {
+        old.close();
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if sessions.get(id).is_some_and(|s| Arc::ptr_eq(s, &old)) {
+            sessions.remove(id);
         }
     }
 }
@@ -292,6 +339,73 @@ mod tests {
     use macos_emulator_core::rfb::Rect;
 
     use super::*;
+
+    #[test]
+    fn replacing_a_native_display_releases_only_its_held_inputs() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let old = NativeInput::new(Box::new(move |event| {
+            tx.send(event.clone()).unwrap();
+            Ok(())
+        }));
+        let displays = Displays::default();
+        displays.insert("mac", Screen::Native(Arc::new(old)));
+        let screen = displays.get("mac").unwrap();
+        screen.key(0xffeb, true).unwrap();
+        screen.key(0x63, true).unwrap();
+        screen.key(0x63, true).unwrap(); // auto-repeat, still only one key to lift
+        screen.key(0x64, true).unwrap();
+        screen.key(0x64, false).unwrap();
+        screen.pointer(8, 9, 5).unwrap();
+        screen.pointer(20, 40, 5).unwrap();
+        assert_eq!(rx.try_iter().count(), 8);
+
+        let next = NativeInput::new(Box::new(|_| panic!("input went to the new session")));
+        displays.insert("mac", Screen::Native(Arc::new(next)));
+        assert!(screen.key(0x63, true).is_err());
+        assert!(screen.pointer(4, 5, 1).is_err());
+        screen.close();
+        drop(screen);
+
+        for expected in [PointerButton::Left, PointerButton::Right] {
+            let InputEvent::Pointer {
+                action: PointerAction::Up,
+                button,
+                x: 20,
+                y: 40,
+                ..
+            } = rx.try_recv().unwrap()
+            else {
+                panic!("missing mouse release at the last drag location")
+            };
+            assert_eq!(button, expected);
+        }
+        assert_eq!(rx.try_recv().unwrap(), key_event(0x63, KeyPress::Up));
+        assert_eq!(rx.try_recv().unwrap(), key_event(0xffeb, KeyPress::Up));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn native_close_retries_failed_key_up_but_never_lifts_a_rejected_down() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let input = NativeInput::new(Box::new(move |event| {
+            tx.send(event.clone()).unwrap();
+            if *event == key_event(2, KeyPress::Down) || *event == key_event(1, KeyPress::Up) {
+                return Err(macos_emulator_core::Error::InvalidSpec("rejected".into()));
+            }
+            Ok(())
+        }));
+        input.key(3, true).unwrap();
+        input.key(1, true).unwrap();
+        assert!(input.key(2, true).is_err());
+        assert!(input.key(1, false).is_err());
+        input.key(2, false).unwrap();
+        assert_eq!(rx.try_iter().count(), 4);
+        input.close();
+        input.close();
+        assert_eq!(rx.try_recv().unwrap(), key_event(1, KeyPress::Up));
+        assert_eq!(rx.try_recv().unwrap(), key_event(3, KeyPress::Up));
+        assert!(rx.try_recv().is_err());
+    }
 
     #[test]
     fn native_drag_scroll_release_and_failed_transitions() {

@@ -41,6 +41,51 @@ test.describe("the toolbar", () => {
     await expect(page.getByTestId("toast")).toContainText("Screenshot saved to /home/you/Pictures/macOS Emulator/");
   });
 
+  test("a disconnected screen cannot save its last frame, and reconnect enables capture again", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    await page.evaluate(() => window.__fakeCore?.dropScreen());
+    const reconnect = page.getByRole("button", { name: "Reconnect" });
+    await expect(reconnect).toBeVisible();
+
+    const screenshot = page.getByRole("button", { name: "Screenshot" });
+    await screenshot.click();
+    await expect(page.getByTestId("toast")).toContainText("There is no screen to capture yet.");
+    await expect(page.getByTestId("guest-canvas")).toHaveJSProperty("width", 0);
+
+    await reconnect.click();
+    await waitForScreen(page);
+    await screenshot.click();
+    await expect(page.getByTestId("toast")).toContainText("Screenshot saved to");
+  });
+
+  test("switching devices cancels a pending PNG even if the old screen reconnects", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    const canvas = page.getByTestId("guest-canvas");
+    // Hold the browser's real PNG until a different display session is live.
+    await canvas.evaluate((c: HTMLCanvasElement) => {
+      const encode = c.toBlob.bind(c);
+      c.toBlob = (callback, type) => {
+        encode((blob) => {
+          c.addEventListener("finish-test-encode", () => callback(blob), { once: true });
+          c.dataset.encoding = "pending";
+        }, type);
+      };
+    });
+    await page.getByRole("button", { name: "Screenshot" }).click();
+    await expect(canvas).toHaveAttribute("data-encoding", "pending");
+
+    const device = page.getByRole("combobox", { name: "Device", exact: true });
+    const original = await device.inputValue();
+    await device.selectOption({ index: 1 });
+    await expect(page.getByText("Sonoma test is powered off")).toBeVisible();
+    await device.selectOption(original);
+    await waitForScreen(page);
+    await canvas.dispatchEvent("finish-test-encode");
+    await expect(page.getByTestId("toast")).toContainText("There is no screen to capture yet.");
+  });
+
   test("the clipboard goes both ways", async ({ page }) => {
     await open(page);
     await waitForScreen(page);

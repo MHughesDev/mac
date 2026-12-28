@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! <data dir>/
+//!   preparing/<id>/   unpublished desktop installation, retained on a process crash
 //!   devices/
 //!     <device id>/      (the id itself, or `<id>~` for ids Windows would misread; see `dir_name`)
 //!       device.json     the Device record
@@ -101,6 +102,53 @@ impl DeviceStore {
     pub fn save(&self, device: &Device) -> Result<()> {
         let dir = self.device_dir(&device.id)?;
         fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+        Self::write_record(&dir, device)
+    }
+
+    /// Build a new desktop device outside the live catalog. If the process
+    /// disappears, another launch can retry without finding a half-installed
+    /// device. Both paths are two levels below the data directory so the
+    /// backends still resolve the same recovery cache and local IPSWs.
+    pub(crate) fn prepare_desktop(
+        &self,
+        mut device: Device,
+        prepare: impl FnOnce(&Device, &Path) -> Result<()>,
+    ) -> Result<Device> {
+        let target = self.device_dir(&device.id)?;
+        let root = self.root.join("preparing");
+        fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
+        if !fs::symlink_metadata(&root)
+            .map_err(|e| Error::io(&root, e))?
+            .is_dir()
+        {
+            return Err(Error::InvalidSpec(
+                "Use a real directory for preparing devices. Symbolic links are unsupported."
+                    .into(),
+            ));
+        }
+        let stage = root.join(dir_name(&device.id.0));
+        // Never reuse or clean up someone else's unfinished installation.
+        fs::create_dir(&stage).map_err(|e| Error::io(&stage, e))?;
+        let result = (|| {
+            prepare(&device, &stage)?;
+            device.state = device.state.apply(crate::state::Event::Created)?;
+            Self::write_record(&stage, &device)?;
+            match fs::symlink_metadata(&target) {
+                Ok(_) => return Err(Error::AlreadyExists(device.id.0.clone())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::io(&target, e)),
+            }
+            // One directory rename commits the record and all its disks together.
+            fs::rename(&stage, &target).map_err(|e| Error::io(&target, e))
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(e);
+        }
+        Ok(device)
+    }
+
+    fn write_record(dir: &Path, device: &Device) -> Result<()> {
         let path = dir.join(RECORD);
         let tmp = dir.join(format!("{RECORD}.tmp"));
         let json = serde_json::to_vec_pretty(device).map_err(|source| Error::Record {
@@ -233,6 +281,30 @@ mod tests {
         assert!(matches!(store.get(&a.id), Err(Error::NotFound(_))));
         assert!(matches!(store.remove(&a.id), Err(Error::NotFound(_))));
         assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn desktop_preparation_does_not_replace_an_existing_or_interrupted_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DeviceStore::open(tmp.path()).unwrap();
+        let existing = device("existing");
+        store.save(&existing).unwrap();
+        let mut conflict = existing.clone();
+        conflict.spec.name = "must not replace".into();
+        assert!(matches!(
+            store.prepare_desktop(conflict, |_, _| Ok(())),
+            Err(Error::AlreadyExists(_))
+        ));
+        assert_eq!(store.get(&existing.id).unwrap(), existing);
+        let partial = device("unfinished");
+        let stage = tmp.path().join("preparing").join(&partial.id.0);
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("disk"), b"preserve").unwrap();
+        assert!(store
+            .prepare_desktop(partial, |_, _| panic!("reused stage"))
+            .is_err());
+        assert_eq!(fs::read(stage.join("disk")).unwrap(), b"preserve");
+        assert_eq!(store.list().unwrap(), [existing]);
     }
 
     #[test]

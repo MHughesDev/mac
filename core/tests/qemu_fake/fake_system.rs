@@ -41,6 +41,7 @@ struct State {
     unix_socket: Option<PathBuf>,
     /// The framebuffer's size now.
     fb: Mutex<(u16, u16)>,
+    clipboard: Mutex<Option<String>>,
 }
 
 impl State {
@@ -156,6 +157,7 @@ pub fn main(args: Vec<String>) {
         log: Mutex::new(log),
         unix_socket: unix_socket.clone(),
         fb: Mutex::new(fb),
+        clipboard: Mutex::new(None),
     });
 
     if let Some(marker) = std::env::var_os("FAKE_QEMU_PORT_BUSY_ONCE").map(PathBuf::from) {
@@ -563,11 +565,18 @@ fn serve_guest(st: &State, conn: TcpStream) -> std::io::Result<()> {
                 json!({"id": id, "result": {
                     "protocol": "devicelab-guest/1",
                     "guest": {"name": "devicelab-guest-agent", "version": "fake"},
-                    "capabilities": ["open_url", "set_display_size"]}})
+                    "capabilities": ["open_url", "set_display_size", "clipboard_get", "clipboard_set"]}})
             }
             ("hello", true) => err("bad_params", "already said hello"),
             (_, false) => err("unauthorized", "say hello first"),
             ("health", true) => json!({"id": id, "result": {"ok": true}}),
+            ("clipboard_set", true) => {
+                *st.clipboard.lock().unwrap() = Some(params["text"].as_str().unwrap().to_owned());
+                json!({"id":id, "result":{}})
+            }
+            ("clipboard_get", true) => {
+                json!({"id":id, "result":{"text": st.clipboard.lock().unwrap().clone()}})
+            }
             ("open_url", true) => match params["url"].as_str() {
                 Some(u) if u.contains(':') => json!({"id": id, "result": {}}),
                 _ => err("bad_params", "url"),

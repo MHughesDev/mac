@@ -82,7 +82,7 @@ impl Emulator {
     /// [`create`](Self::create) with the id the caller chose (headless mode: DeviceLab chooses every id). An id
     /// that is not well formed is [`Error::NotFound`] (as everywhere), one that is taken [`Error::AlreadyExists`].
     pub fn create_with_id(&self, id: DeviceId, spec: DeviceSpec) -> Result<Device> {
-        self.create_inner(id, spec, None, None)
+        self.create_inner(id, spec, None)
     }
 
     /// DeviceLab validates and stores its own guest credential. QEMU builds
@@ -98,7 +98,7 @@ impl Emulator {
         if guest_token.is_empty() {
             return Err(Error::InvalidSpec("Missing guest credential".into()));
         }
-        self.create_inner(id, spec, None, Some(guest_token))
+        self.create_inner(id, spec, Some(guest_token))
     }
 
     /// Create a device ready to power on. Keep it in `creating` until any offline installation
@@ -109,14 +109,18 @@ impl Emulator {
         spec: DeviceSpec,
         progress: crate::backend::Progress<'_>,
     ) -> Result<Device> {
-        self.create_inner(DeviceId::random(), spec, Some(progress), None)
+        self.check_spec(&spec)?;
+        let device = Device::new(spec, self.backend.kind());
+        self.store.prepare_desktop(device, |device, dir| {
+            self.backend.create(device, dir)?;
+            self.backend.install(device, dir, progress)
+        })
     }
 
     fn create_inner(
         &self,
         id: DeviceId,
         spec: DeviceSpec,
-        progress: Option<crate::backend::Progress<'_>>,
         lab_token: Option<&str>,
     ) -> Result<Device> {
         if !id.is_well_formed() {
@@ -142,13 +146,7 @@ impl Emulator {
             }
             _ => self.backend.create(&device, &dir),
         };
-        let prepared = created.and_then(|()| {
-            if let Some(report) = progress {
-                self.backend.install(&device, &dir, report)?;
-            }
-            Ok(())
-        });
-        if let Err(e) = prepared {
+        if let Err(e) = created {
             let _ = self.store.remove(&device.id);
             return Err(e);
         }
@@ -176,20 +174,14 @@ impl Emulator {
         let mut spec = source.spec.clone();
         spec.name = name.to_string();
         self.check_spec(&spec)?;
-        let mut copy = Device::with_id(DeviceId::random(), spec, self.backend.kind());
-        self.store.save(&copy)?;
+        let mut copy = Device::new(spec, self.backend.kind());
+        // Copy the installation state, while keeping the new id and guest credential.
+        copy.setup = source.setup;
         let source_dir = self.store.device_dir(&source.id)?;
-        let copy_dir = self.store.device_dir(&copy.id)?;
-        if let Err(e) = self
-            .backend
-            .duplicate(&source, &source_dir, &copy, &copy_dir, progress)
-        {
-            let _ = self.store.remove(&copy.id);
-            return Err(e);
-        }
-        copy.state = copy.state.apply(Event::Created)?;
-        self.store.save(&copy)?;
-        Ok(copy)
+        self.store.prepare_desktop(copy, |copy, copy_dir| {
+            self.backend
+                .duplicate(&source, &source_dir, copy, copy_dir, progress)
+        })
     }
 
     /// The spec rules: the core's limits, and the newest macOS this backend runs.
@@ -563,6 +555,12 @@ impl Emulator {
         Ok(self.backend.subscribe_frames(&device))
     }
 
+    /// Open the window's frame subscription and input handle on the same running guest.
+    pub fn desktop_display(&self, id: &DeviceId) -> Result<Option<crate::backend::DesktopDisplay>> {
+        let device = self.store.get(id)?;
+        Ok(self.backend.desktop_display(&device))
+    }
+
     /// The screen's size of a running device with a picture-stream screen.
     pub fn screen_size(&self, id: &DeviceId) -> Result<Option<(u32, u32)>> {
         let device = self.store.get(id)?;
@@ -756,6 +754,52 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_desktop_install_can_be_retried_after_restart() {
+        const CHILD: &str = "MACOS_EMULATOR_TEST_INTERRUPTED_INSTALL";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let store = DeviceStore::open(root).unwrap();
+            let emu = Emulator::new(store, Box::<FakeBackend>::default());
+            // Exit inside the install callback. No stack unwinding or cleanup.
+            let _ = emu.create_prepared(spec(), &|_, _| std::process::exit(73));
+            panic!("the installer did not run");
+        }
+        let (tmp, emu) = emulator(FakeBackend::default());
+        let existing = emu.create(spec()).unwrap();
+        drop(emu);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "emulator::tests::interrupted_desktop_install_can_be_retried_after_restart",
+            ])
+            .env(CHILD, tmp.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+        let store = DeviceStore::open(tmp.path()).unwrap();
+        let emu = Emulator::new(store, Box::<FakeBackend>::default());
+        assert_eq!(emu.list().unwrap(), std::slice::from_ref(&existing));
+        let partial = tmp
+            .path()
+            .join("preparing")
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(partial.join("disk.img").is_file());
+        let retry = emu
+            .create_prepared(spec(), &|_, _| {
+                assert_eq!(emu.list().unwrap(), std::slice::from_ref(&existing));
+            })
+            .unwrap();
+        assert_eq!(emu.get(&retry.id).unwrap(), retry);
+        assert_eq!(retry.state, DeviceState::Stopped);
+        assert_eq!(emu.list().unwrap().len(), 2);
+        assert!(partial.join("disk.img").is_file());
+    }
+
+    #[test]
     fn failed_offline_install_removes_only_the_new_device() {
         let (_tmp, emu) = emulator(FakeBackend {
             fail: vec!["install"],
@@ -764,6 +808,15 @@ mod tests {
         let existing = emu.create(spec()).unwrap();
         assert!(emu.create_prepared(spec(), &|_, _| {}).is_err());
         assert_eq!(emu.list().unwrap(), vec![existing]);
+        assert_eq!(
+            emu.store()
+                .root()
+                .join("preparing")
+                .read_dir()
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     #[test]

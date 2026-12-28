@@ -453,19 +453,15 @@ impl Inner {
                     )
                 }
                 Ok(v) => {
-                    // The guest picks the nearest mode it has; what is reported is never more than was asked.
-                    let got_w = v
-                        .get("width")
-                        .and_then(as_int)
-                        .map_or(w, |n| (n.max(1) as u32).min(w));
-                    let got_h = v
-                        .get("height")
-                        .and_then(as_int)
-                        .map_or(h, |n| (n.max(1) as u32).min(h));
-                    let now = Display {
-                        width: got_w,
-                        height: got_h,
-                        scale,
+                    let Some(now) = applied_display(&v, asked) else {
+                        // The guest may already have changed modes. Drop the old input mapping.
+                        dev.lock().input = None;
+                        return (
+                            Err(ProtoError::failed(
+                                "the guest did not confirm a display within the requested size",
+                            )),
+                            vec![],
+                        );
                     };
                     let _ = inner
                         .emu
@@ -481,6 +477,33 @@ impl Inner {
                     )
                 }
             }
+        })
+    }
+
+    /// Clipboard traffic belongs to the signed-in guest session on this device.
+    /// Never use the host clipboard or reflect guest diagnostics (they may echo text).
+    pub(super) fn m_clipboard(
+        self: &Arc<Self>,
+        rq: &mut Req,
+        text: Option<String>,
+    ) -> PResult<Value> {
+        let id = Self::device_param(rq.p)?;
+        let dev = self.find(&id)?;
+        let mut g = self.lock_idle(&dev, rq);
+        if g.state != PState::Running {
+            return Err(Self::state_error(&g, "use the clipboard"));
+        }
+        let channel = g
+            .guest_channel()
+            .ok_or_else(|| ProtoError::failed("the device has no guest channel"))?;
+        let token = g.guest_token.clone();
+        self.run_blocking(&dev, g, rq, move |_, _| {
+            let (method, params) = match text {
+                Some(text) => ("clipboard_set", json!({"text": text})),
+                None => ("clipboard_get", json!({})),
+            };
+            let reply = channel.call(&token, method, params, GUEST_CALL);
+            (clipboard_result(method, reply), vec![])
         })
     }
 
@@ -729,6 +752,87 @@ fn send_text(c: &mut RfbClient, text: &str) -> Sent {
     Ok(())
 }
 
+const CLIPBOARD_LIMIT: usize = 1024 * 1024;
+
+pub(super) fn clipboard_text(value: Option<&Value>) -> PResult<String> {
+    let text = value
+        .and_then(Value::as_str)
+        .ok_or_else(|| ProtoError::bad_params("text must be a string"))?;
+    if text.len() > CLIPBOARD_LIMIT {
+        return Err(ProtoError::bad_params("clipboard text exceeds 1 MiB"));
+    }
+    Ok(text.to_owned())
+}
+
+fn clipboard_result(method: &str, reply: Result<Value, String>) -> PResult<Value> {
+    let mut result = reply.map_err(|_| {
+        ProtoError::failed(
+            "the guest clipboard is unavailable; check the guest agent and signed-in session",
+        )
+    })?;
+    if method == "clipboard_set" && result.is_object() {
+        return Ok(json!({}));
+    }
+    if method == "clipboard_get" {
+        match result.get_mut("text") {
+            Some(Value::Null) => return Ok(json!({"text": null})),
+            Some(Value::String(s)) if s.len() <= CLIPBOARD_LIMIT => {
+                return Ok(json!({"text": std::mem::take(s)}));
+            }
+            _ => {}
+        }
+    }
+    Err(ProtoError::failed(
+        "invalid or oversized guest clipboard response",
+    ))
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn validates_utf8_bytes_in_both_directions() {
+        let limit = "é".repeat(CLIPBOARD_LIMIT / 2);
+        for text in ["", "one\ntwo", &limit] {
+            assert_eq!(clipboard_text(Some(&json!(text))).unwrap(), text);
+            let reply = json!({"text":text});
+            assert_eq!(
+                clipboard_result("clipboard_get", Ok(reply.clone())).unwrap(),
+                reply
+            );
+        }
+        let over = json!(format!("{limit}x"));
+        for bad in [None, Some(&Value::Null), Some(&json!(42)), Some(&over)] {
+            assert_eq!(clipboard_text(bad).unwrap_err().code, "bad_params");
+        }
+        for bad in [json!({}), json!({"text": false}), json!({"text": over})] {
+            assert_eq!(
+                clipboard_result("clipboard_get", Ok(bad)).unwrap_err().code,
+                "failed"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_requested_text_can_leave_the_guest() {
+        let extra = json!({"text":null, "diagnostic":"private"});
+        assert_eq!(
+            clipboard_result("clipboard_get", Ok(extra.clone())).unwrap(),
+            json!({"text":null})
+        );
+        assert_eq!(
+            clipboard_result("clipboard_set", Ok(extra)).unwrap(),
+            json!({})
+        );
+        for method in ["clipboard_set", "clipboard_get"] {
+            let error = clipboard_result(method, Err("private".into())).unwrap_err();
+            assert!(!error.message.contains("private"));
+            assert_eq!(error.code, "failed");
+        }
+    }
+}
+
 /// The longest `url` `open_url` takes.
 const MAX_URL: usize = 8192;
 
@@ -787,5 +891,47 @@ mod url_tests {
             assert_eq!(valid_url(Some(&v)).unwrap_err().code, "bad_params", "{v}");
         }
         assert!(valid_url(None).is_err());
+    }
+}
+
+/// The guest can select a smaller native mode. Never fabricate a size by
+/// clamping one axis or filling in a missing value from the request.
+fn applied_display(result: &Value, asked: Display) -> Option<Display> {
+    let dimension = |key: &str, max: u32| {
+        let value = u32::try_from(as_int(result.get(key)?)?).ok()?;
+        (1..=max).contains(&value).then_some(value)
+    };
+    Some(Display {
+        width: dimension("width", asked.width)?,
+        height: dimension("height", asked.height)?,
+        scale: asked.scale,
+    })
+}
+
+#[cfg(test)]
+mod display_reply_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_the_confirmed_mode_and_rejects_invalid_dimensions() {
+        let asked = Display {
+            width: 1600,
+            height: 1000,
+            scale: 2,
+        };
+        let actual = applied_display(&json!({"width":1440,"height":900}), asked).unwrap();
+        assert_eq!((actual.width, actual.height, actual.scale), (1440, 900, 2));
+        for reply in [
+            json!({}),
+            json!({"width":1600}),
+            json!({"width":false,"height":900}),
+            json!({"width":-1,"height":900}),
+            json!({"width":1600,"height":0}),
+            json!({"width":1601,"height":900}),
+            json!({"width":1440,"height":1001}),
+            json!({"width":4294967300_u64,"height":900}),
+        ] {
+            assert!(applied_display(&reply, asked).is_none());
+        }
     }
 }

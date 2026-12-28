@@ -111,6 +111,16 @@ jobs:
       - run: cargo test -p macos-emulator-core --locked --test real_qemu -- --nocapture
         env:
           MACOS_EMULATOR_REAL_QEMU: "1"
+      - name: Verify headless control and both shutdown paths with the built CLI
+        run: |
+          PYTHONPATH=packaging python3 -O -m unittest discover -v -s packaging/tests -p test_smoke_headless.py
+          cargo build -p macos-emulator-cli --locked
+          staged="$(mktemp -d)"
+          mkdir "$staged/qemu"
+          cp target/debug/macos-emulator "$staged/"
+          ln -s "$(command -v qemu-system-x86_64)" "$staged/qemu/qemu-system-x86_64"
+          ln -s "$(command -v qemu-img)" "$staged/qemu/qemu-img"
+          python3 -O packaging/smoke_headless.py "$staged/macos-emulator" --version "$(packaging/version.sh)"
       - name: The pinned OpenCore release downloads, the config.plist builds and passes ocvalidate
         run: cargo test -p macos-emulator-core --locked --test real_assets -- --nocapture
         env:
@@ -158,18 +168,15 @@ jobs:
       - run: python3 -m unittest discover -v -s agent/packaging/tests
 
   vz-helper:
-    # The Swift helper that drives Virtualization.framework (vz-helper/). It only builds on macOS. It runs on an
-    # Intel runner because Apple-silicon runner capacity is scarce; the Virtualization headers exist there, so the
-    # arm64 cross build compiles the real code (the helper is Apple-silicon only: its Mac platform classes are
-    # arm64-only). A hosted runner cannot boot a VM.
-    runs-on: macos-15-intel
+    # Exercise the actual arm64 helper on Apple silicon. This does not require nested virtualization.
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: swift --version
-      - name: Build for arm64 (what ships), cross-compiled
+      - name: Build for arm64
         run: swift build -c release --arch arm64 --package-path vz-helper
       - name: Sign the arm64 build with the virtualization entitlement (ad hoc)
         run: |
@@ -180,5 +187,5 @@ jobs:
         run: |
           bin="$(swift build -c release --arch arm64 --package-path vz-helper --show-bin-path)/vz-helper"
           test "$(lipo -archs "$bin")" = "arm64"
-      # Not run here: an arm64 binary cannot execute on an Intel runner. `vz-helper probe` and the VM paths need an
-      # Apple-silicon Mac (hardware verification, by hand).
+          helper_version="$("$bin" --version)"
+          test -n "$helper_version"
