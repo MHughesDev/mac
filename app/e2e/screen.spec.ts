@@ -197,6 +197,13 @@ test.describe("the display", () => {
     const before = await inputLog(page);
     await page.mouse.click(50, 350);
     expect(await inputLog(page)).toEqual(before);
+    // Crossing into the margin during a drag must not leave a button held in the VM.
+    await page.mouse.move(740, 350);
+    await page.mouse.down();
+    await expect.poll(() => inputLog(page)).toContain("pointer 640,400 b=1");
+    await page.mouse.move(50, 350);
+    await expect.poll(async () => (await inputLog(page)).at(-1)).toBe("pointer 640,400 b=0");
+    await page.mouse.up();
     await page.mouse.click(740, 350);
     await page.keyboard.down("a");
     await expect.poll(() => inputLog(page)).toContain("key 97 down");

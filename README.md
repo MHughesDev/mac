@@ -39,6 +39,8 @@ The standalone app asks for confirmation because the guest agent is optional. De
 
 ## Using the display
 
+In a restored desktop window, choose **Scale → Size window to guest** to fit the live display and controls on the current monitor. The app keeps the window in place when it fits and respects the desktop’s usable area and the app’s minimum size.
+
 Move the window by its title bar. Choose **Fit** to resize the picture with the window, or a percentage to inspect the guest at a fixed scale. **Full screen** fits the entire picture without stretching it. The unused area stays black. Move the pointer to the top edge to reveal the exit control or press **Esc** to return to your previous scale. Click inside the guest to capture the keyboard. The default release shortcut is **Ctrl+Alt**.
 
 On Apple silicon the desktop receives JPEG frames from the virtualization helper. If the screen disconnects, check Screen Recording access for `vz-helper` and reconnect. Text clipboard sharing is available only with QEMU.

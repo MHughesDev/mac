@@ -401,6 +401,9 @@ export function App() {
               })
             }
             onZoom={setZoom}
+            onFitWindow={() => {
+              void displayRef.current?.fitWindow().then(() => setZoom("fit")).catch(fail);
+            }}
             onFullscreen={() => void toggleFullscreen()}
           />}
           {runtime && !fullscreen ? <RuntimeStrip runtime={runtime} /> : null}

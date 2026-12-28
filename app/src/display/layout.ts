@@ -6,6 +6,34 @@ export type Zoom = "fit" | number;
 
 export const ZOOMS: Zoom[] = ["fit", 50, 75, 100, 150, 200];
 
+/** All dimensions here are physical pixels. Leave space for the window frame,
+ * app controls, dock and menu bar. Preserve the origin unless it would cut off
+ * the resized window, including on a monitor to the left of the primary one. */
+export function sizeToGuest(
+  guest: { width: number; height: number },
+  frame: { width: number; height: number },
+  controls: { width: number; height: number },
+  work: { x: number; y: number; width: number; height: number },
+  origin: { x: number; y: number },
+  scale: number,
+) {
+  const maxWidth = work.width - frame.width;
+  const maxHeight = work.height - frame.height;
+  // Match the app's minimum client size in tauri.conf.json.
+  const minWidth = Math.ceil(800 * scale);
+  const minHeight = Math.ceil(560 * scale);
+  if (guest.width <= 0 || guest.height <= 0 || maxWidth < minWidth || maxHeight < minHeight) return null;
+  const availableW = maxWidth - controls.width;
+  const availableH = maxHeight - controls.height;
+  if (availableW <= 0 || availableH <= 0) return null;
+  const ratio = Math.min(1, availableW / guest.width, availableH / guest.height);
+  const width = Math.max(minWidth, Math.round(guest.width * ratio) + controls.width);
+  const height = Math.max(minHeight, Math.round(guest.height * ratio) + controls.height);
+  const x = Math.max(work.x, Math.min(origin.x, work.x + maxWidth - width));
+  const y = Math.max(work.y, Math.min(origin.y, work.y + maxHeight - height));
+  return { width, height, x, y };
+}
+
 export interface LayoutInput {
   /** The guest's framebuffer, in pixels. */
   fbW: number;

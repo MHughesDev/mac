@@ -10,6 +10,7 @@ import {
   type WindowSettings,
 } from "../core";
 import { decode } from "../display/protocol";
+import { fitGuestWindow } from "../fullscreen";
 import { InputQueue } from "../display/inputQueue";
 import { KeyboardCapture } from "../display/keyboard";
 import { type KeyAction } from "../display/keyboard";
@@ -17,6 +18,7 @@ import { computeLayout, cursorBox, pointerToGuest, rfbButtons, type Zoom, wheelB
 import { cx, Button } from "./ui";
 
 export interface DisplayHandle {
+  fitWindow(): Promise<void>;
   /** The current screen as a PNG, or null when nothing is shown. */
   screenshot(): Promise<Uint8Array | null>;
   /** Sends the host clipboard's text to the guest. Returns whether there was text to send. */
@@ -65,6 +67,7 @@ export function Display(p: DisplayProps) {
   const cursorRef = useRef<HTMLCanvasElement>(null);
   const cursorShape = useRef<{ hotX: number; hotY: number; w: number; h: number } | null>(null);
   const cursorAt = useRef<{ x: number; y: number } | null>(null);
+  const heldButtons = useRef(0);
   const scaleRef = useRef(1);
   // Whether the guest has sent a pointer image: without one the host's pointer stays visible.
   const [hasCursor, setHasCursor] = useState(false);
@@ -102,11 +105,20 @@ export function Display(p: DisplayProps) {
     [id, queue, setCapturedState],
   );
 
+  const releasePointer = useCallback(() => {
+    const point = cursorAt.current;
+    if (heldButtons.current && id && point) {
+      queue.push({ run: () => displayPointer(id, point.x, point.y, 0) });
+    }
+    heldButtons.current = 0;
+  }, [id, queue]);
+
   const release = useCallback(() => {
+    releasePointer();
     if (!keyboard.captured) return;
     sendActions(keyboard.release());
     setCapturedState(false);
-  }, [keyboard, sendActions, setCapturedState]);
+  }, [keyboard, releasePointer, sendActions, setCapturedState]);
 
   // Connect while the device runs.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` and `reconnects` are reconnect triggers.
@@ -213,6 +225,7 @@ export function Display(p: DisplayProps) {
           break;
         case "closed":
           closed = true;
+          heldButtons.current = 0;
           setStatus("closed");
           setClosedReason(m.reason);
           if (keyboard.captured) {
@@ -302,6 +315,7 @@ export function Display(p: DisplayProps) {
     });
     if (!g) return;
     cursorAt.current = g;
+    heldButtons.current = buttons & 7;
     placeCursor();
     queue.push({
       coalesceKey: coalesce ? `move-${buttons}` : undefined,
@@ -333,6 +347,10 @@ export function Display(p: DisplayProps) {
   useImperativeHandle(
     p.handleRef,
     () => ({
+      fitWindow: async () => {
+        if (!canvasRef.current || !boxRef.current) throw new Error("No guest display is open.");
+        await fitGuestWindow(canvasRef.current, boxRef.current);
+      },
       screenshot: () =>
         new Promise((resolve) => {
           const c = canvasRef.current;
@@ -398,6 +416,7 @@ export function Display(p: DisplayProps) {
           pushPointer(e, base, false);
         }}
         onMouseLeave={() => {
+          releasePointer();
           cursorAt.current = null;
           placeCursor();
         }}
