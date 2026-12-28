@@ -39,9 +39,17 @@ pub fn call(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, String> {
+    Channel::new(port).call(token, method, params, timeout)
+}
+
+fn call_direct(
+    stream: TcpStream,
+    token: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
     let started = std::time::Instant::now();
-    let stream = TcpStream::connect_timeout(&loopback(port), timeout)
-        .map_err(|e| format!("the guest channel does not accept connections: {e}"))?;
     stream
         .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(timeout)))
@@ -105,6 +113,8 @@ pub struct Channel {
     pub(super) port: u16,
     stopped: Arc<AtomicBool>,
     active: Arc<Mutex<Option<Arc<Session>>>>,
+    // Shutdown must be able to interrupt a direct call while it holds active.
+    direct: Arc<Mutex<Option<TcpStream>>>,
 }
 
 impl Channel {
@@ -113,6 +123,7 @@ impl Channel {
             port,
             active: Arc::default(),
             stopped: Arc::default(),
+            direct: Arc::default(),
         }
     }
 
@@ -123,16 +134,35 @@ impl Channel {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        let started = std::time::Instant::now();
         let active = lock(&self.active);
         if self.stopped.load(Ordering::Acquire) {
             return Err("the guest channel closed".into());
         }
         if let Some(session) = active.as_ref().cloned() {
             drop(active);
-            return session.call(method, params, timeout);
+            return session.call(method, params, timeout.saturating_sub(started.elapsed()));
         }
         // Do not let a bridge attach in the middle of a direct hello + call.
-        call(self.port, token, method, params, timeout.min(MAX_WAIT))
+        let left = timeout.saturating_sub(started.elapsed());
+        let stream = TcpStream::connect_timeout(&loopback(self.port), left.min(CONNECT_TIMEOUT))
+            .map_err(|e| format!("the guest channel does not accept connections: {e}"))?;
+        {
+            let mut direct = lock(&self.direct);
+            if self.stopped.load(Ordering::Acquire) {
+                return Err("the guest channel closed".into());
+            }
+            *direct = Some(stream.try_clone().map_err(|e| e.to_string())?);
+        }
+        let result = call_direct(
+            stream,
+            token,
+            method,
+            params,
+            timeout.saturating_sub(started.elapsed()),
+        );
+        lock(&self.direct).take();
+        result
     }
 }
 
@@ -190,6 +220,9 @@ impl Bridge {
 
     pub fn close(&mut self) {
         self.channel.stopped.store(true, Ordering::Release);
+        if let Some(socket) = lock(&self.channel.direct).take() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
         if let Some(t) = self.accept.take() {
             if let Some(session) = lock(&self.channel.active).as_ref() {
                 session.close();
@@ -206,7 +239,11 @@ impl Drop for Bridge {
 }
 
 const MAX_LINE: usize = 4 * 1024 * 1024;
-const MAX_WAIT: Duration = Duration::from_secs(3);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+// Bound memory when a broken guest never answers. Its host requests can
+// still go through even if all of the emulator's slots are occupied.
+const MAX_LOCAL: usize = 32;
 
 /// Frames are observed, never re-encoded. The host may pipeline requests
 /// including negative ids, and the agent may answer in any order.
@@ -217,7 +254,7 @@ struct Traffic {
     hello: Option<i64>,
     authenticated: bool,
     outstanding: std::collections::HashSet<i64>,
-    local: Option<(i64, std::sync::mpsc::SyncSender<Value>)>,
+    local: std::collections::HashMap<i64, std::sync::mpsc::SyncSender<Value>>,
     next: i64,
 }
 
@@ -227,7 +264,13 @@ impl Traffic {
         if part.ends_with(b"\n") {
             if let Ok(v) = serde_json::from_slice::<Value>(&self.up) {
                 if let Some(id) = v["id"].as_i64() {
-                    if self.outstanding.len() >= 4096 || !self.outstanding.insert(id) {
+                    // An arbitrary host might choose a negative id still in
+                    // use by the emulator. Fail closed before forwarding the
+                    // ambiguous request. DeviceLab uses increasing positive ids.
+                    if self.local.contains_key(&id)
+                        || self.outstanding.len() >= 4096
+                        || !self.outstanding.insert(id)
+                    {
                         return Err(std::io::ErrorKind::InvalidData.into());
                     }
                     if !self.authenticated && v["method"] == "hello" {
@@ -244,17 +287,17 @@ impl Traffic {
     /// a newline. Only hold a frame when it might be the emulator's response.
     fn response(&mut self, part: &[u8]) -> std::io::Result<Vec<u8>> {
         append(&mut self.down, part)?;
-        let hold = self.local.is_some();
+        let hold = !self.local.is_empty();
         if !part.ends_with(b"\n") {
             return Ok(if hold { Vec::new() } else { part.to_vec() });
         }
         let line = std::mem::take(&mut self.down);
         if let Ok(v) = serde_json::from_slice::<Value>(&line) {
             if let Some(id) = v["id"].as_i64() {
-                if self.local.as_ref().is_some_and(|(key, _)| *key == id) {
-                    if let Some((_, tx)) = self.local.take() {
-                        let _ = tx.send(v);
-                    }
+                if let Some(tx) = self.local.remove(&id) {
+                    // A timed-out receiver has been dropped. Its reply is
+                    // still private, including when split across reads.
+                    let _ = tx.send(v);
                     return Ok(Vec::new());
                 }
                 self.outstanding.remove(&id);
@@ -290,20 +333,26 @@ impl Session {
     fn close(&self) {
         let _ = self.client.shutdown(Shutdown::Both);
         let _ = self.guest.shutdown(Shutdown::Both);
+        lock(&self.traffic).local.clear();
     }
 
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-        // Hold only the upstream writer. The downstream pump must still
-        // deliver host replies while we wait for our own.
+        let started = std::time::Instant::now();
         let mut writer = lock(&self.writer);
+        if started.elapsed() >= timeout {
+            return Err("the guest channel was busy".into());
+        }
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let id = {
             let mut flow = lock(&self.traffic);
             if !flow.authenticated {
                 return Err("the guest bridge is waiting for hello".into());
             }
-            if !flow.up.is_empty() || !flow.down.is_empty() || flow.local.is_some() {
+            if !flow.up.is_empty() || !flow.down.is_empty() {
                 return Err("the guest bridge is between frame boundaries".into());
+            }
+            if flow.local.len() >= MAX_LOCAL {
+                return Err("the guest has too many unanswered emulator calls".into());
             }
             loop {
                 flow.next -= 1;
@@ -312,7 +361,7 @@ impl Session {
                 }
             }
             let id = flow.next;
-            flow.local = Some((id, tx));
+            flow.local.insert(id, tx);
             id
         };
         let request = json!({"id":id,"method":method,"params":params});
@@ -322,9 +371,10 @@ impl Session {
             self.close();
             return Err("writing to the guest channel failed".into());
         }
-        let Ok(v) = rx.recv_timeout(timeout.min(MAX_WAIT)) else {
-            // Never forward a late local result to this host or the next.
-            self.close();
+        // Release the writer immediately so DeviceLab can keep sending.
+        // On timeout leave the sender reserved until its reply or shutdown.
+        drop(writer);
+        let Ok(v) = rx.recv_timeout(timeout.saturating_sub(started.elapsed())) else {
             return Err("the guest did not answer on the shared channel".into());
         };
         v.get("result")
@@ -361,10 +411,10 @@ fn relay(client: TcpStream, channel: &Channel) -> std::io::Result<()> {
         if channel.stopped.load(Ordering::Acquire) {
             return Ok(());
         }
-        let guest = TcpStream::connect_timeout(&loopback(channel.port), Duration::from_secs(2))?;
+        let guest = TcpStream::connect_timeout(&loopback(channel.port), CONNECT_TIMEOUT)?;
         client.set_nonblocking(false)?;
-        guest.set_write_timeout(Some(MAX_WAIT))?;
-        client.set_write_timeout(Some(MAX_WAIT))?;
+        guest.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        client.set_write_timeout(Some(WRITE_TIMEOUT))?;
         let _ = client.set_nodelay(true);
         let _ = guest.set_nodelay(true);
         let session = Arc::new(Session {
@@ -383,7 +433,6 @@ fn relay(client: TcpStream, channel: &Channel) -> std::io::Result<()> {
         });
         let _ = pump(&session.guest, &session, false);
         session.close();
-        lock(&session.traffic).local.take();
     });
     lock(&channel.active).take();
     Ok(())
@@ -392,6 +441,7 @@ fn relay(client: TcpStream, channel: &Channel) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const MAX_WAIT: Duration = Duration::from_secs(5);
 
     fn read_frame(from: &mut BufReader<TcpStream>) -> String {
         let mut line = String::new();
@@ -447,6 +497,7 @@ mod tests {
         assert_eq!(req["params"]["width"], 800);
         let next = "{\"id\":2,\"method\":\"health\",\"params\":{}}\n";
         host.get_mut().write_all(next.as_bytes()).unwrap();
+        assert_eq!(read_frame(&mut guest), next);
         let slow = "{\"id\":-1,\"result\":{\"stdout\":\"ready\"}}\n";
         guest.get_mut().write_all(slow.as_bytes()).unwrap();
         assert_eq!(read_frame(&mut host), slow);
@@ -455,7 +506,6 @@ mod tests {
             guest.get_mut().write_all(part).unwrap();
         }
         assert_eq!(local.join().unwrap().unwrap()["width"], 800);
-        assert_eq!(read_frame(&mut guest), next);
         let health = "{\"id\":2,\"result\":{\"ok\":true}}\n";
         guest.get_mut().write_all(health.as_bytes()).unwrap();
         assert_eq!(read_frame(&mut host), health);
@@ -488,9 +538,12 @@ mod tests {
     }
 
     #[test]
-    fn timeout_closes_the_shared_stream_before_a_late_reply_can_leak() {
+    fn timeout_keeps_host_calls_alive_and_discards_only_the_late_reply() {
         let (bridge, mut host, mut guest) = pair();
         handshake(&mut host, &mut guest);
+        let slow = "{\"id\":2,\"method\":\"exec\",\"params\":{}}\n";
+        host.get_mut().write_all(slow.as_bytes()).unwrap();
+        assert_eq!(read_frame(&mut guest), slow);
         let result = bridge.channel.call(
             "test-device",
             "open_url",
@@ -500,12 +553,92 @@ mod tests {
         assert!(result.is_err());
         let pending: Value = serde_json::from_str(&read_frame(&mut guest)).unwrap();
         assert_eq!(pending["method"], "open_url");
-        let _ = writeln!(
+        let done = "{\"id\":2,\"result\":{\"exit_code\":0}}\n";
+        guest.get_mut().write_all(done.as_bytes()).unwrap();
+        assert_eq!(read_frame(&mut host), done);
+
+        let channel = bridge.channel.clone();
+        let retry =
+            std::thread::spawn(move || channel.call("test-device", "health", json!({}), MAX_WAIT));
+        let current: Value = serde_json::from_str(&read_frame(&mut guest)).unwrap();
+        assert_ne!(current["id"], pending["id"]);
+        let late = json!({"id":pending["id"],"result":{"old":true}}).to_string() + "\n";
+        for part in late.as_bytes().chunks(3) {
+            guest.get_mut().write_all(part).unwrap();
+        }
+        writeln!(
             guest.get_mut(),
             "{}",
-            json!({"id":pending["id"],"result":{}})
-        );
-        assert_eq!(host.read(&mut [0; 1]).unwrap_or(0), 0);
+            json!({"id":current["id"],"result":{"ok":true}})
+        )
+        .unwrap();
+        assert_eq!(retry.join().unwrap().unwrap(), json!({"ok":true}));
+        // The original id is now free. Nothing from the old request can
+        // have been received as the reply for this new host request.
+        let again = json!({"id":pending["id"],"method":"health"}).to_string() + "\n";
+        host.get_mut().write_all(again.as_bytes()).unwrap();
+        assert_eq!(read_frame(&mut guest), again);
+        let fresh = json!({"id":pending["id"],"result":{"ok":true}}).to_string() + "\n";
+        guest.get_mut().write_all(fresh.as_bytes()).unwrap();
+        assert_eq!(read_frame(&mut host), fresh);
+    }
+
+    #[test]
+    fn a_still_reserved_id_cannot_be_reused_by_the_host() {
+        let (bridge, mut host, mut guest) = pair();
+        handshake(&mut host, &mut guest);
+        assert!(bridge
+            .channel
+            .call(
+                "test-device",
+                "health",
+                json!({}),
+                Duration::from_millis(50)
+            )
+            .is_err());
+        let pending: Value = serde_json::from_str(&read_frame(&mut guest)).unwrap();
+        writeln!(
+            host.get_mut(),
+            "{}",
+            json!({"id":pending["id"],"method":"health"})
+        )
+        .unwrap();
+        // A TCP fragment may already have been forwarded. The newline
+        // completing the ambiguous request must never reach the guest.
+        let mut bytes = Vec::new();
+        guest.read_to_end(&mut bytes).unwrap();
+        assert!(!bytes.contains(&b'\n'));
+        assert_eq!(host.read(&mut [0; 1]).unwrap(), 0);
+    }
+
+    #[test]
+    fn stop_interrupts_direct_and_shared_calls() {
+        for shared in [false, true] {
+            let listener = TcpListener::bind(loopback(0)).unwrap();
+            let mut bridge = Bridge::new(listener.local_addr().unwrap().port());
+            let mut host = None;
+            let mut guest = None;
+            if shared {
+                let mut client =
+                    BufReader::new(TcpStream::connect(loopback(bridge.listen().unwrap())).unwrap());
+                let mut stream = BufReader::new(listener.accept().unwrap().0);
+                handshake(&mut client, &mut stream);
+                host = Some(client);
+                guest = Some(stream);
+            }
+            let channel = bridge.channel.clone();
+            let pending = std::thread::spawn(move || {
+                channel.call("test-device", "health", json!({}), Duration::from_secs(15))
+            });
+            let mut guest = guest.unwrap_or_else(|| BufReader::new(listener.accept().unwrap().0));
+            guest.get_ref().set_read_timeout(Some(MAX_WAIT)).unwrap();
+            let _ = read_frame(&mut guest);
+            let started = std::time::Instant::now();
+            bridge.close();
+            assert!(pending.join().unwrap().is_err());
+            assert!(started.elapsed() < MAX_WAIT);
+            drop(host);
+        }
     }
 
     /// An echo server standing in for the channel.

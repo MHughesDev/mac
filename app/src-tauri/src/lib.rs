@@ -487,7 +487,7 @@ async fn set_shared_folder(
         return Err("Folder sharing requires an Apple silicon Mac.".into());
     }
     if !choose {
-        emu.set_shared_folder(&id, None, false)
+        emu.set_shared_folder(&id, None)
             .map_err(|e| e.to_string())?;
         return Ok(SharedFolderStatus {
             path: None,
@@ -516,10 +516,9 @@ async fn set_shared_folder(
     let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
         return cancelled();
     };
-    let path = picked
-        .into_path()
-        .map_err(|e| e.to_string())?
-        .canonicalize()
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let selection = emu
+        .prepare_shared_folder(&path, writable)
         .map_err(|e| e.to_string())?;
     let permission = if writable {
         "The guest can read, edit and delete files in this folder."
@@ -528,7 +527,7 @@ async fn set_shared_folder(
     };
     let message = format!(
         "{permission}\n\nDevice: {}\nFolder: {}\n\nSharing begins on the next start and continues until you clear the selection.",
-        device.spec.name, path.display()
+        device.spec.name, selection.path.display()
     );
     if !app
         .dialog()
@@ -539,10 +538,10 @@ async fn set_shared_folder(
     {
         return cancelled();
     }
-    // Recheck device state after the dialogs. A concurrent start must not
-    // silently change a stopped device's permissions.
+    // Both the device state and the directory identity may have changed
+    // while the person was reviewing the confirmation dialog.
     let grant = emu
-        .set_shared_folder(&id, Some(&path), writable)
+        .set_shared_folder(&id, Some(selection))
         .map_err(|e| e.to_string())?;
     Ok(SharedFolderStatus {
         path: grant.map(|f| f.path.display().to_string()),

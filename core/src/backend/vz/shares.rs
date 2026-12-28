@@ -29,6 +29,18 @@ impl SharedFolder {
         }
     }
 
+    // Bind consent to the directory the person saw, even if the path still
+    // exists but now resolves to a different location or inode.
+    fn recheck(&self, data: &Path) -> Result<()> {
+        let current = Self::checked(&self.path, data, self.writable)?;
+        if &current != self {
+            return Err(Error::InvalidSpec(
+                "The shared folder changed. Clear it or choose it again before starting.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn checked(path: &Path, data: &Path, writable: bool) -> Result<Self> {
         let invalid = || {
             Error::InvalidSpec(
@@ -95,13 +107,8 @@ pub(super) fn for_start(dir: &Path) -> Result<Option<SharedFolder>> {
         .parent()
         .and_then(Path::parent)
         .ok_or(Error::NoDataDir)?;
-    let current = SharedFolder::checked(&saved.path, root, saved.writable)?;
-    if current != saved {
-        return Err(Error::InvalidSpec(
-            "The shared folder changed. Clear it or choose it again before starting.".into(),
-        ));
-    }
-    Ok(Some(current))
+    saved.recheck(root)?;
+    Ok(Some(saved))
 }
 
 impl Emulator {
@@ -110,12 +117,17 @@ impl Emulator {
         load(&self.store().device_dir(id)?)
     }
 
-    /// Called with a native picker result, never with a webview-supplied path.
+    /// Capture the target before presenting its canonical path and permissions
+    /// in the native confirmation dialog. This does not change any grant.
+    pub fn prepare_shared_folder(&self, path: &Path, writable: bool) -> Result<SharedFolder> {
+        SharedFolder::checked(path, self.store().root(), writable)
+    }
+
+    /// Recheck and save the exact selection the person approved, or revoke it.
     pub fn set_shared_folder(
         &self,
         id: &DeviceId,
-        folder: Option<&Path>,
-        writable: bool,
+        folder: Option<SharedFolder>,
     ) -> Result<Option<SharedFolder>> {
         let _guard = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
         let device = self.get(id)?;
@@ -138,11 +150,11 @@ impl Emulator {
         }
         let dir = self.store().device_dir(id)?;
         let record = dir.join(FILE);
-        let Some(folder) = folder else {
+        let Some(grant) = folder else {
             super::files::remove_file(&record)?;
             return Ok(None);
         };
-        let grant = SharedFolder::checked(folder, self.store().root(), writable)?;
+        grant.recheck(self.store().root())?;
         let bytes = serde_json::to_vec(&grant).map_err(|source| Error::Record {
             path: record.clone(),
             source,

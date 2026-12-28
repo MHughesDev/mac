@@ -37,7 +37,13 @@ fn main() {
     let tests: &[Test] = &[
         ("install_and_full_lifecycle", install_and_full_lifecycle),
         ("desktop_folder_grants", desktop_folder_grants),
+        ("live_restore_rechecks_folder", live_restore_rechecks_folder),
         ("invalid_and_stale_folders", invalid_and_stale_folders),
+        #[cfg(unix)]
+        (
+            "folder_replaced_during_confirmation",
+            folder_replaced_during_confirmation,
+        ),
         (
             "the_latest_macos_is_downloaded_once",
             the_latest_macos_is_downloaded_once,
@@ -858,15 +864,16 @@ fn desktop_folder_grants() {
     let selected = user.path().canonicalize().unwrap();
     assert!(h.emu.shared_folder(&d.id).unwrap().is_none());
     for write in [false, true] {
+        let proposed = h.emu.prepare_shared_folder(&selected, write).unwrap();
         let grant = h
             .emu
-            .set_shared_folder(&d.id, Some(&selected), write)
+            .set_shared_folder(&d.id, Some(proposed))
             .unwrap()
             .unwrap();
         assert_eq!(grant.path, selected);
         assert_eq!(grant.writable, write);
         h.emu.start(&d.id).unwrap();
-        assert!(h.emu.set_shared_folder(&d.id, None, false).is_err());
+        assert!(h.emu.set_shared_folder(&d.id, None).is_err());
         let mode = if write { "rw" } else { "ro" };
         let args = std::fs::read_to_string(h.dir(&d).join("fake-share")).unwrap();
         assert_eq!(args, format!("{mode} {}", selected.display()));
@@ -887,7 +894,7 @@ fn desktop_folder_grants() {
     );
     other.stop(&d.id).unwrap();
     h.emu.snapshot(&d.id, "before").unwrap();
-    h.emu.set_shared_folder(&d.id, None, false).unwrap();
+    h.emu.set_shared_folder(&d.id, None).unwrap();
     h.emu.restore_snapshot(&d.id, "before").unwrap();
     h.emu.start(&d.id).unwrap();
     assert_eq!(
@@ -910,21 +917,86 @@ fn invalid_and_stale_folders() {
         h.tmp.path().parent().unwrap(),
         Path::new("relative"),
     ] {
-        assert!(h.emu.set_shared_folder(&d.id, Some(bad), false).is_err());
+        assert!(h.emu.prepare_shared_folder(bad, false).is_err());
     }
     if let Some(base) = directories::BaseDirs::new() {
-        assert!(h
-            .emu
-            .set_shared_folder(&d.id, Some(base.home_dir()), false)
-            .is_err());
+        assert!(h.emu.prepare_shared_folder(base.home_dir(), false).is_err());
     }
-    h.emu.set_shared_folder(&d.id, Some(&folder), true).unwrap();
+    let approved = h.emu.prepare_shared_folder(&folder, true).unwrap();
+    h.emu.set_shared_folder(&d.id, Some(approved)).unwrap();
     std::fs::rename(&folder, user.path().join("old")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(h.tmp.path(), &folder).unwrap();
     assert!(h.emu.start(&d.id).is_err());
     assert!(h.emu.shared_folder(&d.id).unwrap().is_some());
-    h.emu.set_shared_folder(&d.id, None, false).unwrap();
+    h.emu.set_shared_folder(&d.id, None).unwrap();
     h.emu.start(&d.id).unwrap();
+    h.emu.stop(&d.id).unwrap();
+}
+
+#[cfg(unix)]
+fn folder_replaced_during_confirmation() {
+    let h = desktop_harness();
+    let d = h.installed();
+    let user = tempfile::Builder::new().prefix("User").tempdir().unwrap();
+    let original = user.path().join("Original");
+    let selected = user.path().join("Selected");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+    let previous = h.emu.prepare_shared_folder(&original, false).unwrap();
+    let previous = h.emu.set_shared_folder(&d.id, Some(previous)).unwrap();
+
+    // Replacing the directory at the same path must not inherit the consent.
+    let pending = h.emu.prepare_shared_folder(&selected, true).unwrap();
+    std::fs::rename(&selected, user.path().join("Moved")).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+    assert!(h.emu.set_shared_folder(&d.id, Some(pending)).is_err());
+    assert_eq!(h.emu.shared_folder(&d.id).unwrap(), previous);
+
+    // Nor may a symlink redirect consent to an otherwise valid folder.
+    let pending = h.emu.prepare_shared_folder(&selected, true).unwrap();
+    std::fs::remove_dir(&selected).unwrap();
+    std::os::unix::fs::symlink(&original, &selected).unwrap();
+    assert!(h.emu.set_shared_folder(&d.id, Some(pending)).is_err());
+    assert_eq!(h.emu.shared_folder(&d.id).unwrap(), previous);
+}
+
+fn live_restore_rechecks_folder() {
+    let h = desktop_harness();
+    let d = h.installed();
+    let user = tempfile::Builder::new().prefix("User").tempdir().unwrap();
+    let folder = user.path().join("Shared");
+    let moved = user.path().join("Moved");
+    std::fs::create_dir(&folder).unwrap();
+    let approved = h.emu.prepare_shared_folder(&folder, true).unwrap();
+    h.emu.set_shared_folder(&d.id, Some(approved)).unwrap();
+    h.emu.start(&d.id).unwrap();
+    h.emu.snapshot(&d.id, "live").unwrap();
+    let disk = h.dir(&d).join("Disk.img");
+    std::fs::write(&disk, b"unsaved").unwrap();
+
+    // A stale directory or a revoked grant must leave the running VM alone.
+    std::fs::rename(&folder, &moved).unwrap();
+    assert!(h.emu.restore_snapshot(&d.id, "live").is_err());
+    std::fs::rename(&moved, &folder).unwrap();
+    let record = h.dir(&d).join("desktop-share.json");
+    let grant = std::fs::read(&record).unwrap();
+    std::fs::remove_file(&record).unwrap();
+    assert!(h.emu.restore_snapshot(&d.id, "live").is_err());
+    assert!(!h.helper_log(&d).iter().any(|line| line == "halt"));
+    assert_eq!(h.emu.device_health(&d.id).unwrap(), None);
+    assert_eq!(std::fs::read(&disk).unwrap(), b"unsaved");
+
+    std::fs::write(&record, grant).unwrap();
+    h.emu.restore_snapshot(&d.id, "live").unwrap();
+    assert_eq!(std::fs::read(&disk).unwrap(), b"fake-disk");
+    h.emu.stop(&d.id).unwrap();
+
+    // A revocation during restore must prevent the next boot as well.
+    std::env::set_var("FAKE_VZ_SCENARIO", "revoke_folder_on_halt");
+    h.emu.start(&d.id).unwrap();
+    assert!(h.emu.restore_snapshot(&d.id, "live").is_err());
+    assert!(h.emu.runtime(&d.id).unwrap().is_none());
+    assert_eq!(h.helper_log(&d).last().unwrap(), "halt");
     h.emu.stop(&d.id).unwrap();
 }

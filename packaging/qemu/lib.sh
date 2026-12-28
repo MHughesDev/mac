@@ -73,9 +73,17 @@ prune_share() {
   fi
 }
 
-# write_notices OUT_DIR: the licence texts (from the pinned source tarball) and the source pointer.
+# write_notices OUT_DIR [windows]: licence texts and the source of the shipped binaries.
 write_notices() {
   local out="$1" tarball tmp
+  local version="$QEMU_VERSION" source_note="The source of these QEMU programs is QEMU $QEMU_VERSION:"
+  if [ "${2:-}" = windows ]; then
+    version="$QEMU_WINDOWS_VERSION"
+    source_note="The Windows programs come from QEMU git commit $QEMU_WINDOWS_SOURCE_COMMIT.
+  https://gitlab.com/qemu-project/qemu/-/commit/$QEMU_WINDOWS_SOURCE_COMMIT
+
+The QEMU $QEMU_VERSION release below supplies the licence texts and, if needed, the UEFI variables template."
+  fi
   mkdir -p "$out/licenses"
   tarball="$(fetch_source)"
   tmp="$(mktemp -d)"
@@ -89,7 +97,7 @@ write_notices() {
 QEMU in macOS Emulator
 ======================
 
-This folder holds QEMU $QEMU_VERSION (qemu-system-x86_64 and qemu-img), the programs macOS Emulator runs virtual
+This folder holds QEMU $version (qemu-system-x86_64 and qemu-img), the programs macOS Emulator runs virtual
 machines with, and the libraries and firmware they need. QEMU is free software, licensed under the GNU General
 Public License, version 2 (see licenses/QEMU-COPYING-GPL-2.0.txt) and, for some parts, the LGPL and other free
 licences (see licenses/ and the QEMU source). macOS Emulator starts QEMU as a separate program and does not link
@@ -97,7 +105,7 @@ to it.
 
 Corresponding source
 --------------------
-The source of these QEMU programs is QEMU $QEMU_VERSION:
+$source_note
 
   $QEMU_SOURCE_URL
   sha256 $QEMU_SOURCE_SHA256

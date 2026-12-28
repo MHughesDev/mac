@@ -12,11 +12,33 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+from pathlib import Path
+
+
+def check_windows_runtime(exe: str) -> None:
+    """The CI runner has Visual Studio, so startup alone can hide a missing DLL on a clean PC."""
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    tools = subprocess.check_output(
+        [vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+         "-find", r"VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe"],
+        text=True,
+    ).splitlines()
+    if not tools:
+        raise SystemExit("Cannot verify the Windows sidecar: dumpbin.exe was not found")
+    output = subprocess.check_output([tools[0], "/nologo", "/dependents", exe], text=True)
+    imports = re.findall(r"(?m)^\s*([\w.-]+\.dll)\s*$", output.lower())
+    if "kernel32.dll" not in imports:
+        raise SystemExit("Cannot verify the Windows sidecar: no recognizable PE import table")
+    runtime = [dll for dll in imports if re.match(r"(vcruntime|msvcp|concrt|vcomp)\d", dll)]
+    if runtime:
+        raise SystemExit(f"Windows sidecar needs the Visual C++ Redistributable: {', '.join(runtime)}")
+    print("Windows sidecar PE imports OK")
 
 
 def main() -> int:
@@ -25,6 +47,9 @@ def main() -> int:
     ap.add_argument("--version", required=True)
     ap.add_argument("--no-start", action="store_true")
     args = ap.parse_args()
+
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true":
+        check_windows_runtime(args.exe)
 
     out = subprocess.run([args.exe, "--protocols"], capture_output=True, text=True, timeout=60)
     print(out.stdout.strip())

@@ -72,6 +72,20 @@ struct Run {
     endpoint: FramesEndpoint,
     save_restore: bool,
     cfg: Mutex<RunConfig>,
+    folder: Option<shares::SharedFolder>,
+}
+
+impl Run {
+    /// A reused helper still holds its original directory and permissions.
+    /// A revoked or replaced grant must never reactivate that configuration.
+    fn recheck_folder(&self, dir: &Path) -> Result<()> {
+        if self.folder.is_some() && shares::for_start(dir)? != self.folder {
+            return Err(Error::InvalidSpec(
+                "The shared folder selection changed. Stop the device and choose it again.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Captures from the helper.
@@ -308,8 +322,16 @@ impl VzBackend {
     /// and it boots into the saved state. The helper process, and with it every port, stays.
     fn live_restore(&self, run: &Run, dir: &Path, name: &str) -> Result<()> {
         let state = files::state_path(dir, name);
+        // Refuse a stale share before disturbing the running guest or its disk.
+        run.recheck_folder(dir)?;
         run.helper.call("halt", json!({}), SLOW_CALL)?;
         files::apply_snapshot(dir, name)?;
+        // A disk copy can take minutes. A revoked share leaves the VM halted,
+        // so retire its helper rather than report a stopped guest as running.
+        if let Err(e) = run.recheck_folder(dir) {
+            run.helper.kill();
+            return Err(e);
+        }
         run.helper.call(
             "boot",
             json!({"restore": state.display().to_string()}),
@@ -618,7 +640,12 @@ impl Backend for VzBackend {
             endpoint,
             save_restore,
             cfg: Mutex::new(cfg),
+            folder,
         });
+        if let Err(e) = run.recheck_folder(dir) {
+            process.kill();
+            return Err(e);
+        }
         // The run is findable from here, so a stop that comes while the guest boots can end it.
         self.runs
             .lock()
