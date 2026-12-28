@@ -37,7 +37,7 @@ impl AppState {
         self.emulator.as_deref().map_err(Clone::clone)
     }
 
-    /// The emulator, shared with the thread that watches an install.
+    /// A handle for long-running setup work on the blocking pool.
     fn emulator_arc(&self) -> Result<std::sync::Arc<Emulator>, String> {
         self.emulator.clone()
     }
@@ -84,6 +84,12 @@ struct AppInfo {
 async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> {
     let emulator = state.emulator()?;
     let kind = emulator.backend_kind();
+    let mut default_spec = DeviceSpec::new("macOS", kind);
+    if kind == macos_emulator_core::BackendKind::Vz {
+        default_spec.image = macos_emulator_core::ImageRef::Recovery {
+            version: macos_emulator_core::backend::vz::ipsw::LATEST.into(),
+        };
+    }
     Ok(AppInfo {
         version: VERSION,
         backend: kind.to_string(),
@@ -93,10 +99,10 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> 
             .map(|n| n.get() as u32)
             .unwrap_or(1),
         max_macos_major: kind.max_macos_major(),
-        macos_versions: kind.macos_versions(),
+        macos_versions: emulator.installable_releases(),
         models: kind.models(),
         unavailable_reason: kind.unavailable_reason(),
-        default_spec: DeviceSpec::new("macOS", kind),
+        default_spec,
         limits: Limits {
             name_max_chars: limits::NAME_MAX_CHARS,
             cpus_min: limits::CPUS_MIN,
@@ -111,17 +117,51 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> 
     })
 }
 
+/// Only the fields used by the window. The core's on-disk Device also holds
+/// the private guest credential, which must never cross the IPC boundary.
+#[derive(Serialize)]
+struct DeviceView {
+    id: DeviceId,
+    spec: DeviceSpec,
+    state: macos_emulator_core::DeviceState,
+    backend: macos_emulator_core::BackendKind,
+    created_at: u64,
+    setup: macos_emulator_core::SetupState,
+}
+
+impl From<Device> for DeviceView {
+    fn from(device: Device) -> Self {
+        Self {
+            id: device.id,
+            spec: device.spec,
+            state: device.state,
+            backend: device.backend,
+            created_at: device.created_at,
+            setup: device.setup,
+        }
+    }
+}
+
 #[tauri::command]
-async fn list_devices(state: tauri::State<'_, AppState>) -> Result<Vec<Device>, String> {
-    state.emulator()?.list().map_err(|e| e.to_string())
+async fn list_devices(state: tauri::State<'_, AppState>) -> Result<Vec<DeviceView>, String> {
+    state
+        .emulator()?
+        .list()
+        .map(|devices| devices.into_iter().map(DeviceView::from).collect())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn create_device(
     state: tauri::State<'_, AppState>,
     spec: DeviceSpec,
-) -> Result<Device, String> {
-    state.emulator()?.create(spec).map_err(|e| e.to_string())
+) -> Result<DeviceView, String> {
+    let emulator = state.emulator_arc()?;
+    let setup = state.setup.clone();
+    tauri::async_runtime::spawn_blocking(move || setup.create(&emulator, spec))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(DeviceView::from)
 }
 
 #[tauri::command]
@@ -129,10 +169,11 @@ async fn update_device(
     state: tauri::State<'_, AppState>,
     id: String,
     spec: DeviceSpec,
-) -> Result<Device, String> {
+) -> Result<DeviceView, String> {
     state
         .emulator()?
         .update(&DeviceId(id), spec)
+        .map(DeviceView::from)
         .map_err(|e| e.to_string())
 }
 
@@ -151,7 +192,7 @@ async fn duplicate_device(
     id: String,
     name: String,
     on_progress: Channel<DuplicateProgress>,
-) -> Result<Device, String> {
+) -> Result<DeviceView, String> {
     let last = std::sync::Mutex::new(-1.0f64);
     state
         .emulator()?
@@ -163,6 +204,7 @@ async fn duplicate_device(
                 let _ = on_progress.send(DuplicateProgress { fraction });
             }
         })
+        .map(DeviceView::from)
         .map_err(|e| e.to_string())
 }
 
@@ -262,6 +304,7 @@ struct RuntimeView {
 impl From<RuntimeInfo> for RuntimeView {
     fn from(r: RuntimeInfo) -> Self {
         RuntimeView {
+            screen: r.vnc.is_some() || r.accelerator == "vz",
             accelerator: r.accelerator,
             slow: r.slow,
             accelerator_reason: r.accelerator_reason,
@@ -269,7 +312,6 @@ impl From<RuntimeInfo> for RuntimeView {
             notes: r.notes,
             started_at: r.started_at,
             pid: r.pid,
-            screen: r.vnc.is_some(),
         }
     }
 }
@@ -306,7 +348,30 @@ async fn display_open(
         .runtime(&DeviceId(id.clone()))
         .map_err(|e| e.to_string())?
         .ok_or("the device is not running")?;
-    let vnc = runtime.vnc.ok_or("this device has no screen to show")?;
+    let Some(vnc) = runtime.vnc else {
+        let emulator = state.emulator_arc()?;
+        let device = DeviceId(id.clone());
+        let (w, h) = emulator
+            .screen_size(&device)
+            .map_err(|e| e.to_string())?
+            .ok_or("this device has no native display")?;
+        if w == 0 || h == 0 || w > limits::DISPLAY_MAX || h > limits::DISPLAY_MAX {
+            return Err("Invalid guest display dimensions".into());
+        }
+        let subscription = emulator
+            .subscribe_frames(&device)
+            .map_err(|e| e.to_string())?
+            .ok_or("the display is not running")?;
+        let screen = display::Screen::native(emulator, device, subscription, move |bytes| {
+            on_event.send(InvokeResponseBody::Raw(bytes)).is_ok()
+        })?;
+        state.displays.insert(&id, screen);
+        return Ok(DisplayInfo {
+            width: w as u16,
+            height: h as u16,
+            name: "macOS".into(),
+        });
+    };
     let session = DisplaySession::start(&vnc, Duration::from_secs(10), move |event| {
         let _ = on_event.send(InvokeResponseBody::Raw(display::encode(&event)));
     })
@@ -317,7 +382,9 @@ async fn display_open(
         height,
         name: session.name().to_string(),
     };
-    state.displays.insert(&id, session);
+    state
+        .displays
+        .insert(&id, display::Screen::Rfb(Box::new(session)));
     Ok(info)
 }
 
@@ -334,11 +401,7 @@ async fn display_key(
     keysym: u32,
     down: bool,
 ) -> Result<(), String> {
-    state
-        .displays
-        .get(&id)?
-        .key(keysym, down)
-        .map_err(|e| e.to_string())
+    state.displays.get(&id)?.key(keysym, down)
 }
 
 #[tauri::command]
@@ -349,11 +412,7 @@ async fn display_pointer(
     y: u16,
     buttons: u8,
 ) -> Result<(), String> {
-    state
-        .displays
-        .get(&id)?
-        .pointer(x, y, buttons)
-        .map_err(|e| e.to_string())
+    state.displays.get(&id)?.pointer(x, y, buttons)
 }
 
 #[tauri::command]
@@ -362,11 +421,7 @@ async fn display_cut_text(
     id: String,
     text: String,
 ) -> Result<(), String> {
-    state
-        .displays
-        .get(&id)?
-        .cut_text(&text)
-        .map_err(|e| e.to_string())
+    state.displays.get(&id)?.cut_text(&text)
 }
 
 /// Saves a PNG the webview drew from the canvas (the request body, raw) and returns where it went: the user's
@@ -510,13 +565,22 @@ async fn setup_clear_osk(state: tauri::State<'_, AppState>) -> Result<(), String
 
 #[tauri::command]
 async fn setup_start_install(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    state.setup.start_install(&state.emulator_arc()?, &id)
+    let emulator = state.emulator_arc()?;
+    let setup = state.setup.clone();
+    tauri::async_runtime::spawn_blocking(move || setup.start_install(&emulator, &id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The person says macOS reached its first desktop: finish setup now, without the guest agent.
 #[tauri::command]
 async fn setup_complete(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    state.setup.complete(state.emulator()?, &id)
+    let emulator = state.emulator_arc()?;
+    let setup = state.setup.clone();
+    state.displays.close(&id);
+    tauri::async_runtime::spawn_blocking(move || setup.complete(&emulator, &id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Opens the emulator over the per-user data directory, after applying the saved acceleration choice (the QEMU
@@ -591,4 +655,28 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("the macOS Emulator window failed to start");
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    use super::*;
+    use macos_emulator_core::BackendKind;
+
+    #[test]
+    fn device_response_contains_only_desktop_fields() {
+        for backend in [BackendKind::Vz, BackendKind::Qemu] {
+            let device = Device::new(DeviceSpec::new("test", backend), backend);
+            let expected = serde_json::json!({
+                "id": device.id,
+                "spec": device.spec,
+                "state": device.state,
+                "backend": device.backend,
+                "created_at": device.created_at,
+                "setup": device.setup,
+            });
+            let view = serde_json::to_value(DeviceView::from(device)).unwrap();
+            assert!(view.get("guest_token").is_none());
+            assert!(view == expected);
+        }
+    }
 }

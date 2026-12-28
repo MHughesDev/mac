@@ -80,27 +80,29 @@ export function SettingsPanel({ info, settings, setup, onChange, onOpenWizard, o
         </div>
       </section>
 
-      <section aria-labelledby="accel" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-        <h2 id="accel" className="text-sm font-semibold text-white">
-          Acceleration
-        </h2>
-        <p className="mt-1 text-sm text-zinc-400">
-          Hardware acceleration makes macOS usable. Auto picks the best one this computer has{native ? ` (${native.toUpperCase()} here)` : ""} and falls back to slow emulation (TCG) when none works.
-        </p>
-        <div className="mt-4 max-w-xs">
-          <Field label="Accelerator" hint="Takes effect the next time the app starts.">
-            {(id) => (
-              <select id={id} className={inputClass} value={settings.accelerator} onChange={(e) => onChange({ ...settings, accelerator: e.target.value as WindowSettings["accelerator"] })}>
-                <option value="auto">Auto (recommended)</option>
-                <option value="kvm">KVM (Linux)</option>
-                <option value="whpx">WHPX (Windows)</option>
-                <option value="hvf">HVF (Intel Mac)</option>
-                <option value="tcg">TCG (slow, emulated)</option>
-              </select>
-            )}
-          </Field>
-        </div>
-      </section>
+      {info.backend === "qemu" ? (
+        <section aria-labelledby="accel" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+          <h2 id="accel" className="text-sm font-semibold text-white">
+            Acceleration
+          </h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            Hardware acceleration makes macOS usable. Auto picks the best one this computer has{native ? ` (${native.toUpperCase()} here)` : ""} and falls back to slow emulation (TCG) when none works.
+          </p>
+          <div className="mt-4 max-w-xs">
+            <Field label="Accelerator" hint="Takes effect the next time the app starts.">
+              {(id) => (
+                <select id={id} className={inputClass} value={settings.accelerator} onChange={(e) => onChange({ ...settings, accelerator: e.target.value as WindowSettings["accelerator"] })}>
+                  <option value="auto">Auto (recommended)</option>
+                  {native === "kvm" ? <option value="kvm">KVM (Linux)</option> : null}
+                  {native === "whpx" ? <option value="whpx">WHPX (Windows)</option> : null}
+                  {native === "hvf" ? <option value="hvf">HVF (Intel Mac)</option> : null}
+                  <option value="tcg">TCG (slow, emulated)</option>
+                </select>
+              )}
+            </Field>
+          </div>
+        </section>
+      ) : null}
 
       <section aria-labelledby="clip" className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
         <h2 id="clip" className="text-sm font-semibold text-white">
@@ -127,15 +129,21 @@ export function SettingsPanel({ info, settings, setup, onChange, onOpenWizard, o
         <h2 id="osk" className="text-sm font-semibold text-white">
           macOS setup
         </h2>
-        <div className="mt-2 flex items-center gap-2 text-sm text-zinc-300" data-testid="osk-state">
-          OSK key: {setup?.osk_stored ? <Badge tone="good">stored</Badge> : <Badge tone="warn">not set</Badge>}
-        </div>
+        {info.backend === "qemu" ? (
+          <div className="mt-2 flex items-center gap-2 text-sm text-zinc-300" data-testid="osk-state">
+            OSK key: {setup?.osk_stored ? <Badge tone="good">stored</Badge> : <Badge tone="warn">not set</Badge>}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-zinc-400">Apple silicon uses the Virtualization framework. Select a local IPSW or download a compatible version from Apple.</p>
+        )}
         {setup?.stub ? <p className="mt-2 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300">{setup.stub}</p> : null}
         <div className="mt-3 flex gap-2">
-          <Button onClick={onOpenWizard}>{setup?.osk_stored ? "Run setup again" : "Run first-time setup"}</Button>
-          <Button variant="ghost" disabled={!setup?.osk_stored} onClick={onForgetOsk}>
-            Forget the OSK key
-          </Button>
+          <Button onClick={onOpenWizard}>{info.backend === "vz" ? "Set up a Mac" : setup?.osk_stored ? "Run setup again" : "Run first-time setup"}</Button>
+          {info.backend === "qemu" ? (
+            <Button variant="ghost" disabled={!setup?.osk_stored} onClick={onForgetOsk}>
+              Forget the OSK key
+            </Button>
+          ) : null}
         </div>
       </section>
 

@@ -243,18 +243,6 @@ fn parse_progress(line: &str) -> Option<f64> {
     Some((percent / 100.0).clamp(0.0, 1.0))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn progress_lines_parse() {
-        assert_eq!(parse_progress("    (12.50/100%)"), Some(0.125));
-        assert_eq!(parse_progress("(100.00/100%)"), Some(1.0));
-        assert_eq!(parse_progress("something else"), None);
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotOp {
     Create,
@@ -269,5 +257,17 @@ impl SnapshotOp {
             SnapshotOp::Apply => "-a",
             SnapshotOp::Delete => "-d",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_parse() {
+        assert_eq!(parse_progress("    (12.50/100%)"), Some(0.125));
+        assert_eq!(parse_progress("(100.00/100%)"), Some(1.0));
+        assert_eq!(parse_progress("something else"), None);
     }
 }

@@ -300,7 +300,7 @@ impl Inner {
             )
         };
         self.progress(&id, "disks", Some(0.0));
-        let made = self.emu.create_with_id(Self::core_id(&id), spec);
+        let made = self.emu.create_for_lab(Self::core_id(&id), spec, &token);
         let outcome: Result<(), String> = match made {
             Ok(_) => {
                 let mut res = Ok(());
@@ -614,9 +614,12 @@ impl Inner {
             self.emu.reset(&cid).map(|_| ()).map_err(|e| e.to_string())
         } else {
             // The device was never made: resetting it makes it.
-            let spec = self.core_spec(&id, &dev.lock());
+            let (spec, token) = {
+                let g = dev.lock();
+                (self.core_spec(&id, &g), g.guest_token.clone())
+            };
             self.emu
-                .create_with_id(cid.clone(), spec)
+                .create_for_lab(cid.clone(), spec, &token)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };

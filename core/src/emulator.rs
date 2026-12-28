@@ -60,6 +60,11 @@ impl Emulator {
         self.backend.kind()
     }
 
+    /// Images a new device can actually install, including locally available restore images.
+    pub fn installable_releases(&self) -> Vec<crate::MacosRelease> {
+        self.backend.installable_releases(self.store.root())
+    }
+
     pub fn list(&self) -> Result<Vec<Device>> {
         self.store.list()
     }
@@ -77,6 +82,43 @@ impl Emulator {
     /// [`create`](Self::create) with the id the caller chose (headless mode: DeviceLab chooses every id). An id
     /// that is not well formed is [`Error::NotFound`] (as everywhere), one that is taken [`Error::AlreadyExists`].
     pub fn create_with_id(&self, id: DeviceId, spec: DeviceSpec) -> Result<Device> {
+        self.create_inner(id, spec, None, None)
+    }
+
+    /// DeviceLab validates and stores its own guest credential. QEMU builds
+    /// the provisioning disk during create, before the headless server can
+    /// write its private token file. Supply that same credential to the disk
+    /// builder without copying it into the desktop record.
+    pub fn create_for_lab(
+        &self,
+        id: DeviceId,
+        spec: DeviceSpec,
+        guest_token: &str,
+    ) -> Result<Device> {
+        if guest_token.is_empty() {
+            return Err(Error::InvalidSpec("Missing guest credential".into()));
+        }
+        self.create_inner(id, spec, None, Some(guest_token))
+    }
+
+    /// Create a device ready to power on. Keep it in `creating` until any offline installation
+    /// (the VZ restore) succeeds. Headless callers prepare the guest channel before calling
+    /// `install` separately, so their existing two-step flow stays unchanged.
+    pub fn create_prepared(
+        &self,
+        spec: DeviceSpec,
+        progress: crate::backend::Progress<'_>,
+    ) -> Result<Device> {
+        self.create_inner(DeviceId::random(), spec, Some(progress), None)
+    }
+
+    fn create_inner(
+        &self,
+        id: DeviceId,
+        spec: DeviceSpec,
+        progress: Option<crate::backend::Progress<'_>>,
+        lab_token: Option<&str>,
+    ) -> Result<Device> {
         if !id.is_well_formed() {
             return Err(Error::InvalidSpec(format!("{:?} is not a device id", id.0)));
         }
@@ -90,7 +132,23 @@ impl Emulator {
         let mut device = Device::with_id(id, spec, kind);
         self.store.save(&device)?;
         let dir = self.store.device_dir(&device.id)?;
-        if let Err(e) = self.backend.create(&device, &dir) {
+        let created = match (kind, lab_token) {
+            (BackendKind::Qemu, Some(token)) => {
+                let provisioning = Device {
+                    guest_token: crate::macos::secret::Secret::new(token),
+                    ..device.clone()
+                };
+                self.backend.create(&provisioning, &dir)
+            }
+            _ => self.backend.create(&device, &dir),
+        };
+        let prepared = created.and_then(|()| {
+            if let Some(report) = progress {
+                self.backend.install(&device, &dir, report)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = prepared {
             let _ = self.store.remove(&device.id);
             return Err(e);
         }
@@ -591,6 +649,7 @@ mod tests {
     struct FakeBackend {
         fail: Vec<&'static str>,
         calls: Mutex<Vec<String>>,
+        expected_guest: Option<crate::macos::secret::Secret>,
     }
 
     impl FakeBackend {
@@ -608,9 +667,23 @@ mod tests {
         fn kind(&self) -> BackendKind {
             BackendKind::Qemu
         }
-        fn create(&self, _: &Device, dir: &Path) -> Result<()> {
+        fn create(&self, device: &Device, dir: &Path) -> Result<()> {
+            if let Some(expected) = &self.expected_guest {
+                assert_eq!(&device.guest_token, expected);
+            }
             std::fs::write(dir.join("disk.img"), b"").unwrap();
             self.act("create")
+        }
+        fn install(
+            &self,
+            device: &Device,
+            _: &Path,
+            progress: crate::backend::Progress<'_>,
+        ) -> Result<()> {
+            assert_eq!(device.state, DeviceState::Creating);
+            self.act("install")?;
+            progress("installed", Some(1.0));
+            Ok(())
         }
         fn start(&self, _: &Device, _: &Path) -> Result<()> {
             self.act("start")
@@ -643,6 +716,54 @@ mod tests {
 
     fn spec() -> DeviceSpec {
         DeviceSpec::new("Mac", BackendKind::Qemu)
+    }
+
+    #[test]
+    fn lab_provisions_qemu_with_its_credential_without_adding_it_to_the_record() {
+        let marker = crate::macos::secret::Secret::random_token();
+        let (_tmp, emu) = emulator(FakeBackend {
+            expected_guest: Some(marker.clone()),
+            ..Default::default()
+        });
+        let id = DeviceId::random();
+        assert!(emu.create_for_lab(id.clone(), spec(), "").is_err());
+        assert!(emu.list().unwrap().is_empty());
+        let created = emu
+            .create_for_lab(id.clone(), spec(), marker.expose())
+            .unwrap();
+        assert_ne!(created.guest_token, marker);
+        assert_eq!(emu.get(&id).unwrap(), created);
+        assert!(!serde_json::to_string(&created)
+            .unwrap()
+            .contains(marker.expose()));
+    }
+
+    #[test]
+    fn prepared_device_installs_before_becoming_startable() {
+        let (_tmp, emu) = emulator(FakeBackend::default());
+        let reported = std::cell::Cell::new(false);
+        let d = emu
+            .create_prepared(spec(), &|_, fraction| reported.set(fraction == Some(1.0)))
+            .unwrap();
+        assert!(reported.get());
+        assert_eq!(d.state, DeviceState::Stopped);
+        assert_eq!(d.setup, SetupState::Required);
+        assert_eq!(emu.start(&d.id).unwrap().setup, SetupState::InProgress);
+        let ready = emu.complete_setup(&d.id).unwrap();
+        assert_eq!(ready.state, DeviceState::Stopped);
+        assert_eq!(ready.setup, SetupState::Done);
+        assert!(emu.complete_setup(&d.id).is_err());
+    }
+
+    #[test]
+    fn failed_offline_install_removes_only_the_new_device() {
+        let (_tmp, emu) = emulator(FakeBackend {
+            fail: vec!["install"],
+            ..Default::default()
+        });
+        let existing = emu.create(spec()).unwrap();
+        assert!(emu.create_prepared(spec(), &|_, _| {}).is_err());
+        assert_eq!(emu.list().unwrap(), vec![existing]);
     }
 
     #[test]

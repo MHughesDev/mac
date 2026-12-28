@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { decode, encodeCursor, encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED, toBytes } from "./protocol";
 
 describe("display protocol", () => {
+  it("preserves JPEG bytes from the native display and rejects malformed headers", () => {
+    const data = Uint8Array.from([42, 6, 255, 216, 255, 217]);
+    expect(decode(data.subarray(1))).toEqual({ kind: "jpeg", bytes: data.subarray(2) });
+    expect(decode([6, 255, 216])).toBeNull();
+    expect(decode([6, 0, 0, 1, 2])).toBeNull();
+  });
   it("decodes the layout the Rust side writes", () => {
     // The same bytes src-tauri/src/display.rs asserts in its tests.
     expect(decode(new Uint8Array([1, 1, 2, 3, 4]))).toEqual({ kind: "size", width: 0x0102, height: 0x0304 });

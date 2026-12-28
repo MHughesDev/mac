@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { computeLayout, cursorBox, pointerToGuest, rfbButtons, wheelButton } from "./layout";
+import { computeLayout, cursorBox, pointerToGuest, rfbButtons, sizeToGuest, wheelButton } from "./layout";
+
+describe("sizeToGuest", () => {
+  const guest = { width: 1280, height: 800 };
+  const frame = { width: 4, height: 32 };
+  const controls = { width: 0, height: 120 };
+  const work = { x: 0, y: 30, width: 1920, height: 1000 };
+  const origin = { x: 60, y: 40 };
+  it("preserves position and adds the toolbar height to the native guest pixels", () => {
+    expect(sizeToGuest(guest, frame, controls, work, origin, 1)).toEqual({ width: 1280, height: 920, ...origin });
+  });
+  it("fits a large screen inside the work area on a secondary monitor", () => {
+    expect(sizeToGuest({ width: 3840, height: 2160 }, frame, controls, { ...work, x: -1920 },
+      { x: -500, y: 600 }, 1)).toEqual({ width: 1508, height: 968, x: -1512, y: 30 });
+  });
+  it("respects the minimum client size on HiDPI displays", () => {
+    expect(sizeToGuest(guest, frame, controls, { ...work, height: 1440 }, origin, 2)).toEqual({
+      width: 1600, height: 1120, ...origin,
+    });
+  });
+  it("declines to size into an unusable work area or an empty display", () => {
+    expect(sizeToGuest(guest, frame, controls, work, origin, 2)).toBeNull();
+    expect(sizeToGuest({ width: 0, height: 0 }, frame, controls, work, origin, 1)).toBeNull();
+  });
+});
 
 const base = { fbW: 1920, fbH: 1080, boxW: 960, boxH: 800, dpr: 1 };
 

@@ -3,23 +3,18 @@
 //! - `setup_status`: whether the OSK key is stored (in the OS keychain, through the core) and how the install stands.
 //! - `setup_store_osk` / `setup_clear_osk`: the OSK key goes into the keychain, checked by format first. It is never
 //!   written to a file or a log and no message here repeats it.
-//! - `setup_start_install`: starts the device (its recovery image was downloaded and its disks made by `create`) and
-//!   watches the person's install until the core detects that it finished (`Emulator::poll_setup`), at which point
-//!   the core takes the `clean` baseline.
-//! - `setup_complete`: the person says macOS reached its first desktop; the same finish without the guest agent.
+//! - `setup_start_install`: hands the running device to the interactive display. The standalone
+//!   app does not have the headless guest probe. Completion requires the user's confirmation.
+//! - `setup_complete`: stop, take the clean baseline and mark the selected device ready.
 //!
-//! Downloads report through [`Setup::sink`], which the emulator's QEMU backend is given at start-up, so the wizard's
-//! progress bar moves while `create` downloads OpenCore and macOS.
+//! QEMU reports its downloads through [`Setup::sink`]. VZ reports restore progress through
+//! [`Emulator::create_prepared`]. The device record owns setup state once the display is live.
 
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
 
 use macos_emulator_core::macos::fetch::{Progress, ProgressSink};
-use macos_emulator_core::{DeviceId, Emulator, SetupState as CoreSetup};
+use macos_emulator_core::{Device, DeviceId, DeviceSpec, Emulator, SetupState as CoreSetup};
 use serde::Serialize;
-
-/// How often the install is checked for being finished.
-const POLL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,11 +48,9 @@ struct Inner {
     phase: &'static str,
     percent: Option<f32>,
     message: String,
-    /// The device whose install is being watched.
-    device: Option<String>,
 }
 
-/// The install's progress, shared between the download callbacks, the watcher thread and the commands.
+/// The install's progress, shared between the download callbacks, the restore worker and the commands.
 #[derive(Clone)]
 pub struct Setup {
     inner: Arc<Mutex<Inner>>,
@@ -70,7 +63,6 @@ impl Default for Setup {
                 phase: "idle",
                 percent: None,
                 message: "Nothing is installing.".into(),
-                device: None,
             })),
         }
     }
@@ -139,78 +131,53 @@ impl Setup {
         g.message = message.into();
     }
 
-    /// Starts the device and watches its setup until the core says it is done (or the device stops).
-    pub fn start_install(&self, emulator: &Arc<Emulator>, device_id: &str) -> Result<(), String> {
-        if !emulator.osk_stored().map_err(|e| e.to_string())? {
-            return Err("the OSK key is not stored yet: give it first".into());
-        }
-        let id = DeviceId(device_id.to_string());
+    /// Report both backends' preparation work without blocking the UI or leaving a failed
+    /// download stuck in progress. The device stays in `creating` until the restore has finished.
+    pub fn create(&self, emulator: &Emulator, spec: DeviceSpec) -> Result<Device, String> {
         {
             let mut g = self.lock();
-            if g.phase == "installing" && g.device.as_deref() == Some(device_id) {
-                return Ok(());
+            if matches!(g.phase, "downloading" | "installing") {
+                return Err("Another device is being prepared.".into());
             }
-            g.device = Some(device_id.to_string());
+            g.phase = "downloading";
+            g.message = "Preparing the device...".into();
+            g.percent = None;
         }
+        let result = emulator.create_prepared(spec, &|stage, fraction| {
+            self.set(
+                if stage.starts_with("installing") {
+                    "installing"
+                } else {
+                    "downloading"
+                },
+                fraction.map(|f| (100.0 * f.clamp(0.0, 1.0)) as f32),
+                stage,
+            );
+        });
+        match result {
+            Ok(device) => {
+                self.set("idle", None, "Ready to start the device.");
+                Ok(device)
+            }
+            Err(e) => {
+                self.set("failed", None, e.to_string());
+                Err(e.to_string())
+            }
+        }
+    }
+
+    pub fn start_install(&self, emulator: &Emulator, device_id: &str) -> Result<(), String> {
+        let id = DeviceId(device_id.to_string());
         let device = emulator.get(&id).map_err(|e| e.to_string())?;
         if device.setup == CoreSetup::Done {
-            self.set(
-                "done",
-                Some(100.0),
-                "macOS is already set up on this device.",
-            );
-            return Ok(());
+            return Err("This device has already completed setup.".into());
         }
         emulator.start(&id).map_err(|e| {
             self.set("failed", None, e.to_string());
             e.to_string()
         })?;
-        self.set(
-            "installing",
-            None,
-            "Finish the macOS installer in the window. DeviceLab notices when it is done.",
-        );
-        let (this, emulator) = (self.clone(), Arc::clone(emulator));
-        std::thread::spawn(move || this.watch(&emulator, &id));
+        self.set("idle", None, "Finish setup on the device screen.");
         Ok(())
-    }
-
-    fn watch(&self, emulator: &Emulator, id: &DeviceId) {
-        loop {
-            std::thread::sleep(POLL);
-            if self.lock().phase != "installing" {
-                return;
-            }
-            match emulator.poll_setup(id) {
-                Ok(CoreSetup::Done) => {
-                    self.set(
-                        "done",
-                        Some(100.0),
-                        "macOS is installed. The clean baseline is taken.",
-                    );
-                    return;
-                }
-                Ok(_) => {
-                    // The person stopped the device: the install is no longer being watched.
-                    let running = emulator
-                        .get(id)
-                        .map(|d| d.state == macos_emulator_core::DeviceState::Running)
-                        .unwrap_or(false);
-                    if !running {
-                        self.set(
-                            "idle",
-                            None,
-                            "The device was stopped before setup finished.",
-                        );
-                        return;
-                    }
-                }
-                Err(e) => {
-                    self.set("failed", None, e.to_string());
-                    return;
-                }
-            }
-        }
     }
 
     /// The person says macOS reached its first desktop.
