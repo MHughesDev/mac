@@ -21,7 +21,6 @@ import {
   errorText,
   getSettings,
   listDevices,
-  listSnapshots,
   openReleasePage,
   restoreSnapshot,
   type RuntimeView,
@@ -29,7 +28,6 @@ import {
   saveScreenshot,
   saveSnapshot,
   type SetupStatus,
-  type SnapshotInfo,
   type UpdateNotice,
   setSettings,
   setSharedFolder,
@@ -67,7 +65,6 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [settings, setSettingsState] = useState<WindowSettings | null>(null);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
-  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [view, setView] = useState<View>("display");
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFs] = useState(false);
@@ -195,16 +192,6 @@ export function App() {
 
   const device = devices.find((d) => d.id === selectedId) ?? null;
   const runtime = device ? (runtimes[device.id] ?? null) : null;
-
-  useEffect(() => {
-    if (!device || view !== "display") {
-      setSnapshots([]);
-      return;
-    }
-    listSnapshots(device.id)
-      .then(setSnapshots)
-      .catch(() => setSnapshots([]));
-  }, [device, view]);
 
   const run = useCallback(
     async (f: () => Promise<unknown>, done?: string) => {
@@ -355,11 +342,11 @@ export function App() {
               </button>
             ) : null
           ) : <Toolbar
+            key={device?.id}
             device={device}
             settings={settings}
             zoom={zoom}
             fullscreen={fullscreen}
-            snapshots={snapshots}
             busy={busy}
             sharedFolder={sharedFolder}
             guestClipboard={guestClip}
@@ -378,7 +365,7 @@ export function App() {
                   }, `${device.spec.name} was reset`),
               })
             }
-            onSaveSnapshot={(name) => device && void run(() => saveSnapshot(device.id, name), `Snapshot "${name}" saved`).then(() => listSnapshots(device.id).then(setSnapshots))}
+            onSaveSnapshot={(name) => device && void run(() => saveSnapshot(device.id, name), `Snapshot "${name}" saved`)}
             onRestoreSnapshot={(name) =>
               device &&
               void run(async () => {
@@ -386,7 +373,7 @@ export function App() {
                 setEpoch((n) => n + 1);
               }, `Restored "${name}"`)
             }
-            onDeleteSnapshot={(name) => device && void run(() => deleteSnapshot(device.id, name), `Snapshot "${name}" deleted`).then(() => listSnapshots(device.id).then(setSnapshots))}
+            onDeleteSnapshot={(name) => device && void run(() => deleteSnapshot(device.id, name), `Snapshot "${name}" deleted`)}
             onScreenshot={() => void screenshot()}
             onToggleClipboardSync={(on) => void saveSettings({ ...settings, clipboard_sync: on })}
             onSendClipboard={() => void clip(() => displayRef.current?.sendClipboard(), "Sent your clipboard to the guest.", "Your clipboard has no text.")}

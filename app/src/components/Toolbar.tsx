@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Device, SnapshotInfo, WindowSettings } from "../core";
+import { listSnapshots, type Device, type SnapshotInfo, type WindowSettings } from "../core";
 import { ZOOMS, type Zoom } from "../display/layout";
 import { inTauriWindow } from "../fullscreen";
 import { Button, cx, inputClass } from "./ui";
@@ -11,7 +11,6 @@ export interface ToolbarProps {
   settings: WindowSettings;
   zoom: Zoom;
   fullscreen: boolean;
-  snapshots: SnapshotInfo[];
   busy: boolean;
   sharedFolder: string | null;
   guestClipboard: string;
@@ -74,9 +73,37 @@ function ToolButton(props: {
   );
 }
 
+// The toolbar is keyed by device. Poll only while the panel is open, with one
+// request in flight per effect. A switch, close or mutation retires its replies.
+function useSnapshots(id: string | undefined, busy: boolean) {
+  const [list, setList] = useState<SnapshotInfo[] | "error" | null>(null);
+  useEffect(() => {
+    setList(null);
+    if (!id || busy) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const result = await listSnapshots(id);
+        if (active) setList(result);
+      } catch {
+        if (active) setList("error");
+      }
+      if (active) timer = setTimeout(read, 2500);
+    };
+    void read();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, busy]);
+  return list;
+}
+
 export function Toolbar(p: ToolbarProps) {
   const [panel, setPanel] = useState<Panel>(null);
   const [snapName, setSnapName] = useState("");
+  const snapshots = useSnapshots(panel === "snapshots" ? p.device?.id : undefined, p.busy);
   const ref = useRef<HTMLDivElement>(null);
   const running = p.device?.state === "running";
   const settled = p.device?.state === "running" || p.device?.state === "stopped";
@@ -149,8 +176,10 @@ export function Toolbar(p: ToolbarProps) {
             </Button>
           </form>
           <ul className="mt-3 flex max-h-56 flex-col gap-1 overflow-auto" aria-label="Saved snapshots">
-            {p.snapshots.length === 0 ? <li className="text-xs text-zinc-500">No snapshots yet.</li> : null}
-            {p.snapshots.map((s) => (
+            {snapshots === null ? <li className="text-xs text-zinc-400">Loading snapshots…</li> : null}
+            {snapshots === "error" ? <li role="alert" className="text-xs text-red-300">Could not load snapshots. Retrying…</li> : null}
+            {Array.isArray(snapshots) && snapshots.length === 0 ? <li className="text-xs text-zinc-500">No snapshots yet.</li> : null}
+            {Array.isArray(snapshots) && snapshots.map((s) => (
               <li key={s.name} className="flex items-center gap-2 rounded-md bg-zinc-800/60 px-2 py-1.5 text-sm">
                 <span className="flex-1 truncate" title={new Date(s.created_at * 1000).toLocaleString()}>
                   {s.name}
