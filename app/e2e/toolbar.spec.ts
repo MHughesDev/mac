@@ -62,18 +62,42 @@ test.describe("the toolbar", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("from the guest");
   });
 
-  test("the shared folder picker is a labelled placeholder", async ({ page }) => {
+  test("QEMU does not offer an ineffective folder picker", async ({ page }) => {
     await open(page);
     await waitForScreen(page);
     await page.getByRole("button", { name: "Shared folder" }).click();
-    await expect(page.getByTestId("shared-folder-path")).toHaveText("No folder chosen");
-    await expect(page.getByTestId("shared-folder-note")).toContainText("Placeholder");
-    await page.getByRole("button", { name: "Choose folder..." }).click();
-    await expect(page.getByTestId("shared-folder-path")).toHaveText("/home/you/Shared");
-    await expect(page.getByTestId("toast")).toContainText("not shared yet");
+    await expect(page.getByTestId("shared-folder-note")).toContainText("QEMU");
+    await expect(page.getByRole("button", { name: /Choose folder/ })).toHaveCount(0);
+  });
+
+  test("Apple folder access requires a stopped guest and defaults to read only for each choice", async ({ page }) => {
+    await open(page, "scenario=first-run-vz&os=macos");
+    await page.getByRole("button", { name: "Create device and install" }).click();
+    await waitForScreen(page);
+    const folder = page.getByRole("button", { name: "Shared folder" });
+    await folder.click();
+    const choose = page.getByRole("button", { name: "Choose folder…" });
+    await expect(choose).toBeDisabled();
+    await folder.click();
+    await page.getByRole("button", { name: "Power off" }).click();
+    await expect(page.getByRole("button", { name: "Power on", exact: true }).first()).toBeEnabled();
+    await folder.click();
+    await choose.click();
+    await expect(page.getByTestId("shared-folder-path")).toHaveText("/Users/you/Shared");
+    const access = page.getByTestId("shared-folder-access");
+    await expect(access).toContainText("Read only");
+    await expect(page.getByTestId("shared-folder-note")).toContainText("/Volumes/My Shared Files/Shared");
+    const write = page.getByLabel("Allow the guest to edit");
+    await write.check();
+    await page.getByRole("button", { name: "Choose writable folder…" }).click();
+    await expect(access).toContainText("Read and write");
+    await expect(write).not.toBeChecked();
+    await choose.click();
+    await expect(access).toContainText("Read only");
     await shot(page, "10-shared-folder");
     await page.getByRole("button", { name: "Remove" }).click();
     await expect(page.getByTestId("shared-folder-path")).toHaveText("No folder chosen");
+    await expect(access).toHaveCount(0);
   });
 
   test("shows the accelerator and the runtime notes", async ({ page }) => {

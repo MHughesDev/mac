@@ -27,6 +27,7 @@ pub mod files;
 pub mod helper;
 pub mod ipsw;
 pub mod keys;
+pub mod shares;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,20 @@ struct Run {
     endpoint: FramesEndpoint,
     save_restore: bool,
     cfg: Mutex<RunConfig>,
+    folder: Option<shares::SharedFolder>,
+}
+
+impl Run {
+    /// A reused helper still holds its original directory and permissions.
+    /// A revoked or replaced grant must never reactivate that configuration.
+    fn recheck_folder(&self, dir: &Path) -> Result<()> {
+        if self.folder.is_some() && shares::for_start(dir)? != self.folder {
+            return Err(Error::InvalidSpec(
+                "The shared folder selection changed. Stop the device and choose it again.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Captures from the helper.
@@ -96,6 +111,7 @@ impl FrameSource for HelperFrames {
 
 /// The Virtualization-framework backend.
 pub struct VzBackend {
+    desktop_shares: bool,
     config: VzConfig,
     probe: OnceLock<std::result::Result<Probe, String>>,
     runs: Mutex<HashMap<String, Arc<Run>>>,
@@ -116,11 +132,19 @@ impl VzBackend {
 
     pub fn with_config(config: VzConfig) -> Self {
         VzBackend {
+            desktop_shares: false,
             config,
             probe: OnceLock::new(),
             runs: Mutex::new(HashMap::new()),
             exits: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Only the standalone desktop can opt into using native folder selections.
+    /// DeviceLab sessions never inherit them, even if pointed at the same data.
+    pub fn with_desktop_shares(mut self) -> Self {
+        self.desktop_shares = true;
+        self
     }
 
     pub fn config(&self) -> &VzConfig {
@@ -298,8 +322,16 @@ impl VzBackend {
     /// and it boots into the saved state. The helper process, and with it every port, stays.
     fn live_restore(&self, run: &Run, dir: &Path, name: &str) -> Result<()> {
         let state = files::state_path(dir, name);
+        // Refuse a stale share before disturbing the running guest or its disk.
+        run.recheck_folder(dir)?;
         run.helper.call("halt", json!({}), SLOW_CALL)?;
         files::apply_snapshot(dir, name)?;
+        // A disk copy can take minutes. A revoked share leaves the VM halted,
+        // so retire its helper rather than report a stopped guest as running.
+        if let Err(e) = run.recheck_folder(dir) {
+            run.helper.kill();
+            return Err(e);
+        }
         run.helper.call(
             "boot",
             json!({"restore": state.display().to_string()}),
@@ -517,6 +549,11 @@ impl Backend for VzBackend {
         } else {
             Self::token_of(dir)
         };
+        let folder = if self.desktop_shares {
+            shares::for_start(dir)?
+        } else {
+            None
+        };
         let share = files::write_share(dir, token.as_deref(), self.config.agent_pkg.as_deref())?;
         let cfg = Self::run_config(device);
         let log_path = dir.join(files::HELPER_LOG);
@@ -525,12 +562,16 @@ impl Backend for VzBackend {
             .append(true)
             .open(&log_path)
             .map_err(|e| Error::io(&log_path, e))?;
-        let process = Arc::new(HelperProcess::spawn(
-            &helper,
-            &Self::run_args(dir, &cfg, &share),
-            dir,
-            log,
-        )?);
+        let mut args = Self::run_args(dir, &cfg, &share);
+        if let Some(grant) = &folder {
+            args.extend([
+                "--user-share".into(),
+                grant.path.display().to_string(),
+                "--user-share-mode".into(),
+                grant.mode().into(),
+            ]);
+        }
+        let process = Arc::new(HelperProcess::spawn(&helper, &args, dir, log)?);
         let ready = match process.wait_ready(self.config.start_timeout) {
             Ok(r) => r,
             Err(e) => {
@@ -538,6 +579,12 @@ impl Backend for VzBackend {
                 return Err(with_log_tail(e, dir));
             }
         };
+        if let Some(grant) = &folder {
+            if ready.get("user_share_mode").and_then(Value::as_str) != Some(grant.mode()) {
+                process.kill();
+                return Err(Error::backend(BACKEND, "The helper did not confirm the selected folder mode. Update vz-helper or clear the shared folder."));
+            }
+        }
         let guest_port = ready.get("guest_port").and_then(Value::as_u64);
         let save_restore = ready.get("save_restore").and_then(Value::as_bool) == Some(true);
         let frames = match FramesServer::start(
@@ -554,6 +601,16 @@ impl Backend for VzBackend {
         };
         let endpoint = frames.endpoint().clone();
         let mut notes = Vec::new();
+        if let Some(grant) = &folder {
+            let mode = if grant.writable {
+                "read and write"
+            } else {
+                "read only"
+            };
+            notes.push(format!(
+                "Configured {mode}. Check /Volumes/My Shared Files/Shared in the guest."
+            ));
+        }
         if !save_restore {
             notes.push(
                 "this Mac cannot save a running VM's memory: snapshots need the device stopped"
@@ -583,7 +640,12 @@ impl Backend for VzBackend {
             endpoint,
             save_restore,
             cfg: Mutex::new(cfg),
+            folder,
         });
+        if let Err(e) = run.recheck_folder(dir) {
+            process.kill();
+            return Err(e);
+        }
         // The run is findable from here, so a stop that comes while the guest boots can end it.
         self.runs
             .lock()

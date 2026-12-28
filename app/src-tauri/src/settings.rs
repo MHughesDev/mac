@@ -2,7 +2,6 @@
 //! choice, clipboard sync. They belong to the window, not to a device, so they live in `window-settings.json` in
 //! the data directory and not in the core.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -34,8 +33,6 @@ pub struct WindowSettings {
     pub check_updates: bool,
     /// The wizard was skipped or finished: do not open it at startup.
     pub setup_dismissed: bool,
-    /// Per device id, the host folder meant to be shared with the guest (not applied yet: no backend support).
-    pub shared_folders: BTreeMap<String, String>,
 }
 
 impl Default for WindowSettings {
@@ -48,7 +45,6 @@ impl Default for WindowSettings {
             clipboard_sync: true,
             check_updates: true,
             setup_dismissed: false,
-            shared_folders: BTreeMap::new(),
         }
     }
 }
@@ -114,11 +110,21 @@ mod tests {
         t.cmd_key = HostModifier::Ctrl;
         t.option_key = HostModifier::Alt;
         t.accelerator = "tcg".into();
-        t.shared_folders.insert("id".into(), "/tmp/share".into());
         save(dir.path(), &t).unwrap();
         assert_eq!(load(dir.path()), t);
         assert_eq!(t.accel_env(), Some("tcg"));
         assert_eq!(s.accel_env(), None);
+    }
+
+    #[test]
+    fn old_or_webview_supplied_paths_cannot_authorize_sharing() {
+        let settings: WindowSettings = serde_json::from_str(
+            r#"{"shared_folders":{"vm":"/tmp/shared"},"writable_shares":["vm"]}"#,
+        )
+        .unwrap();
+        let saved = serde_json::to_value(settings).unwrap();
+        assert!(saved.get("shared_folders").is_none());
+        assert!(saved.get("writable_shares").is_none());
     }
 
     #[test]

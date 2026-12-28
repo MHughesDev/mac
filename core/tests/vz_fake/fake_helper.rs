@@ -11,7 +11,8 @@
 //!   bundle's `guest-token`: `hello`, `health`, `set_display_size`).
 //! - `FAKE_VZ_SCENARIO` (comma separated): `no_save_restore` (the probe and `ready` say memory cannot be saved),
 //!   `install_fails`, `machine_id_fails`, `exit_at_start`, `no_ready`, `boot_fails`, `ignore_stop` (a graceful
-//!   stop does nothing), `ignore_force` (only a kill ends it), `no_guest` (nobody answers on the guest channel).
+//!   stop does nothing), `ignore_force` (only a kill ends it), `no_guest` (nobody answers on the guest channel),
+//!   `revoke_folder_on_halt` (the host removes the desktop grant during a live restore).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -161,7 +162,18 @@ fn run(args: &[String]) {
     if scenario("no_ready") {
         std::thread::sleep(Duration::from_secs(600));
     }
+    let mode = opt(args, "--user-share-mode");
+    let setting = match (mode, opt(args, "--user-share")) {
+        (Some(m), Some(path)) if matches!(m, "ro" | "rw") => {
+            assert!(std::path::Path::new(path).is_dir());
+            format!("{m} {path}")
+        }
+        (None, None) => "none".to_string(),
+        _ => panic!("invalid user share flags"),
+    };
+    fs::write(bundle.join("fake-share"), setting).unwrap();
     say(json!({
+        "user_share_mode": mode,
         "event": "ready", "version": "fake", "guest_port": guest_port,
         "save_restore": !scenario("no_save_restore"),
     }));
@@ -220,6 +232,9 @@ fn run(args: &[String]) {
             "halt" => {
                 st.vm = Vm::Off;
                 log("halt");
+                if scenario("revoke_folder_on_halt") {
+                    fs::remove_file(bundle.join("desktop-share.json")).unwrap();
+                }
                 ok(json!({}));
             }
             "pause" if st.vm == Vm::Running => {

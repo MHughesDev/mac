@@ -245,6 +245,37 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(reply.closeAfter)
     }
 
+    func testCapabilityRefreshWaitsForTheFailureReplyToBeSent() {
+        final class LostHelper: SessionRelay, @unchecked Sendable {
+            private let lock = NSLock()
+            private var connected = true
+            var availableMethods: Set<String> {
+                lock.lock()
+                defer { lock.unlock() }
+                return connected ? ["exec"] : []
+            }
+            func call(method: String, params: [String: JSONValue], session: Int, timeout: TimeInterval) throws -> JSONValue {
+                lock.lock()
+                connected = false
+                lock.unlock()
+                throw ProtocolError(.failed, "helper disconnected")
+            }
+        }
+        let registry = AgentServer.defaultRegistry(relay: LostHelper())
+        let session = makeSession(registry: registry)
+        _ = hello(session)
+        let finished = DispatchSemaphore(value: 0)
+        session.handle(line: line(#"{"id":2,"method":"exec","params":{"argv":["true"]}}"#), afterReply: {
+            finished.signal()
+        }, respond: { reply in
+            XCTAssertEqual(errorCode(reply), "failed")
+            // Simulate the hub's refresh check at the exact point of writing.
+            XCTAssertFalse(session.shouldCloseToRefreshCapabilities)
+        })
+        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(session.shouldCloseToRefreshCapabilities)
+    }
+
     func testHandlerErrorsAreReported() {
         struct Boom: Error {}
         struct Flaky: Capability {

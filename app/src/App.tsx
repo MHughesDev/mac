@@ -362,7 +362,6 @@ export function App() {
             snapshots={snapshots}
             busy={busy}
             sharedFolder={sharedFolder}
-            sharedFolderNote={null}
             guestClipboard={guestClip}
             onPower={() => device && void power(device)}
             onReset={() =>
@@ -392,10 +391,10 @@ export function App() {
             onToggleClipboardSync={(on) => void saveSettings({ ...settings, clipboard_sync: on })}
             onSendClipboard={() => void clip(() => displayRef.current?.sendClipboard(), "Sent your clipboard to the guest.", "Your clipboard has no text.")}
             onCopyFromGuest={() => void clip(() => displayRef.current?.copyFromGuest(), "Copied the guest's text.", "The guest has not copied anything.")}
-            onPickFolder={(path) =>
+            onPickFolder={(choose, writable) =>
               device &&
               void run(async () => {
-                const r = await setSharedFolder(device.id, path);
+                const r = await setSharedFolder(device.id, choose, writable);
                 setSettingsState(await getSettings());
                 say(r.applied ? "Shared folder set." : r.note);
               })

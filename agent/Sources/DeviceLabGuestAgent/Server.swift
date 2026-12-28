@@ -116,7 +116,10 @@ public final class AgentServer: @unchecked Sendable {
         // closes.
         let respond: @Sendable (SessionReply) -> Void = { reply in
             guard connection.sendAll(LineFramer.frame(reply.message)) else { return }
-            if reply.closeAfter || session.shouldCloseToRefreshCapabilities { connection.closeConnection() }
+            if reply.closeAfter { connection.closeConnection() }
+        }
+        let refresh: @Sendable () -> Void = {
+            if session.shouldCloseToRefreshCapabilities { connection.closeConnection() }
         }
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
@@ -126,7 +129,7 @@ public final class AgentServer: @unchecked Sendable {
             framer.append(buffer[0..<n])
             do {
                 while let line = try framer.nextLine() {
-                    session.handle(line: line, respond: respond)
+                    session.handle(line: line, afterReply: refresh, respond: respond)
                 }
             } catch {
                 // Over 4 MiB: the guest cannot trust the framing after that, so it closes the connection without

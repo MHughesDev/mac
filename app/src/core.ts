@@ -113,6 +113,7 @@ export interface WindowSettings {
   check_updates: boolean;
   setup_dismissed: boolean;
   shared_folders: Record<string, string>;
+  writable_shares: string[];
 }
 
 export interface SharedFolderStatus {
@@ -184,8 +185,8 @@ export const saveScreenshot = (deviceName: string, png: Uint8Array) =>
     headers: { "x-device-name": deviceName.replace(/[^A-Za-z0-9]+/g, "-") },
   });
 
-export const setSharedFolder = (id: string, path: string | null) =>
-  invoke<SharedFolderStatus>("set_shared_folder", { id, path });
+export const setSharedFolder = (id: string, choose: boolean, writable = false) =>
+  invoke<SharedFolderStatus>("set_shared_folder", { id, choose, writable });
 export const getSettings = () => invoke<WindowSettings>("get_settings");
 export const setSettings = (settings: WindowSettings) =>
   invoke<WindowSettings>("set_settings", { settings });

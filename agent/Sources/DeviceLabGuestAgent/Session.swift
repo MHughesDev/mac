@@ -65,23 +65,28 @@ public final class GuestSession {
     /// most requests, from another thread later for a `concurrentMethods`
     /// call (such as `exec`), so a long command does not hold up the
     /// connection. `respond` may therefore be called from any thread.
-    public func handle(line: Data, respond: @escaping @Sendable (SessionReply) -> Void) {
-        guard case .success(let request) = parse(line), isAuthenticated,
-              CapabilityRegistry.concurrentMethods.contains(request.method)
-        else {
-            respond(handle(line: line))
-            return
-        }
+    public func handle(line: Data, afterReply: @escaping @Sendable () -> Void = {},
+                       respond: @escaping @Sendable (SessionReply) -> Void) {
+        // A reply remains in flight until the transport has finished writing it.
+        // The hub can announce a helper disconnect on another thread while we
+        // are still sending that helper's failure response.
         lock.lock()
         inFlight += 1
         lock.unlock()
-        Thread { [self] in
-            let reply = self.handle(request)
-            self.lock.lock()
-            self.inFlight -= 1
-            self.lock.unlock()
+        let deliver: @Sendable (SessionReply) -> Void = { [self] reply in
             respond(reply)
-        }.start()
+            lock.lock()
+            inFlight -= 1
+            lock.unlock()
+            afterReply()
+        }
+        guard case .success(let request) = parse(line), isAuthenticated,
+              CapabilityRegistry.concurrentMethods.contains(request.method)
+        else {
+            deliver(handle(line: line))
+            return
+        }
+        Thread { [self] in deliver(self.handle(request)) }.start()
     }
 
     /// The connection has ended: modules drop what they kept for it

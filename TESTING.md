@@ -72,6 +72,27 @@ Before shipping, repeat the following checks with the installed desktop app on e
 3. Interact with the guest, stop and reopen the device, then finish Setup Assistant. Cancel **Finish setup** once and verify that the VM stays running.
 4. Confirm **Stop and save**. Check for a stopped device with a disk-only `clean` snapshot. Restart the app and power on. Create a disposable file, then reset and confirm the desktop returns without that file or the installer.
 
+## Desktop sharing and the DeviceLab guest connection
+
+1. On Apple silicon, stop the desktop VM. In Shared folder, select an ordinary
+   test directory containing a disposable text file. Cancel the picker once
+   and check that the previous selection stays in place.
+2. Boot and open the Shared folder in Finder under My Shared Files. Read the
+   file and confirm that a write fails. Stop, select the directory again with
+   writes enabled and accept the native confirmation. On the next boot, create
+   a file from the guest and verify its contents on the host. The DeviceLab
+   provisioning directory must stay read-only throughout.
+3. Stop, rename the directory and create another at the old location. Starting
+   should report that the grant is stale. Clear the selection, boot and verify
+   that the replacement directory is absent. Check that a duplicate and a
+   headless VM receive no desktop share. QEMU has no supported macOS shared
+   folder driver here and should explain this without opening a picker.
+4. With the guest agent provisioned, start a device from DeviceLab. Check that
+   setup stays pending on a negative health reply. With a healthy guest, keep
+   a DeviceLab connection open while changing the display size and opening a
+   URL. Check each reply and the actual guest screen. Disconnect and reconnect
+   the client, then stop the device. The old port must no longer accept calls.
+
 ## Installers and releases
 
 `.github/workflows/release.yml` runs on every pull request that touches the app, the core, the CLI, the agent or `packaging/`, on a dispatch and on a `v*` tag. Per OS it stages the pinned QEMU (`packaging/qemu/`, checksums in `pins.env`), checks that the staged QEMU runs (version, accelerators, q35, vmxnet3, user networking), builds the headless command and the installer with Tauri's bundler, and then **installs the installer on the runner and starts the installed headless command** (`packaging/smoke_headless.py`: `--protocols` says `devicelab-emu/1` and the version, then `--headless` with no QEMU on `PATH` must print its ready line and exit 0 when standard input closes, which it can only do with the bundled QEMU and firmware). Windows installs silently to `%LOCALAPPDATA%\Programs\macOS Emulator` and uninstalls again; Linux unpacks the `.deb` and the AppImage; macOS copies the app from the dmg to `~/Applications`. The `agent` job builds, checks and smoke-tests the guest agent `.pkg`. The `checksums` job writes `SHA256SUMS` and `packaging/release-assets.sh check` fails unless the release is exactly the documented files and the checksums verify. The update check's tests (`app/src-tauri/src/update.rs`, with a fake HTTP server) and the bundled-QEMU lookup (`core/src/bundled.rs`) are ordinary `cargo test` tests; `app/e2e/update.spec.ts` covers the notice.

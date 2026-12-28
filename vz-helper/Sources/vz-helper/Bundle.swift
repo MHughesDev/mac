@@ -19,6 +19,8 @@ struct RunSettings {
     var height: Int
     var ppi: Int
     var share: URL?
+    var userShare: URL? = nil
+    var userShareWritable = false
 }
 
 struct VMBundle {
@@ -105,9 +107,16 @@ func makeConfiguration(
     c.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     if let share = settings.share {
         let fs = VZVirtioFileSystemDeviceConfiguration(tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag)
-        fs.share = VZMultipleDirectoryShare(directories: [
-            guestShareName: VZSharedDirectory(url: share, readOnly: true),
-        ])
+        // The provisioning directory always stays read-only, even for a writable user share.
+        var directories = [guestShareName: VZSharedDirectory(url: share, readOnly: true)]
+        if let userShare = settings.userShare {
+            let values = try userShare.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else {
+                throw HelperFailure("The selected shared folder is unavailable. Choose it again.")
+            }
+            directories["Shared"] = VZSharedDirectory(url: userShare, readOnly: !settings.userShareWritable)
+        }
+        fs.share = VZMultipleDirectoryShare(directories: directories)
         c.directorySharingDevices = [fs]
     }
     try c.validate()

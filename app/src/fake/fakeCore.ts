@@ -174,6 +174,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     check_updates: true,
     setup_dismissed: !fresh,
     shared_folders: {},
+    writable_shares: [],
   };
 
   let osk = !fresh || vz;
@@ -349,6 +350,8 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
         case "delete_device": {
           const d = find(a.id as string);
           if (d.state === "running") throw "cannot delete a device that is running";
+          delete settings.shared_folders[d.id];
+          settings.writable_shares = settings.writable_shares.filter((id) => id !== d.id);
           devices.splice(devices.indexOf(d), 1);
           return null;
         }
@@ -470,14 +473,18 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
           return `/home/you/Pictures/macOS Emulator/screenshot-${now()}.png`;
         }
         case "set_shared_folder": {
-          const p = a.path as string | null;
-          if (p) settings.shared_folders[a.id as string] = p;
-          else delete settings.shared_folders[a.id as string];
-          return {
-            path: p,
-            applied: false,
-            note: "Saved, but not shared yet: the emulator cannot share a folder with the guest yet.",
-          };
+          const d = find(a.id as string);
+          if (d.backend !== "vz") throw "Unsupported backend";
+          if (d.state !== "stopped" && (a.choose || d.state !== "error")) throw "Power off the device first";
+          const path = a.choose ? "/Users/you/Shared" : null;
+          settings.writable_shares = settings.writable_shares.filter((id) => id !== d.id);
+          if (path) {
+            settings.shared_folders[d.id] = path;
+            if (a.writable) settings.writable_shares.push(d.id);
+          } else {
+            delete settings.shared_folders[d.id];
+          }
+          return { path, applied: false, note: path ? "Check the shared folder after startup." : "Folder access removed." };
         }
         case "check_for_update":
           return settings.check_updates && opts.update
@@ -491,7 +498,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
         case "set_settings": {
           const s = a.settings as WindowSettings;
           if (s.cmd_key === s.option_key) throw "Command and Option cannot be the same host key";
-          settings = structuredClone(s);
+          settings = structuredClone({ ...s, shared_folders: settings.shared_folders, writable_shares: settings.writable_shares });
           return structuredClone(settings);
         }
         case "setup_status":
