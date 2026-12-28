@@ -80,6 +80,15 @@ pub enum InputEvent {
     Text(String),
 }
 
+/// Delivers input only to the run that supplied the desktop pictures.
+pub type DisplayInput = Box<dyn Fn(&InputEvent) -> Result<()> + Send + Sync>;
+
+/// The window's pictures and controls, bound together when opening a display.
+pub struct DesktopDisplay {
+    pub subscription: Subscription,
+    pub input: DisplayInput,
+}
+
 /// What a running device actually got, as the backend reports it (ADR-0030: DeviceLab decides the resources, the
 /// emulator applies them and reports what it got).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +421,10 @@ pub trait Backend: Send + Sync {
     }
     /// An in-process viewer of the same pictures [`frames`](Self::frames) serves: the window's seam (MAC-E5).
     fn subscribe_frames(&self, _device: &Device) -> Option<Subscription> {
+        None
+    }
+    /// Open a local interactive display. An old handle must never target a restarted guest.
+    fn desktop_display(&self, _device: &Device) -> Option<DesktopDisplay> {
         None
     }
     /// The screen's size now, for a device with a picture-stream screen.
