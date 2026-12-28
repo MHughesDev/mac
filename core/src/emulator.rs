@@ -174,20 +174,14 @@ impl Emulator {
         let mut spec = source.spec.clone();
         spec.name = name.to_string();
         self.check_spec(&spec)?;
-        let mut copy = Device::with_id(DeviceId::random(), spec, self.backend.kind());
-        self.store.save(&copy)?;
+        let mut copy = Device::new(spec, self.backend.kind());
+        // Copy the installation state, while keeping the new id and guest credential.
+        copy.setup = source.setup;
         let source_dir = self.store.device_dir(&source.id)?;
-        let copy_dir = self.store.device_dir(&copy.id)?;
-        if let Err(e) = self
-            .backend
-            .duplicate(&source, &source_dir, &copy, &copy_dir, progress)
-        {
-            let _ = self.store.remove(&copy.id);
-            return Err(e);
-        }
-        copy.state = copy.state.apply(Event::Created)?;
-        self.store.save(&copy)?;
-        Ok(copy)
+        self.store.prepare_desktop(copy, |copy, copy_dir| {
+            self.backend
+                .duplicate(&source, &source_dir, copy, copy_dir, progress)
+        })
     }
 
     /// The spec rules: the core's limits, and the newest macOS this backend runs.

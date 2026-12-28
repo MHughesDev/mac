@@ -1168,6 +1168,12 @@ fn the_person_can_complete_setup_without_the_agent() {
     assert_eq!(done.state, DeviceState::Stopped);
     assert_eq!(h.emu.snapshots(&d.id).unwrap().len(), 1);
     assert!(!h.has(&d, "provision.qcow2"));
+    let copy = h.emu.duplicate(&d.id, "Ready Mac", &|_| {}).unwrap();
+    assert_eq!(copy.setup, SetupState::Done);
+    assert!(h.has(&copy, "smbios.json") && h.has(&copy, "opencore.qcow2"));
+    assert!(!h.has(&copy, "installer.qcow2") && !h.has(&copy, "provision.qcow2"));
+    assert_eq!(h.emu.start(&copy.id).unwrap().setup, SetupState::Done);
+    h.emu.stop(&copy.id).unwrap();
     assert!(
         h.emu.complete_setup(&d.id).is_err(),
         "only an in-progress setup can be completed"
@@ -1292,6 +1298,23 @@ fn duplicate_makes_an_independent_full_copy() {
         .unwrap();
     assert_ne!(copy.id, d.id);
     assert_eq!(copy.spec.name, "Fake Mac copy");
+    assert_eq!(copy.setup, SetupState::Required);
+    let identity = |dev: &Device| -> Smbios {
+        serde_json::from_slice(&std::fs::read(h.dir(dev).join("smbios.json")).unwrap()).unwrap()
+    };
+    let new_identity = identity(&copy);
+    assert_ne!(new_identity.uuid, identity(&d).uuid);
+    let boot = read_fat_image(&h.dir(&copy).join("opencore.qcow2.raw")).unwrap();
+    assert!(boot.iter().any(|(name, data)| name == "EFI/OC/config.plist"
+        && String::from_utf8_lossy(data).contains(&new_identity.uuid)));
+    assert!(FakeImage::load(&h.dir(&copy).join("installer.qcow2"))
+        .unwrap()
+        .backing
+        .is_none());
+    let provision = read_fat_image(&h.dir(&copy).join("provision.qcow2.raw")).unwrap();
+    assert_ne!(copy.guest_token, d.guest_token);
+    assert!(provision.iter().any(|(name, data)| name == "guest-token"
+        && data == format!("{}\n", copy.guest_token.expose()).as_bytes()));
     assert_eq!(copy.state, DeviceState::Stopped);
     assert_eq!(h.emu.list().unwrap().len(), 2);
 

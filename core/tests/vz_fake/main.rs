@@ -397,7 +397,15 @@ fn desktop_restore_and_boot() {
         .join("snapshots/installed/Disk.img")
         .is_file());
     assert_eq!(h.emu.start(&device.id).unwrap().state, DeviceState::Running);
-    assert_eq!(h.emu.stop(&device.id).unwrap().state, DeviceState::Stopped);
+    let ready = h.emu.complete_setup(&device.id).unwrap();
+    assert_eq!(ready.state, DeviceState::Stopped);
+    let copy = h
+        .emu
+        .duplicate(&device.id, "Desktop copy", &|_| {})
+        .unwrap();
+    assert_eq!(copy.setup, macos_emulator_core::SetupState::Done);
+    assert_eq!(h.emu.start(&copy.id).unwrap().setup, ready.setup);
+    h.emu.stop(&copy.id).unwrap();
 }
 
 fn the_latest_macos_is_downloaded_once() {

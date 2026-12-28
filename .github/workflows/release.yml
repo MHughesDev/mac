@@ -89,8 +89,8 @@ jobs:
             bundles: dmg
             qemu: unix
           - id: macos-arm64
-            # Cross-built on an Intel runner (Apple-silicon runners are scarce); the app and vz-helper are arm64.
-            runs-on: macos-15-intel
+            # Run the installed Apple silicon programs on their native architecture.
+            runs-on: macos-15
             bundles: dmg
             qemu: none
             target: aarch64-apple-darwin
@@ -379,13 +379,17 @@ jobs:
             test -f "$app/Contents/Resources/qemu/licenses/QEMU-COPYING-GPL-2.0.txt"
             python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION"
           else
-            # Apple silicon: built on an Intel runner, so it cannot run here. Check what it is instead.
+            # Verify the installed sidecar and helper without requesting a VM on a hosted runner.
+            test "$(uname -m)" = arm64
             test "$(lipo -archs "$app/Contents/MacOS/macos-emulator")" = "arm64"
             test "$(lipo -archs "$app/Contents/MacOS/macos-emulator-app")" = "arm64"
             test -x "$app/Contents/MacOS/vz-helper"
             test "$(lipo -archs "$app/Contents/MacOS/vz-helper")" = "arm64"
             codesign -d --entitlements - "$app/Contents/MacOS/vz-helper" 2>&1 | grep -q 'com.apple.security.virtualization'
             test ! -e "$app/Contents/Resources/qemu/bin"
+            python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION" --no-start
+            helper_version="$("$app/Contents/MacOS/vz-helper" --version)"
+            test -n "$helper_version"
           fi
           rm -rf "$app"
 
@@ -399,8 +403,8 @@ jobs:
   agent:
     # The guest agent .pkg, in the same release (agent/README.md, "Releases").
     needs: version
-    # An Intel runner: Apple-silicon runner capacity is scarce, and the universal build cross-compiles arm64 there.
-    runs-on: macos-15-intel
+    # The package still requires both slices. Exercise the arm64 slice on Apple silicon.
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       SIGN: ${{ github.event_name != 'pull_request' && secrets.MACOS_SIGNING_P12 != '' }}
