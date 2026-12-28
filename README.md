@@ -37,6 +37,16 @@ The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macO
 
 The standalone app asks for confirmation because the guest agent is optional. DeviceLab’s headless flow uses its own guest readiness check.
 
+### If the app closes during preparation
+
+Open **Setup** again and retry. A new desktop installation appears in the device manager only after the backend finishes preparing its disks. Retrying can reuse the recovery cache. If the device already appears, use **Power on** to continue its setup.
+
+A hard exit can leave unfinished files under `preparing/<id>` in the data directory. These files may contain private guest data and consume disk space. After closing the emulator and confirming that no installation helper is running, move the interrupted folder to another drive if you need to reclaim disk space. Leave `devices/`, `ipsw/` and `cache/` in place. This process leaves older builds’ existing device records unchanged.
+
+### Duplicating a Mac
+
+Stop the source device before making a copy. The new device keeps the source’s setup progress and gets its own reset point and machine identity. QEMU rebuilds OpenCore for that identity and may need to fetch pinned files if the cache was cleared. An unfinished QEMU installation also receives a separate installer disk and a fresh provisioning credential. A duplicate contains a full copy of the guest disk, including any user accounts, files and credentials already stored inside the guest. Treat it as private.
+
 ## Using the display
 
 In a restored desktop window, choose **Scale → Size window to guest** to fit the live display and controls on the current monitor. The app keeps the window in place when it fits and respects the desktop’s usable area and the app’s minimum size.
