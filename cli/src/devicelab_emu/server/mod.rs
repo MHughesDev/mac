@@ -336,7 +336,7 @@ impl Inner {
         // Revision 1.1: `open_url`, through the guest agent's `open_url`. Not listed, because they do not apply to a
         // Mac: `set_location_route`, `set_orientation`, `shake` (no model lists it among its `buttons`) and the
         // `increased_contrast` flag (the guest protocol has no op for it).
-        caps.push("open_url");
+        caps.extend(["open_url", "clipboard_get", "clipboard_set"]);
         caps
     }
 
@@ -499,6 +499,8 @@ impl Inner {
             "snapshot_delete" => self.m_snapshot_delete(rq),
             "set_display" => self.m_set_display(rq),
             "open_url" => self.m_open_url(rq),
+            "clipboard_get" => self.m_clipboard(rq, None),
+            "clipboard_set" => self.m_clipboard(rq, Some(ops::clipboard_text(rq.p.get("text"))?)),
             "input_pointer" | "input_key" | "input_text" => self.m_input(method, rq),
             other => Err(ProtoError::unsupported(format!(
                 "this emulator does not serve {other}"

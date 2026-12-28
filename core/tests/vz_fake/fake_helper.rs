@@ -153,9 +153,11 @@ fn run(args: &[String]) {
     let guest = TcpListener::bind("127.0.0.1:0").unwrap();
     let guest_port = guest.local_addr().unwrap().port();
     std::thread::spawn(move || {
+        let clipboard = Arc::new(Mutex::new(None));
         for c in guest.incoming().flatten() {
+            let clipboard = clipboard.clone();
             std::thread::spawn(move || {
-                let _ = serve_guest(c);
+                let _ = serve_guest(c, &clipboard);
             });
         }
     });
@@ -344,7 +346,7 @@ fn make_jpeg(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-fn serve_guest(conn: TcpStream) -> std::io::Result<()> {
+fn serve_guest(conn: TcpStream, clipboard: &Mutex<Option<String>>) -> std::io::Result<()> {
     let mut w = conn.try_clone()?;
     let mut r = BufReader::new(conn);
     if scenario("no_guest") {
@@ -382,11 +384,18 @@ fn serve_guest(conn: TcpStream) -> std::io::Result<()> {
                 json!({"id": id, "result": {
                     "protocol": "devicelab-guest/1",
                     "guest": {"name": "devicelab-guest-agent", "version": "fake"},
-                    "capabilities": ["open_url", "set_display_size"]}})
+                    "capabilities": ["open_url", "set_display_size", "clipboard_get", "clipboard_set"]}})
             }
             ("hello", true) => err("bad_params", "already said hello"),
             (_, false) => err("unauthorized", "say hello first"),
             ("health", true) => json!({"id": id, "result": {"ok": true}}),
+            ("clipboard_set", true) => {
+                *clipboard.lock().unwrap() = Some(params["text"].as_str().unwrap().to_owned());
+                json!({"id":id, "result":{}})
+            }
+            ("clipboard_get", true) => {
+                json!({"id":id, "result":{"text": clipboard.lock().unwrap().clone()}})
+            }
             ("open_url", true) => match params["url"].as_str() {
                 Some(u) if u.contains(':') => json!({"id": id, "result": {}}),
                 _ => err("bad_params", "url"),

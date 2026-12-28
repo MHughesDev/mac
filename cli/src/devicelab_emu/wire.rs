@@ -181,6 +181,13 @@ pub fn response_line(id: Option<i64>, result: &PResult<Value>) -> Vec<u8> {
         Err(e) => json!({ "id": id, "error": e.to_json() }),
     };
     let mut bytes = serde_json::to_vec(&v).expect("JSON values serialize");
+    // A guest response can grow when re-encoded with the control request id.
+    if bytes.len() > MAX_MESSAGE {
+        bytes = serde_json::to_vec(
+            &json!({"id":id, "error":ProtoError::failed("response too large").to_json()}),
+        )
+        .expect("JSON values serialize");
+    }
     bytes.push(b'\n');
     bytes
 }
@@ -209,6 +216,17 @@ mod tests {
                 return out;
             }
         }
+    }
+
+    #[test]
+    fn oversized_reply_keeps_the_request_id_and_connection_framing() {
+        let text = "\0".repeat(1024 * 1024);
+        let line = response_line(Some(42), &Ok(json!({"text":text})));
+        assert!(line.len() <= MAX_MESSAGE + 1 && line.ends_with(b"\n"));
+        let reply: Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(reply["id"], 42);
+        assert_eq!(reply["error"]["code"], "failed");
+        assert!(reply.get("result").is_none());
     }
 
     #[test]
