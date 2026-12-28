@@ -117,21 +117,51 @@ async fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> 
     })
 }
 
+/// Only the fields used by the window. The core's on-disk Device also holds
+/// the private guest credential, which must never cross the IPC boundary.
+#[derive(Serialize)]
+struct DeviceView {
+    id: DeviceId,
+    spec: DeviceSpec,
+    state: macos_emulator_core::DeviceState,
+    backend: macos_emulator_core::BackendKind,
+    created_at: u64,
+    setup: macos_emulator_core::SetupState,
+}
+
+impl From<Device> for DeviceView {
+    fn from(device: Device) -> Self {
+        Self {
+            id: device.id,
+            spec: device.spec,
+            state: device.state,
+            backend: device.backend,
+            created_at: device.created_at,
+            setup: device.setup,
+        }
+    }
+}
+
 #[tauri::command]
-async fn list_devices(state: tauri::State<'_, AppState>) -> Result<Vec<Device>, String> {
-    state.emulator()?.list().map_err(|e| e.to_string())
+async fn list_devices(state: tauri::State<'_, AppState>) -> Result<Vec<DeviceView>, String> {
+    state
+        .emulator()?
+        .list()
+        .map(|devices| devices.into_iter().map(DeviceView::from).collect())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn create_device(
     state: tauri::State<'_, AppState>,
     spec: DeviceSpec,
-) -> Result<Device, String> {
+) -> Result<DeviceView, String> {
     let emulator = state.emulator_arc()?;
     let setup = state.setup.clone();
     tauri::async_runtime::spawn_blocking(move || setup.create(&emulator, spec))
         .await
         .map_err(|e| e.to_string())?
+        .map(DeviceView::from)
 }
 
 #[tauri::command]
@@ -139,10 +169,11 @@ async fn update_device(
     state: tauri::State<'_, AppState>,
     id: String,
     spec: DeviceSpec,
-) -> Result<Device, String> {
+) -> Result<DeviceView, String> {
     state
         .emulator()?
         .update(&DeviceId(id), spec)
+        .map(DeviceView::from)
         .map_err(|e| e.to_string())
 }
 
@@ -161,7 +192,7 @@ async fn duplicate_device(
     id: String,
     name: String,
     on_progress: Channel<DuplicateProgress>,
-) -> Result<Device, String> {
+) -> Result<DeviceView, String> {
     let last = std::sync::Mutex::new(-1.0f64);
     state
         .emulator()?
@@ -173,6 +204,7 @@ async fn duplicate_device(
                 let _ = on_progress.send(DuplicateProgress { fraction });
             }
         })
+        .map(DeviceView::from)
         .map_err(|e| e.to_string())
 }
 
@@ -623,4 +655,28 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("the macOS Emulator window failed to start");
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    use super::*;
+    use macos_emulator_core::BackendKind;
+
+    #[test]
+    fn device_response_contains_only_desktop_fields() {
+        for backend in [BackendKind::Vz, BackendKind::Qemu] {
+            let device = Device::new(DeviceSpec::new("test", backend), backend);
+            let expected = serde_json::json!({
+                "id": device.id,
+                "spec": device.spec,
+                "state": device.state,
+                "backend": device.backend,
+                "created_at": device.created_at,
+                "setup": device.setup,
+            });
+            let view = serde_json::to_value(DeviceView::from(device)).unwrap();
+            assert!(view.get("guest_token").is_none());
+            assert!(view == expected);
+        }
+    }
 }
