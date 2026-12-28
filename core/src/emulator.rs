@@ -563,6 +563,12 @@ impl Emulator {
         Ok(self.backend.subscribe_frames(&device))
     }
 
+    /// Open the window's frame subscription and input handle on the same running guest.
+    pub fn desktop_display(&self, id: &DeviceId) -> Result<Option<crate::backend::DesktopDisplay>> {
+        let device = self.store.get(id)?;
+        Ok(self.backend.desktop_display(&device))
+    }
+
     /// The screen's size of a running device with a picture-stream screen.
     pub fn screen_size(&self, id: &DeviceId) -> Result<Option<(u32, u32)>> {
         let device = self.store.get(id)?;

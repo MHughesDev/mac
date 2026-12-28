@@ -506,6 +506,17 @@ fn input_reaches_the_helper_as_key_codes() {
         .unwrap();
     let log = std::fs::read_to_string(h.dir(&d).join("fake-vz.log")).unwrap();
     assert!(log.contains("[65535,true,\"\u{e9}\"]"), "{log}");
+
+    // A display left over from the previous boot cannot release inputs into the new one.
+    let old = h.emu.desktop_display(&d.id).unwrap().unwrap();
+    let event = ptr(PointerAction::Move, 12, 15);
+    (old.input)(&event).unwrap();
+    h.emu.stop(&d.id).unwrap();
+    h.emu.start(&d.id).unwrap();
+    let current = h.emu.desktop_display(&d.id).unwrap().unwrap();
+    assert!((old.input)(&event).is_err());
+    (current.input)(&event).unwrap();
+    h.emu.stop(&d.id).unwrap();
 }
 
 fn snapshots_live_and_stopped() {
