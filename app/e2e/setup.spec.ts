@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { open, shot } from "./helpers";
+import { open, shot, waitForScreen } from "./helpers";
 
 const OSK = "k".repeat(64);
 
@@ -41,11 +41,22 @@ test.describe("first-time setup", () => {
     await expect(wizard.getByRole("progressbar", { name: "Install progress" })).toHaveAttribute("aria-valuenow", "42");
     await expect(page.getByTestId("setup-chip")).toContainText("in progress");
     await shot(page, "20-wizard-installing");
-    await page.evaluate(() => window.__fakeCore?.setInstall("done", 100, "macOS is installed."));
-    await expect(wizard.getByText("macOS is installed. Power the device on from the toolbar.")).toBeVisible();
+    // The guest needs input. The wizard must get out of the way before setup can finish.
+    await page.evaluate(() => window.__fakeCore?.setInstall("idle", null));
+    await expect(wizard).toBeHidden();
+    await waitForScreen(page);
+    await page.getByTestId("guest-canvas").click();
+    await expect(page.getByTestId("capture-hint")).toContainText("Keyboard captured");
+    await expect(page.getByTestId("setup-chip")).toContainText("in progress");
+    await page.getByRole("button", { name: "Finish setup" }).click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("setup-chip")).toContainText("in progress");
+    await page.getByRole("button", { name: "Finish setup" }).click();
+    await page.getByRole("button", { name: "Stop and save" }).click();
     await expect(page.getByTestId("setup-chip")).toContainText("done");
+    await expect(page.getByText("macOS 15 is powered off")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Finish setup" })).toHaveCount(0);
     await shot(page, "21-wizard-done");
-    await wizard.getByRole("button", { name: "Close" }).click();
 
     // The choices stuck, and the new device exists.
     await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Settings" }).click();
@@ -78,7 +89,37 @@ test.describe("first-time setup", () => {
     await page.getByRole("button", { name: "Create device and install" }).click();
     await page.evaluate(() => window.__fakeCore?.setInstall("failed", null, "The download from Apple failed."));
     await expect(page.getByTestId("install-state")).toContainText("The download from Apple failed.");
-    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await page.evaluate(() => {
+      if (window.__fakeCore) window.__fakeCore.autoInstall = true;
+    });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await waitForScreen(page);
+    expect(await page.evaluate(() => window.__fakeCore?.devices().length)).toBe(1);
+  });
+
+  test("Apple silicon offers a restore image and hands off to Setup Assistant", async ({ page }) => {
+    await open(page, "scenario=first-run-vz&os=macos");
+    const wizard = page.getByRole("dialog", { name: "Set up macOS Emulator" });
+    await expect(wizard.getByLabel("macOS version")).toHaveValue("latest");
+    await expect(wizard.getByText("OSK key")).toHaveCount(0);
+    await expect(wizard.getByRole("radio")).toHaveCount(0);
+    await wizard.getByLabel("macOS version").selectOption("15.2");
+    await wizard.getByRole("button", { name: "Create device and install" }).click();
+    await expect(wizard).toBeHidden();
+    await waitForScreen(page);
+    await expect(page.getByRole("region", { name: "Finish macOS setup" })).toContainText("Setup Assistant");
+    expect(await page.evaluate(() => window.__fakeCore?.devices()[0])).toMatchObject({
+      backend: "vz", state: "running", setup: "in_progress", spec: { image: { kind: "recovery", version: "15.2" } },
+    });
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByLabel("Accelerator")).toHaveCount(0);
+    await expect(page.getByTestId("osk-state")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Forget the OSK key" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Devices" }).click();
+    await page.getByRole("button", { name: "Create device" }).click();
+    await expect(page.getByLabel("Operating system")).toHaveValue("latest");
+    await expect(page.getByRole("option", { name: "Use an existing disk image..." })).toHaveCount(0);
   });
 
   test("setup that is already done does not open the wizard", async ({ page }) => {

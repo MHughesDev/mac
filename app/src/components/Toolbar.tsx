@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { Device, SnapshotInfo, WindowSettings } from "../core";
 import { ZOOMS, type Zoom } from "../display/layout";
+import { inTauriWindow } from "../fullscreen";
 import { Button, cx, inputClass } from "./ui";
 
 type Panel = "snapshots" | "clipboard" | "folder" | null;
@@ -27,6 +28,7 @@ export interface ToolbarProps {
   onCopyFromGuest: () => void;
   onPickFolder: (path: string | null) => void;
   onZoom: (z: Zoom) => void;
+  onFitWindow: () => void;
   onFullscreen: () => void;
 }
 
@@ -109,7 +111,7 @@ export function Toolbar(p: ToolbarProps) {
       <span className="mx-1 h-8 w-px bg-zinc-800" />
       <ToolButton label="Snapshots" icon="snapshot" active={panel === "snapshots"} disabled={!p.device || !settled} onClick={() => toggle("snapshots")} />
       <ToolButton label="Screenshot" icon="shot" disabled={!running} onClick={p.onScreenshot} />
-      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running} onClick={() => toggle("clipboard")} />
+      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running || p.device?.backend === "vz"} title={p.device?.backend === "vz" ? "Clipboard sharing is unavailable on the Apple display" : undefined} onClick={() => toggle("clipboard")} />
       <ToolButton label="Shared folder" icon="folder" active={panel === "folder"} disabled={!p.device} onClick={() => toggle("folder")} />
 
       <div className="ml-auto flex items-center gap-2">
@@ -119,13 +121,18 @@ export function Toolbar(p: ToolbarProps) {
             aria-label="Scale"
             className={cx(inputClass, "w-24 py-1")}
             value={String(p.zoom)}
-            onChange={(e) => p.onZoom(e.target.value === "fit" ? "fit" : Number(e.target.value))}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === "window") p.onFitWindow();
+              else p.onZoom(value === "fit" ? "fit" : Number(value));
+            }}
           >
             {ZOOMS.map((z) => (
               <option key={String(z)} value={String(z)}>
                 {z === "fit" ? "Fit" : `${z}%`}
               </option>
             ))}
+            {inTauriWindow() && <option value="window" disabled={!running}>Size window to guest</option>}
           </select>
         </label>
         <ToolButton label={p.fullscreen ? "Exit full screen" : "Full screen"} icon="full" active={p.fullscreen} onClick={p.onFullscreen} />

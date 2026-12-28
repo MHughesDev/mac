@@ -6,6 +6,17 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 triple="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+if [[ "$triple" == *-windows-msvc ]]; then
+  # The installed CLI must work without the Visual C++ Redistributable.
+  # An explicit target keeps the static CRT flag off host proc macros and build scripts.
+  TARGET="$triple"
+  if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+    export CARGO_ENCODED_RUSTFLAGS="$CARGO_ENCODED_RUSTFLAGS"$'\x1f-Ctarget-feature=+crt-static'
+  else
+    unset CARGO_ENCODED_RUSTFLAGS
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Ctarget-feature=+crt-static"
+  fi
+fi
 release="target/release"
 [ -z "${TARGET:-}" ] || release="target/$TARGET/release"
 ext=""

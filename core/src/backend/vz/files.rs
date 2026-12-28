@@ -199,14 +199,33 @@ pub fn state_path(dir: &Path, name: &str) -> PathBuf {
 pub fn write_share(dir: &Path, token: Option<&str>, agent_pkg: Option<&Path>) -> Result<PathBuf> {
     let share = dir.join(SHARE);
     fs::create_dir_all(&share).map_err(|e| Error::io(&share, e))?;
-    let text = "DeviceLab guest agent\n\
-        \n\
-        1. Finish macOS's Setup Assistant (create the account, skip what you like).\n\
-        2. Open this folder (Finder, Locations, My Shared Files) and run the agent package\n\
-           (DeviceLabGuestAgent.pkg) as an administrator. It reads the token from `guest-token`\n\
-           in this folder and stores it for the agent.\n\
-        3. The emulator notices that the agent answers, takes the device's baseline and marks\n\
-           setup done. The token then disappears from this folder.\n";
+    // The package creates a private directory. The agent reads the token there on each hello.
+    // Use only fixed instructions so the credential itself never becomes part of INSTALL.txt.
+    let text = if token.is_some() {
+        r#"DeviceLab guest setup
+
+1. Complete Setup Assistant inside this Mac. Install DeviceLabGuestAgent.pkg
+   from this folder as an administrator. If it is missing, get the matching
+   guest agent package from the emulator release.
+2. The installer creates a private folder. You must copy this device's
+   guest-token file into it. Keep the file private and never paste its contents.
+   On a fresh guest, open Terminal inside the virtual Mac and run this line.
+
+sudo /usr/bin/install -m 0600 -o root -g wheel "/Volumes/My Shared Files/DeviceLab/guest-token" "/Library/Application Support/DeviceLab/guest-token"
+
+3. Wait for DeviceLab to confirm setup. It checks the agent, saves a clean
+   snapshot and removes the token from this shared folder.
+"#
+    } else {
+        r#"macOS setup
+
+The standalone emulator works without the DeviceLab guest agent. Complete
+Setup Assistant, wait for the desktop, then save any open work. In the
+emulator window choose Finish setup and confirm Stop and save.
+
+If DeviceLab already finished setup, no further action is needed.
+"#
+    };
     let install = share.join("INSTALL.txt");
     fs::write(&install, text).map_err(|e| Error::io(&install, e))?;
     let token_path = share.join(TOKEN_FILE);
@@ -284,6 +303,37 @@ mod tests {
         assert_eq!(m.run, Some(run));
         assert_eq!(fs::read(state_path(d, "live")).unwrap(), b"ram");
         assert!(!state.exists());
+    }
+
+    #[test]
+    fn devicelab_instructions_explain_the_copy_without_exposing_the_token() {
+        let b = bundle();
+        let marker = uuid::Uuid::new_v4().to_string();
+        let token = marker.as_str();
+        let share = write_share(b.path(), Some(token), None).unwrap();
+        let text = fs::read_to_string(share.join("INSTALL.txt")).unwrap();
+        assert!(text.contains("DeviceLabGuestAgent.pkg"));
+        assert!(text.contains("/Volumes/My Shared Files/DeviceLab/guest-token"));
+        assert!(text.contains("/Library/Application Support/DeviceLab/guest-token"));
+        assert!(text.contains("-m 0600 -o root -g wheel"));
+        assert!(!text.contains(token));
+        assert!(!text.contains("Stop and save"));
+    }
+
+    #[test]
+    fn a_share_without_a_token_explains_standalone_completion() {
+        let b = bundle();
+        let marker = uuid::Uuid::new_v4().to_string();
+        let token = marker.as_str();
+        write_share(b.path(), Some(token), None).unwrap();
+        let share = write_share(b.path(), None, None).unwrap();
+        let text = fs::read_to_string(share.join("INSTALL.txt")).unwrap();
+        assert!(text.contains("Finish setup"));
+        assert!(text.contains("Stop and save"));
+        assert!(!text.contains("guest-token"));
+        assert!(!text.contains("sudo"));
+        assert!(!text.contains(token));
+        assert!(!share.join(TOKEN_FILE).exists());
     }
 
     #[test]

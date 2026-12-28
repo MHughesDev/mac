@@ -42,7 +42,7 @@ export function DeviceEditor({ info, device, onSubmit, onClose }: DeviceEditorPr
 
   const submit = async () => {
     setTouched(true);
-    if (invalid) return;
+    if (invalid || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -62,14 +62,14 @@ export function DeviceEditor({ info, device, onSubmit, onClose }: DeviceEditorPr
     <Modal
       title={editing ? `Edit ${base.name}` : "Create a device"}
       wide
-      onClose={onClose}
+      onClose={saving ? undefined : onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button variant="primary" disabled={saving || (touched && invalid)} onClick={submit}>
-            {editing ? "Save changes" : "Create device"}
+            {saving ? (editing ? "Saving..." : "Preparing device...") : editing ? "Save changes" : "Create device"}
           </Button>
         </>
       }
@@ -118,7 +118,7 @@ export function DeviceEditor({ info, device, onSubmit, onClose }: DeviceEditorPr
                       macOS {v.version} {v.name}
                     </option>
                   ))}
-                  <option value="disk">Use an existing disk image...</option>
+                  {info.backend === "qemu" ? <option value="disk">Use an existing disk image...</option> : null}
                 </select>
               )}
             </Field>

@@ -34,6 +34,7 @@ import {
   setSettings,
   setSharedFolder,
   setupClearOsk,
+  setupComplete,
   setupStartInstall,
   setupStatus,
   setupStoreOsk,
@@ -70,12 +71,14 @@ export function App() {
   const [view, setView] = useState<View>("display");
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [fullscreen, setFs] = useState(false);
+  const [showExit, setShowExit] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState(false);
   const [duplicating, setDuplicating] = useState<DuplicateView | null>(null);
   const [editor, setEditor] = useState<{ device: Device | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [wizard, setWizard] = useState(false);
+  const pendingInstall = useRef<Device | null>(null);
   const [wizardShown, setWizardShown] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [captured, setCaptured] = useState(false);
@@ -134,11 +137,11 @@ export function App() {
 
   // The first-run wizard opens once when setup is required and was not skipped.
   useEffect(() => {
-    if (setup && settings && !wizardShown && setup.state === "required" && !settings.setup_dismissed) {
+    if (setup && settings && !wizardShown && devices.length === 0 && !settings.setup_dismissed) {
       setWizardShown(true);
       setWizard(true);
     }
-  }, [setup, settings, wizardShown]);
+  }, [setup, settings, wizardShown, devices.length]);
 
   useEffect(() => {
     if (!toast || toast.kind === "error") return;
@@ -147,10 +150,48 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
-    const sync = () => void isFullscreen().then(setFs);
+    const sync = () => void isFullscreen().then(setFs).catch(fail);
     document.addEventListener("fullscreenchange", sync);
     return () => document.removeEventListener("fullscreenchange", sync);
-  }, []);
+  }, [fail]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    let hide: ReturnType<typeof setTimeout>;
+    let resize: ReturnType<typeof setTimeout>;
+    const reveal = () => {
+      setShowExit(true);
+      clearTimeout(hide);
+      hide = setTimeout(() => setShowExit(false), 2000);
+    };
+    const onMove = (event: MouseEvent) => {
+      if (event.clientY < 52) reveal();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      displayRef.current?.releaseKeyboard();
+      void setFullscreen(false).then(setFs).catch(fail);
+    };
+    // Native fullscreen changes do not generate a DOM fullscreenchange event.
+    const onResize = () => {
+      clearTimeout(resize);
+      resize = setTimeout(() => void isFullscreen().then(setFs).catch(fail), 350);
+    };
+    reveal();
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      clearTimeout(hide);
+      clearTimeout(resize);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onResize);
+      displayRef.current?.releaseKeyboard();
+    };
+  }, [fullscreen, fail]);
 
   const device = devices.find((d) => d.id === selectedId) ?? null;
   const runtime = device ? (runtimes[device.id] ?? null) : null;
@@ -238,6 +279,16 @@ export function App() {
   }
 
   const usable = info.unavailable_reason === null;
+  const closeWizard = () => {
+    pendingInstall.current = null;
+    setWizard(false);
+    if (!settings.setup_dismissed) void saveSettings({ ...settings, setup_dismissed: true });
+  };
+  // Preparation is global. Once it finishes, use the selected device's persisted setup status,
+  // including after restarting the app or powering on from Device Manager.
+  const selectedSetup: SetupStatus | null = setup && (setup.install.phase === "idle" || setup.install.phase === "done")
+    ? { ...setup, state: device?.setup ?? "required" }
+    : setup;
 
   return (
     <div className="flex h-full flex-col">
@@ -267,9 +318,9 @@ export function App() {
                 ))}
               </select>
             ) : null}
-            {setup ? (
-              <button type="button" data-testid="setup-chip" onClick={() => setWizard(true)} title="Open setup" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800">
-                Setup <SetupBadge setup={setup} />
+            {selectedSetup ? (
+              <button type="button" data-testid="setup-chip" onClick={() => device?.setup === "in_progress" ? setView("display") : setWizard(true)} title="Open setup" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800">
+                Setup <SetupBadge setup={selectedSetup} />
               </button>
             ) : null}
           </div>
@@ -292,7 +343,18 @@ export function App() {
 
       {view === "display" ? (
         <>
-          <Toolbar
+          {fullscreen ? (
+            showExit ? (
+              <button
+                type="button"
+                className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-full bg-zinc-900/90 px-4 py-2 text-sm text-white shadow-lg"
+                aria-label="Exit full screen"
+                onClick={() => void toggleFullscreen()}
+              >
+                Exit full screen · Esc
+              </button>
+            ) : null
+          ) : <Toolbar
             device={device}
             settings={settings}
             zoom={zoom}
@@ -339,14 +401,34 @@ export function App() {
               })
             }
             onZoom={setZoom}
+            onFitWindow={() => {
+              void displayRef.current?.fitWindow().then(() => setZoom("fit")).catch(fail);
+            }}
             onFullscreen={() => void toggleFullscreen()}
-          />
+          />}
           {runtime && !fullscreen ? <RuntimeStrip runtime={runtime} /> : null}
+          {!fullscreen && device?.setup === "in_progress" && (device.state === "running" || device.state === "stopped") ? (
+            <section aria-label="Finish macOS setup" className="flex items-center gap-3 bg-sky-950 px-4 py-2 text-sm text-sky-100">
+              <p className="flex-1">
+                {device.backend === "vz" ? "Finish Setup Assistant." : "Finish installing macOS and complete Setup Assistant."}
+                {" "}Once the desktop appears, save a clean snapshot for resets.
+              </p>
+              <Button disabled={busy} onClick={() => setConfirm({
+                title: `Finish setup for ${device.spec.name}?`,
+                text: "Continue only after reaching the macOS desktop. Save any open work first. This stops the device, removes setup media and saves its current disk as the clean reset point.",
+                action: "Stop and save",
+                run: () => run(() => setupComplete(device.id), "Setup complete. Power on to use your Mac."),
+              })}>
+                Finish setup
+              </Button>
+            </section>
+          ) : null}
           <main className="min-h-0 flex-1">
             <Display
               device={device}
               settings={settings}
-              zoom={zoom}
+              immersive={fullscreen}
+              zoom={fullscreen ? "fit" : zoom}
               handleRef={displayRef}
               epoch={epoch}
               onCapture={setCaptured}
@@ -491,10 +573,7 @@ export function App() {
           info={info}
           settings={settings}
           setup={setup}
-          onClose={() => {
-            setWizard(false);
-            if (!settings.setup_dismissed) void saveSettings({ ...settings, setup_dismissed: true });
-          }}
+          onClose={closeWizard}
           onSaveAccelerator={(a) => saveSettings({ ...settings, accelerator: a })}
           onStoreOsk={async (key) => {
             await setupStoreOsk(key);
@@ -502,13 +581,21 @@ export function App() {
           }}
           onInstall={async (version) => {
             const spec: DeviceSpec = { ...info.default_spec, name: `macOS ${version}`, image: { kind: "recovery", version } };
-            const created = await createDevice(spec);
-            setSelectedId(created.id);
+            let created: Device;
             try {
+              // A failed boot can be retried without creating another disk.
+              const pending = pendingInstall.current;
+              created = pending?.spec.image.kind === "recovery" && pending.spec.image.version === version
+                ? pending
+                : await createDevice(spec);
+              pendingInstall.current = created;
               await setupStartInstall(created.id);
             } finally {
               await refresh();
             }
+            setSelectedId(created.id);
+            setView("display");
+            closeWizard();
           }}
         />
       ) : null}

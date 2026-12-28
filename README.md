@@ -2,7 +2,7 @@
 
 Real macOS in a window on Windows, Linux and macOS, and a headless mode that DeviceLab drives.
 
-**Status: getting macOS (MAC-E3).** The core runs a VM under QEMU (MAC-E2) and now gets macOS onto it: a pinned OpenCore with a per-device Mac identity, the macOS recovery download from Apple (verified, resumable), the install flow with its setup state (`required`, `in_progress`, `done`) and `clean` baseline, the OSK key in your OS keychain, and the guest agent provisioned at first boot. Steps for a person: [docs/macos-setup.md](docs/macos-setup.md). Real installs have not yet been run on real hardware. The window (MAC-E5) shows the screen and has the first-setup wizard. See [the plan](#plan).
+**Status — experimental.** The desktop app and headless command share a VM core. End-to-end installation, startup and restart still need verification on real hardware. See [hardware checks](TESTING.md#desktop-first-boot) before relying on a build.
 
 ## What it is
 
@@ -10,11 +10,11 @@ The macOS Emulator runs **real macOS** as a virtual machine on your own computer
 
 - **On Windows, Linux and Intel Macs**, macOS runs as an x86_64 guest under **QEMU with OpenCore**. QEMU accelerates it with WHPX on Windows, KVM on Linux and HVF on Intel Macs. x86_64 guests stop at **macOS 26**, the last release for Intel.
 - **On Apple-silicon Macs**, macOS runs on Apple's **Virtualization framework** instead (MAC-E7). That gives real ARM macOS, including releases after 26.
-- **You download macOS yourself, from Apple.** The emulator starts a recovery download from Apple's servers when you ask it to, checks it against Apple's signed chunklist and resumes it if it is interrupted. This repository ships no macOS.
+- **You download macOS yourself, from Apple.** QEMU uses a verified, resumable recovery download. Apple silicon uses a compatible restore image (IPSW) from Apple or a local IPSW. This repository ships no macOS.
 - **It has its own window.** The window shows the display and a toolbar (power, reset, snapshot, screenshot). It also has a device manager for creating, editing, deleting and snapshotting devices, and settings for CPU, memory, disk, resolution and HiDPI, clipboard, shared folder and network (MAC-E5).
 - **It has a headless mode for DeviceLab.** `macos-emulator --headless` runs without a window and serves DeviceLab's host contract, `devicelab-emu/1` (MAC-E4). [DeviceLab](https://github.com/MHughesDev/device_lab) then offers macOS as an operating-system choice, shows the screen in its own UI and gives agents access. DeviceLab never shows the emulator's window.
 - **One core serves both.** The window and headless mode are clients of the same Rust core, so no VM logic is written twice.
-- **The guest agent comes with it.** The in-guest agent (`agent/`) is put on a provisioning disk with the device's token and installed at first boot (an auto-install path and a manual fallback, [docs/macos-setup.md](docs/macos-setup.md)). DeviceLab reaches it through the emulator's guest bridge.
+- **The guest agent comes with it.** DeviceLab uses the in-guest agent (`agent/`) through the guest bridge. The standalone app lets you finish setup without an agent. See [QEMU provisioning](docs/macos-setup.md#the-guest-agent) for installation steps.
 
 The design is DeviceLab's [ADR-0030](https://github.com/MHughesDev/device_lab/blob/master/docs/adr/0030-apple-emulators-as-standalone-products.md), and the PRs are listed in its [plan](https://github.com/MHughesDev/device_lab/blob/master/docs/roadmap/apple-emulators-plan.md).
 
@@ -23,10 +23,27 @@ The design is DeviceLab's [ADR-0030](https://github.com/MHughesDev/device_lab/bl
 Apple's macOS licence allows macOS to run only on Apple-branded hardware. Running macOS under QEMU on a PC breaks that licence, and that is your responsibility.
 
 - This repository ships **no macOS**: no installers, no disk images and no recovery images. You start the download from Apple yourself.
-- This repository ships **no OSK key**: Apple's SMC key string is never committed. The emulator asks you for it once, at first setup, and keeps it in your operating system's keychain.
+- This repository ships **no OSK key**: Apple's SMC key string is never committed. QEMU asks you for it at first setup and stores it in your operating system's keychain. Apple silicon uses the Virtualization framework and skips this step.
 - Third-party licences (OpenCore, its kexts, the references used and the ones deliberately not used) are in [NOTICE](NOTICE).
 
 The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macOS is a trademark of Apple Inc.
+
+## Desktop first boot
+
+1. Open **Setup**. On Apple silicon, select **macOS latest** for a compatible download from Apple. To use a local restore image, place the original `UniversalMac_<version>_<build>_Restore.ipsw` in the data directory’s `ipsw` folder before launching the app. The optional `MACOS_EMULATOR_IPSW_DIR` setting overrides that folder. On a compatible Intel Mac, follow the [QEMU setup guide](docs/macos-setup.md).
+2. Choose **Create device and install**. Apple silicon restores the image before the first start. QEMU prepares the recovery media. When the guest starts, the wizard closes and the device screen accepts keyboard and pointer input.
+3. Complete the guest’s installer or Setup Assistant. On Apple silicon, allow Screen Recording for `vz-helper` when macOS prompts you. You can stop and resume the device from the device manager.
+4. Once the desktop appears, save your work. Choose **Finish setup** and confirm **Stop and save**. This shuts down the VM and saves its disk as the `clean` reset point. **Reset** discards later changes. Power on to continue.
+
+The standalone app asks for confirmation because the guest agent is optional. DeviceLab’s headless flow uses its own guest readiness check.
+
+## Using the display
+
+In a restored desktop window, choose **Scale → Size window to guest** to fit the live display and controls on the current monitor. The app keeps the window in place when it fits and respects the desktop’s usable area and the app’s minimum size.
+
+Move the window by its title bar. Choose **Fit** to resize the picture with the window, or a percentage to inspect the guest at a fixed scale. **Full screen** fits the entire picture without stretching it. The unused area stays black. Move the pointer to the top edge to reveal the exit control or press **Esc** to return to your previous scale. Click inside the guest to capture the keyboard. The default release shortcut is **Ctrl+Alt**.
+
+On Apple silicon the desktop receives JPEG frames from the virtualization helper. If the screen disconnects, check Screen Recording access for `vz-helper` and reconnect. Text clipboard sharing is available only with QEMU.
 
 ## Layout
 
@@ -35,7 +52,7 @@ The code is Apache-2.0 (see [LICENSE](LICENSE)). No affiliation with Apple. macO
 | `core/` | `macos-emulator-core`, the Rust core. `core/src/macos/` gets macOS onto a QEMU device: OpenCore, the recovery download, the OSK key, the Mac identity, the install flow and the guest provisioning. It holds the device spec (CPUs, memory, disk, display, image, model) and the lifecycle state machine, which uses DeviceLab's words (`creating`, `stopped`, `starting`, `running`, `stopping`, `resetting`, `quarantined`, `error`, `deleting`). It also has the `Backend` trait with its two backends, `qemu` (`core/src/backend/qemu/`) and `vz` (`core/src/backend/vz/`, which drives the Swift `vz-helper/`), the device store in a per-user data directory, the `Emulator` facade that both clients call, a small VNC client for the device's screen (`core/src/rfb.rs`), and the loopback JPEG frames server the `vz` screen uses (`core/src/frames.rs`). |
 | `vz-helper/` | A Swift package (Apple silicon, macOS 14+) that runs one VM with Virtualization.framework: IPSW install, window capture, input, the vsock bridge to the guest agent, save and restore of VM state. The core drives it with JSON lines on stdin and stdout; `vz-helper/README.md` has the protocol. Ported from DeviceLab's parked `apple_vz` helper. |
 | `cli/` | `macos-emulator`, the headless command. `--headless` serves [`devicelab-emu/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/emulator-protocol.md) (`cli/src/devicelab_emu/`); `--protocols` says so in one JSON line. `cli/conformance/` holds DeviceLab's conformance vectors, pinned to a device_lab commit, and `cli/tests/conformance.rs` plays them. See [Headless mode](#headless-mode). |
-| `app/` | The desktop window: a Tauri v2 shell (`app/src-tauri`) with a React 19 + Vite + TypeScript frontend (`app/src`). It shows the VNC screen on a canvas (scaling, HiDPI, full screen, keyboard capture, a Mac keyboard on a PC), with the toolbar, the device manager, the settings and the first-setup wizard. In a plain browser it runs against a fake core (`bun run dev`). |
+| `app/` | The Tauri v2 desktop window (`app/src-tauri`) uses React 19, Vite and TypeScript (`app/src`). It displays QEMU VNC updates or Apple virtualization frames on a canvas and provides the toolbar, device manager, settings and setup wizard. In a plain browser it runs against a fake core (`bun run dev`). |
 | `agent/` | The in-guest macOS agent, a Swift launchd daemon that speaks [`devicelab-guest/1`](https://github.com/MHughesDev/device_lab/blob/master/docs/api/guest-protocol.md). See [agent/README.md](agent/README.md). |
 
 The data directory holds one folder per device under `devices/`. It is `%LOCALAPPDATA%\macOS Emulator` on Windows, `~/Library/Application Support/macOS Emulator` on macOS and `~/.local/share/macos-emulator` on Linux. `MACOS_EMULATOR_DATA_DIR` or `--data-dir` overrides it.
@@ -137,13 +154,19 @@ The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `q
 
 The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every download is checked against them and the build stops on a mismatch. Linux and macOS build QEMU from the pinned source release (`packaging/qemu/stage-unix.sh`); Windows unpacks the pinned QEMU for Windows installer by Stefan Weil (`packaging/qemu/stage-windows.sh`), which is QEMU 7.1 or newer (the core's QMP uses AF_UNIX there). QEMU is GPL-2.0: each installer includes its licence texts in `qemu/licenses/` and `qemu/SOURCE.txt`, which points to the corresponding source (a pinned URL and checksum, and the recipe).
 
-### Installing an unsigned build
+### Checking a download
 
-The builds are unsigned until the maintainer adds signing secrets (below). That is fine to use, but the system warns:
+Pull request installers are for testing. They do not carry the publisher's Windows or macOS signing identity.
+For a public installation, use the matching release asset and verify its checksum against the release's
+`SHA256SUMS`. Stop if the checksum differs or your system rejects the publisher. Report the version and
+the exact warning with any personal paths removed. Keep SmartScreen and Gatekeeper enabled.
 
-- **Windows (SmartScreen):** "Windows protected your PC" appears for an unsigned installer. Choose **More info**, then **Run anyway**. Check the file against `SHA256SUMS` first (`Get-FileHash .\macOS-Emulator-...-setup.exe`).
-- **macOS (Gatekeeper):** open the dmg and drag the app to Applications. The first time, Control-click the app, choose **Open**, then **Open** again. If macOS says the app is damaged (a quarantined download), run `xattr -dr com.apple.quarantine "/Applications/macOS Emulator.app"`. The guest agent `.pkg` installs with `sudo installer -pkg devicelab-guest-agent-<version>-macos-universal.pkg -target /`.
-- **Linux:** `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb`, or `chmod +x` the AppImage and run it.
+- On Windows, check the installer publisher before running it. The installer includes the headless command.
+  The packaging test checks its DLL imports because a development PC can hide a missing Visual C++ runtime.
+- On a Mac, choose the DMG matching your processor. Drag the app into Applications. The separate guest
+  agent package belongs inside a macOS guest.
+- On Linux, use `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb` or make the AppImage executable
+  and run it.
 
 ### Update notice
 

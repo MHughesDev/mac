@@ -156,6 +156,65 @@ test.describe("the display", () => {
     await waitForScreen(page);
   });
 
+  test("native JPEG frames resize the surface and paint their actual pixels", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    await page.evaluate(async () => {
+      const image = document.createElement("canvas");
+      image.width = 640;
+      image.height = 480;
+      const ctx = image.getContext("2d")!;
+      ctx.fillStyle = "#ff0000";
+      ctx.fillRect(0, 0, image.width, image.height);
+      const blob = await new Promise<Blob>((resolve) => image.toBlob((b) => resolve(b!), "image/jpeg"));
+      window.__fakeCore?.nativeFrame(new Uint8Array(await blob.arrayBuffer()));
+    });
+    const canvas = page.getByTestId("guest-canvas");
+    await expect(canvas).toHaveAttribute("width", "640");
+    await expect(canvas).toHaveAttribute("height", "480");
+    const pixel = await canvas.evaluate((c: HTMLCanvasElement) => Array.from(c.getContext("2d")!.getImageData(25, 30, 1, 1).data));
+    expect(pixel[0]).toBeGreaterThan(245);
+    expect(pixel[1]).toBeLessThan(10);
+    expect(pixel[2]).toBeLessThan(10);
+    await page.evaluate(() => window.__fakeCore?.nativeFrame(new Uint8Array([255, 216, 1, 2, 3])));
+    await expect(page.getByText("The screen disconnected")).toBeVisible();
+    await page.getByRole("button", { name: "Reconnect" }).click();
+    await waitForScreen(page);
+    await expect(canvas).toHaveAttribute("width", "1280");
+  });
+
+  test("full screen fits the guest on a black surround and Escape restores the window scale", async ({ page }) => {
+    await page.setViewportSize({ width: 1480, height: 700 });
+    await open(page);
+    await waitForScreen(page);
+    await page.getByLabel("Scale").selectOption("200");
+    await page.getByRole("button", { name: "Full screen", exact: true }).click();
+    await expect(page.getByTestId("display-area")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(page.getByTestId("capture-hint")).toBeHidden();
+    await expect(page.getByLabel("Scale")).toBeHidden();
+    await expect.poll(() => canvasBox(page)).toMatchObject({ x: 180, y: 0, width: 1120, height: 700 });
+    await expect(page.getByRole("button", { name: "Exit full screen" })).toBeHidden();
+    const before = await inputLog(page);
+    await page.mouse.click(50, 350);
+    expect(await inputLog(page)).toEqual(before);
+    // Crossing into the margin during a drag must not leave a button held in the VM.
+    await page.mouse.move(740, 350);
+    await page.mouse.down();
+    await expect.poll(() => inputLog(page)).toContain("pointer 640,400 b=1");
+    await page.mouse.move(50, 350);
+    await expect.poll(async () => (await inputLog(page)).at(-1)).toBe("pointer 640,400 b=0");
+    await page.mouse.up();
+    await page.mouse.click(740, 350);
+    await page.keyboard.down("a");
+    await expect.poll(() => inputLog(page)).toContain("key 97 down");
+    await page.keyboard.press("Escape");
+    await expect(page.getByLabel("Scale")).toHaveValue("200");
+    await expect.poll(() => inputLog(page)).toContain("key 97 up");
+    expect(await inputLog(page)).not.toContain("key 65307 down");
+    await page.keyboard.up("a");
+    await expect(page.getByRole("application")).toHaveAttribute("data-captured", "false");
+  });
+
   test("full screen hides the chrome and leaves again", async ({ page }) => {
     await open(page);
     await waitForScreen(page);

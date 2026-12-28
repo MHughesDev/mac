@@ -396,6 +396,10 @@ pub trait Backend: Send + Sync {
     /// Removes what [`create`](Self::create) made; the store removes `dir` itself afterwards.
     fn delete(&self, device: &Device, dir: &Path) -> Result<()>;
 
+    /// Versions available to install on this host. Restore-based backends can inspect local files.
+    fn installable_releases(&self, _data_dir: &Path) -> Vec<MacosRelease> {
+        self.kind().macos_versions()
+    }
     /// Installs the operating system on a device `create` made, reporting progress (the Virtualization framework:
     /// macOS from an IPSW restore image, which takes many minutes). The default has nothing to install.
     fn install(&self, _device: &Device, _dir: &Path, _progress: Progress<'_>) -> Result<()> {
