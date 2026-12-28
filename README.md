@@ -164,7 +164,8 @@ the exact warning with any personal paths removed. Keep SmartScreen and Gatekeep
 - On Windows, check the installer publisher before running it. The installer includes the headless command.
   The packaging test checks its DLL imports because a development PC can hide a missing Visual C++ runtime.
 - On a Mac, choose the DMG matching your processor. Drag the app into Applications. The separate guest
-  agent package belongs inside a macOS guest.
+  agent package belongs inside a macOS guest. When the agent and app share a version, the file is
+  `devicelab-guest-agent-<version>-macos-universal.pkg`. If they differ, use the agent version in the release table.
 - On Linux, use `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb` or make the AppImage executable
   and run it.
 
