@@ -154,13 +154,20 @@ The Windows, Linux and Intel Mac installers carry QEMU (`qemu-system-x86_64`, `q
 
 The exact versions and SHA-256 checksums are in `packaging/qemu/pins.env`; every download is checked against them and the build stops on a mismatch. Linux and macOS build QEMU from the pinned source release (`packaging/qemu/stage-unix.sh`); Windows unpacks the pinned QEMU for Windows installer by Stefan Weil (`packaging/qemu/stage-windows.sh`), which is QEMU 7.1 or newer (the core's QMP uses AF_UNIX there). QEMU is GPL-2.0: each installer includes its licence texts in `qemu/licenses/` and `qemu/SOURCE.txt`, which points to the corresponding source (a pinned URL and checksum, and the recipe).
 
-### Installing an unsigned build
+### Checking a download
 
-The builds are unsigned until the maintainer adds signing secrets (below). That is fine to use, but the system warns:
+Pull request installers are for testing. They do not carry the publisher's Windows or macOS signing identity.
+For a public installation, use the matching release asset and verify its checksum against the release's
+`SHA256SUMS`. Stop if the checksum differs or your system rejects the publisher. Report the version and
+the exact warning with any personal paths removed. Keep SmartScreen and Gatekeeper enabled.
 
-- **Windows (SmartScreen):** "Windows protected your PC" appears for an unsigned installer. Choose **More info**, then **Run anyway**. Check the file against `SHA256SUMS` first (`Get-FileHash .\macOS-Emulator-...-setup.exe`).
-- **macOS (Gatekeeper):** open the dmg and drag the app to Applications. The first time, Control-click the app, choose **Open**, then **Open** again. If macOS says the app is damaged (a quarantined download), run `xattr -dr com.apple.quarantine "/Applications/macOS Emulator.app"`. The guest agent `.pkg` installs with `sudo installer -pkg devicelab-guest-agent-<version>-macos-universal.pkg -target /`.
-- **Linux:** `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb`, or `chmod +x` the AppImage and run it.
+- On Windows, check the installer publisher before running it. The installer includes the headless command.
+  The packaging test checks its DLL imports because a development PC can hide a missing Visual C++ runtime.
+- On a Mac, choose the DMG matching your processor. Drag the app into Applications. The separate guest
+  agent package belongs inside a macOS guest. When the agent and app share a version, the file is
+  `devicelab-guest-agent-<version>-macos-universal.pkg`. If they differ, use the agent version in the release table.
+- On Linux, use `sudo apt install ./macOS-Emulator-<version>-linux-x64.deb` or make the AppImage executable
+  and run it.
 
 ### Update notice
 
