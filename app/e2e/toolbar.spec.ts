@@ -107,6 +107,42 @@ test.describe("the toolbar", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("from the guest");
   });
 
+  test("a disconnected display forgets the guest clipboard immediately", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    await page.getByRole("button", { name: "Clipboard" }).click();
+    await page.evaluate(() => window.__fakeCore?.guestCopy("old session"));
+    const guestText = page.getByText("Guest has: old session");
+    await expect(guestText).toBeVisible();
+    await page.evaluate(() => window.__fakeCore?.dropScreen());
+    await expect(page.getByRole("button", { name: "Reconnect" })).toBeVisible();
+    await expect(guestText).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Copy from guest" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send to guest" })).toBeDisabled();
+  });
+
+  test("a delayed host clipboard read cannot reach the replacement display", async ({ page }) => {
+    await open(page);
+    await waitForScreen(page);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "readText", {
+        value: () => new Promise<string>((resolve) => {
+          document.addEventListener("finish-clipboard-read", () => resolve("private text"), { once: true });
+          document.body.dataset.readingClipboard = "yes";
+        }),
+      });
+    });
+    await page.getByRole("button", { name: "Clipboard" }).click();
+    await page.getByRole("button", { name: "Send to guest" }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-reading-clipboard", "yes");
+    await page.evaluate(() => window.__fakeCore?.dropScreen());
+    await page.getByRole("button", { name: "Reconnect" }).click();
+    await waitForScreen(page);
+    await page.evaluate(() => document.dispatchEvent(new Event("finish-clipboard-read")));
+    await expect(page.getByTestId("toast")).toContainText("Clipboard transfer cancelled");
+    expect(await inputLog(page)).not.toContain("cuttext private text");
+  });
+
   test("QEMU does not offer an ineffective folder picker", async ({ page }) => {
     await open(page);
     await waitForScreen(page);

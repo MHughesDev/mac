@@ -21,10 +21,8 @@ export interface DisplayHandle {
   fitWindow(): Promise<void>;
   /** The current screen as a PNG, or null when nothing is shown. */
   screenshot(): Promise<Uint8Array | null>;
-  /** Sends the host clipboard's text to the guest. Returns whether there was text to send. */
-  sendClipboard(): Promise<boolean>;
-  /** The last text the guest copied. */
-  guestClipboard(): string;
+  /** False for empty text, null if the display was retired during a host clipboard read. */
+  sendClipboard(): Promise<boolean | null>;
   /** Writes the guest's last copied text to the host clipboard. */
   copyFromGuest(): Promise<boolean>;
   captureKeyboard(): void;
@@ -40,6 +38,8 @@ export interface DisplayProps {
   zoom: Zoom;
   handleRef: React.Ref<DisplayHandle>;
   onCapture: (captured: boolean) => void;
+  /** Null while disconnected. An empty string means the connected guest has no copied text. */
+  onGuestClipboard: (text: string | null) => void;
   onMessage: (text: string) => void;
   onPowerOn: () => void;
   empty: React.ReactNode;
@@ -50,7 +50,7 @@ export interface DisplayProps {
 const CHORD_LABEL: Record<string, string> = { "ctrl+alt": "Ctrl+Alt", "ctrl+shift+alt": "Ctrl+Shift+Alt" };
 
 export function Display(p: DisplayProps) {
-  const { device, settings } = p;
+  const { device, settings, onGuestClipboard } = p;
   const running = device?.state === "running";
   const wrapRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -128,6 +128,9 @@ export function Display(p: DisplayProps) {
     const canvas = canvasRef.current;
     const clearFrame = () => {
       frameOwner.current = null;
+      lastGuestText.current = "";
+      lastSentText.current = "";
+      onGuestClipboard(null);
       fbRef.current = { w: 0, h: 0 };
       if (canvas) {
         canvas.width = 0;
@@ -137,6 +140,7 @@ export function Display(p: DisplayProps) {
     const painted = () => {
       if (frameOwner.current !== null) return;
       frameOwner.current = Symbol();
+      if (device?.backend === "qemu") onGuestClipboard(lastGuestText.current);
       setStatus("live");
     };
     clearFrame();
@@ -149,8 +153,6 @@ export function Display(p: DisplayProps) {
     let decoding = false;
     let pending: Uint8Array | null = null;
     setStatus("connecting");
-    lastGuestText.current = "";
-    lastSentText.current = "";
     setClosedReason("");
     cursorShape.current = null;
     setHasCursor(false);
@@ -243,6 +245,7 @@ export function Display(p: DisplayProps) {
         }
         case "clipboard":
           lastGuestText.current = m.text;
+          if (frameOwner.current !== null) onGuestClipboard(m.text);
           if (settingsRef.current.clipboard_sync) {
             lastSentText.current = m.text;
             void navigator.clipboard?.writeText(m.text).catch(() => {});
@@ -273,7 +276,7 @@ export function Display(p: DisplayProps) {
       pending = null;
       void displayClose(id).catch(() => {});
     };
-  }, [id, running, p.epoch, reconnects, keyboard, setCapturedState, release]);
+  }, [id, running, p.epoch, reconnects, keyboard, setCapturedState, release, device?.backend, onGuestClipboard]);
 
   // The space the screen has, and the display's pixel ratio. (The box exists once there is a device.)
   const hasDevice = device !== null;
@@ -353,9 +356,11 @@ export function Display(p: DisplayProps) {
   };
 
   const syncClipboardToGuest = useCallback(async () => {
-    if (!id || device?.backend === "vz" || !settingsRef.current.clipboard_sync) return;
+    const owner = frameOwner.current;
+    if (!id || owner === null || device?.backend === "vz" || !settingsRef.current.clipboard_sync) return;
     try {
       const text = await navigator.clipboard.readText();
+      if (owner !== frameOwner.current || !settingsRef.current.clipboard_sync) return;
       if (text && text !== lastSentText.current) {
         lastSentText.current = text;
         await displayCutText(id, text);
@@ -390,16 +395,17 @@ export function Display(p: DisplayProps) {
         return frameOwner.current === owner ? new Uint8Array(bytes) : null;
       },
       sendClipboard: async () => {
-        if (!id) return false;
+        const owner = frameOwner.current;
+        if (!id || owner === null) return null;
         const text = await navigator.clipboard.readText();
+        if (owner !== frameOwner.current) return null;
         if (!text) return false;
         lastSentText.current = text;
         await displayCutText(id, text);
         return true;
       },
-      guestClipboard: () => lastGuestText.current,
       copyFromGuest: async () => {
-        if (!lastGuestText.current) return false;
+        if (frameOwner.current === null || !lastGuestText.current) return false;
         await navigator.clipboard.writeText(lastGuestText.current);
         return true;
       },
