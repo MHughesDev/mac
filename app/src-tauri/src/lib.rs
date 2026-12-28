@@ -462,58 +462,148 @@ async fn save_screenshot(
 #[derive(Debug, Serialize)]
 struct SharedFolderStatus {
     path: Option<String>,
-    /// False until the backend can share a folder with the guest.
+    // The helper can confirm the configuration, not whether Finder mounted it.
     applied: bool,
     note: &'static str,
 }
 
-/// STUB: records the folder the person picked but does not share it: the QEMU backend has no shared folder yet
-/// (it would be a 9p or virtiofs device plus a guest mount). TODO(backend): apply it at start.
+/// The webview selects an action, never a host path. The native picker and
+/// confirmation identify the target VM and the exact permission being granted.
 #[tauri::command]
 async fn set_shared_folder(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     id: String,
-    path: Option<String>,
+    choose: bool,
+    writable: Option<bool>,
 ) -> Result<SharedFolderStatus, String> {
-    let data_dir = state.data_dir()?;
-    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
-    match &path {
-        Some(p) => {
-            if !std::path::Path::new(p).is_dir() {
-                return Err(format!("{p} is not a folder"));
-            }
-            s.shared_folders.insert(id, p.clone());
-        }
-        None => {
-            s.shared_folders.remove(&id);
-        }
+    use macos_emulator_core::{BackendKind, DeviceState};
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+    let emu = state.emulator()?;
+    let id = DeviceId(id);
+    let device = emu.get(&id).map_err(|e| e.to_string())?;
+    if device.backend != BackendKind::Vz || emu.backend_kind() != BackendKind::Vz {
+        return Err("Folder sharing requires an Apple silicon Mac.".into());
     }
-    settings::save(&data_dir, &s)?;
+    if !choose {
+        emu.set_shared_folder(&id, None, false)
+            .map_err(|e| e.to_string())?;
+        return Ok(SharedFolderStatus {
+            path: None,
+            applied: false,
+            note: "Folder sharing is off.",
+        });
+    }
+    if device.state != DeviceState::Stopped {
+        return Err("Stop the device before choosing a folder.".into());
+    }
+    let cancelled = || {
+        emu.shared_folder(&id)
+            .map(|current| SharedFolderStatus {
+                path: current.map(|f| f.path.display().to_string()),
+                applied: false,
+                note: "The folder selection is unchanged.",
+            })
+            .map_err(|e| e.to_string())
+    };
+    let writable = writable.unwrap_or(false);
+    let title = if writable {
+        "Choose a folder to share with write access"
+    } else {
+        "Choose a read-only folder"
+    };
+    let Some(picked) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+        return cancelled();
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| e.to_string())?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let permission = if writable {
+        "The guest can read, edit and delete files in this folder."
+    } else {
+        "The guest can read files in this folder."
+    };
+    let message = format!(
+        "{permission}\n\nDevice: {}\nFolder: {}\n\nSharing begins on the next start and continues until you clear the selection.",
+        device.spec.name, path.display()
+    );
+    if !app
+        .dialog()
+        .message(message)
+        .title("Share a host folder?")
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show()
+    {
+        return cancelled();
+    }
+    // Recheck device state after the dialogs. A concurrent start must not
+    // silently change a stopped device's permissions.
+    let grant = emu
+        .set_shared_folder(&id, Some(&path), writable)
+        .map_err(|e| e.to_string())?;
     Ok(SharedFolderStatus {
-        path,
+        path: grant.map(|f| f.path.display().to_string()),
         applied: false,
-        note: "Saved, but not shared yet: the emulator cannot share a folder with the guest yet.",
+        note: "Start the device and check /Volumes/My Shared Files/Shared in Finder.",
     })
 }
 
+/// Project native grants for display only. WindowSettings cannot deserialize
+/// them. Settings edits and choices from older placeholder builds grant nothing.
+#[derive(Serialize)]
+struct SettingsView {
+    #[serde(flatten)]
+    settings: WindowSettings,
+    shared_folders: std::collections::BTreeMap<String, String>,
+    writable_shares: Vec<String>,
+}
+
+fn settings_view(state: &AppState, settings: WindowSettings) -> SettingsView {
+    let mut view = SettingsView {
+        settings,
+        shared_folders: Default::default(),
+        writable_shares: Vec::new(),
+    };
+    if let Ok(emu) = state.emulator() {
+        for device in emu.list().unwrap_or_default() {
+            let path = match emu.shared_folder(&device.id) {
+                Ok(None) => continue,
+                Ok(Some(grant)) => {
+                    if grant.writable {
+                        view.writable_shares.push(device.id.0.clone());
+                    }
+                    grant.path.display().to_string()
+                }
+                Err(_) => "Unavailable folder — clear this selection".into(),
+            };
+            view.shared_folders.insert(device.id.0, path);
+        }
+    }
+    view
+}
+
 #[tauri::command]
-async fn get_settings(state: tauri::State<'_, AppState>) -> Result<WindowSettings, String> {
-    Ok(state
+async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView, String> {
+    let settings = state
         .settings
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .clone())
+        .clone();
+    Ok(settings_view(&state, settings))
 }
 
 #[tauri::command]
 async fn set_settings(
     state: tauri::State<'_, AppState>,
     settings: WindowSettings,
-) -> Result<WindowSettings, String> {
+) -> Result<SettingsView, String> {
     settings.validate()?;
     settings::save(&state.data_dir()?, &settings)?;
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings.clone();
-    Ok(settings)
+    Ok(settings_view(&state, settings))
 }
 
 /// Asks GitHub whether a newer release exists. Only a notice comes back; nothing is downloaded or installed. A
@@ -604,7 +694,10 @@ fn open_emulator(setup: &Setup) -> (Result<std::sync::Arc<Emulator>, String>, Wi
                 Box::new(macos_emulator_core::backend::qemu::QemuBackend::with_config(config)),
             )
         }
-        _ => Emulator::for_host(store),
+        macos_emulator_core::BackendKind::Vz => Emulator::new(
+            store,
+            Box::new(macos_emulator_core::backend::vz::VzBackend::new().with_desktop_shares()),
+        ),
     };
     (Ok(std::sync::Arc::new(emulator)), settings)
 }

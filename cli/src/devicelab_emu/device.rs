@@ -11,7 +11,7 @@ use macos_emulator_core::RuntimeInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::guest::Bridge;
+use super::guest::{Bridge, Channel};
 use super::setup::Setup;
 
 /// The file in a device's directory with what only the protocol layer knows.
@@ -150,6 +150,17 @@ pub struct DevState {
 }
 
 impl DevState {
+    /// The server and setup probes share the bridge for this run, even
+    /// before the first guest_connect opens its listener.
+    pub(super) fn guest_bridge(&mut self) -> Option<&mut Bridge> {
+        let port = self.rt.as_ref()?.guest_channel?;
+        Some(self.bridge.get_or_insert_with(|| Bridge::new(port)))
+    }
+
+    pub(super) fn guest_channel(&mut self) -> Option<Channel> {
+        self.guest_bridge().map(|b| b.channel.clone())
+    }
+
     /// The device record `create` and `list` send.
     pub fn record(&self, id: &str) -> Value {
         let m = &self.meta;

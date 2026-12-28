@@ -161,7 +161,18 @@ fn run(args: &[String]) {
     if scenario("no_ready") {
         std::thread::sleep(Duration::from_secs(600));
     }
+    let mode = opt(args, "--user-share-mode");
+    let setting = match (mode, opt(args, "--user-share")) {
+        (Some(m), Some(path)) if matches!(m, "ro" | "rw") => {
+            assert!(std::path::Path::new(path).is_dir());
+            format!("{m} {path}")
+        }
+        (None, None) => "none".to_string(),
+        _ => panic!("invalid user share flags"),
+    };
+    fs::write(bundle.join("fake-share"), setting).unwrap();
     say(json!({
+        "user_share_mode": mode,
         "event": "ready", "version": "fake", "guest_port": guest_port,
         "save_restore": !scenario("no_save_restore"),
     }));

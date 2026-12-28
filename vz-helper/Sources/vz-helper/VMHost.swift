@@ -562,10 +562,10 @@ final class VMHost: NSObject, VZVirtualMachineDelegate {
 
 func runVM() -> Never {
     guard let bundlePath = argValue("--bundle") else {
-        fail("usage: vz-helper run --bundle <dir> [--share <dir>] [--cpus N] [--memory-mb M] [--width W --height H --ppi P]")
+        fail("usage: vz-helper run --bundle <dir> [--share <dir>] [--user-share <dir> --user-share-mode ro|rw] [--cpus N] [--memory-mb M] [--width W --height H --ppi P]")
     }
     let bundle = VMBundle(url: URL(fileURLWithPath: bundlePath))
-    let settings = RunSettings(
+    var settings = RunSettings(
         cpus: intArg("--cpus", 4),
         memoryMB: intArg("--memory-mb", 8192),
         width: intArg("--width", 1440),
@@ -573,6 +573,14 @@ func runVM() -> Never {
         ppi: intArg("--ppi", 110),
         share: argValue("--share").map { URL(fileURLWithPath: $0, isDirectory: true) }
     )
+    let mode = argValue("--user-share-mode")
+    if let path = argValue("--user-share") {
+        guard settings.share != nil, mode == "ro" || mode == "rw", path.hasPrefix("/") else {
+            fail("a user share requires a provisioning directory, an absolute path and an explicit mode")
+        }
+        settings.userShare = URL(fileURLWithPath: path, isDirectory: true)
+        settings.userShareWritable = mode == "rw"
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let host = VMHost(bundle: bundle, settings: settings)
@@ -582,6 +590,7 @@ func runVM() -> Never {
     } catch {
         fail("cannot set up the VM: \(error)")
     }
+    if settings.userShare != nil { ready["user_share_mode"] = settings.userShareWritable ? "rw" : "ro" }
     ready["event"] = "ready"
     emit(ready)
     let server = StdioServer { cmd, args in try host.handle(cmd, args) }

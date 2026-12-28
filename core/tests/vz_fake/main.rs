@@ -36,6 +36,8 @@ fn main() {
     type Test = (&'static str, fn());
     let tests: &[Test] = &[
         ("install_and_full_lifecycle", install_and_full_lifecycle),
+        ("desktop_folder_grants", desktop_folder_grants),
+        ("invalid_and_stale_folders", invalid_and_stale_folders),
         (
             "the_latest_macos_is_downloaded_once",
             the_latest_macos_is_downloaded_once,
@@ -837,4 +839,92 @@ fn check_says_what_is_missing() {
         let unnamed = VzBackend::with_config(VzConfig::default());
         assert!(unnamed.check().problem.unwrap().contains("Apple-silicon"));
     }
+}
+
+fn desktop_harness() -> Harness {
+    let mut h = harness();
+    let backend = VzBackend::with_config(config(h.tmp.path())).with_desktop_shares();
+    h.emu = Emulator::new(h.store.clone(), Box::new(backend));
+    h
+}
+
+fn desktop_folder_grants() {
+    let h = desktop_harness();
+    let d = h.installed();
+    let user = tempfile::Builder::new()
+        .prefix("Share space ")
+        .tempdir()
+        .unwrap();
+    let selected = user.path().canonicalize().unwrap();
+    assert!(h.emu.shared_folder(&d.id).unwrap().is_none());
+    for write in [false, true] {
+        let grant = h
+            .emu
+            .set_shared_folder(&d.id, Some(&selected), write)
+            .unwrap()
+            .unwrap();
+        assert_eq!(grant.path, selected);
+        assert_eq!(grant.writable, write);
+        h.emu.start(&d.id).unwrap();
+        assert!(h.emu.set_shared_folder(&d.id, None, false).is_err());
+        let mode = if write { "rw" } else { "ro" };
+        let args = std::fs::read_to_string(h.dir(&d).join("fake-share")).unwrap();
+        assert_eq!(args, format!("{mode} {}", selected.display()));
+        assert!(h.dir(&d).join("share/INSTALL.txt").exists());
+        h.emu.stop(&d.id).unwrap();
+    }
+    let duplicate = h.emu.duplicate(&d.id, "Private", &|_| {}).unwrap();
+    assert!(h.emu.shared_folder(&duplicate.id).unwrap().is_none());
+    // Headless clients never pick up the desktop's saved grant.
+    let other = Emulator::new(
+        h.store.clone(),
+        Box::new(VzBackend::with_config(config(h.tmp.path()))),
+    );
+    other.start(&d.id).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(h.dir(&d).join("fake-share")).unwrap(),
+        "none"
+    );
+    other.stop(&d.id).unwrap();
+    h.emu.snapshot(&d.id, "before").unwrap();
+    h.emu.set_shared_folder(&d.id, None, false).unwrap();
+    h.emu.restore_snapshot(&d.id, "before").unwrap();
+    h.emu.start(&d.id).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(h.dir(&d).join("fake-share")).unwrap(),
+        "none"
+    );
+    h.emu.stop(&d.id).unwrap();
+    assert!(user.path().is_dir());
+}
+
+fn invalid_and_stale_folders() {
+    let h = desktop_harness();
+    let d = h.installed();
+    let user = tempfile::Builder::new().prefix("User").tempdir().unwrap();
+    let folder = user.path().join("Personal");
+    std::fs::create_dir(&folder).unwrap();
+    for bad in [
+        h.tmp.path(),
+        h.dir(&d).as_path(),
+        h.tmp.path().parent().unwrap(),
+        Path::new("relative"),
+    ] {
+        assert!(h.emu.set_shared_folder(&d.id, Some(bad), false).is_err());
+    }
+    if let Some(base) = directories::BaseDirs::new() {
+        assert!(h
+            .emu
+            .set_shared_folder(&d.id, Some(base.home_dir()), false)
+            .is_err());
+    }
+    h.emu.set_shared_folder(&d.id, Some(&folder), true).unwrap();
+    std::fs::rename(&folder, user.path().join("old")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(h.tmp.path(), &folder).unwrap();
+    assert!(h.emu.start(&d.id).is_err());
+    assert!(h.emu.shared_folder(&d.id).unwrap().is_some());
+    h.emu.set_shared_folder(&d.id, None, false).unwrap();
+    h.emu.start(&d.id).unwrap();
+    h.emu.stop(&d.id).unwrap();
 }

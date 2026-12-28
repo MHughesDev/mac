@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { Device, SnapshotInfo, WindowSettings } from "../core";
 import { ZOOMS, type Zoom } from "../display/layout";
 import { inTauriWindow } from "../fullscreen";
@@ -15,7 +14,6 @@ export interface ToolbarProps {
   snapshots: SnapshotInfo[];
   busy: boolean;
   sharedFolder: string | null;
-  sharedFolderNote: string | null;
   guestClipboard: string;
   onPower: () => void;
   onReset: () => void;
@@ -26,7 +24,7 @@ export interface ToolbarProps {
   onToggleClipboardSync: (on: boolean) => void;
   onSendClipboard: () => void;
   onCopyFromGuest: () => void;
-  onPickFolder: (path: string | null) => void;
+  onPickFolder: (choose: boolean, writable?: boolean) => void;
   onZoom: (z: Zoom) => void;
   onFitWindow: () => void;
   onFullscreen: () => void;
@@ -98,11 +96,6 @@ export function Toolbar(p: ToolbarProps) {
   }, [panel]);
 
   const toggle = (next: Panel) => setPanel((cur) => (cur === next ? null : next));
-
-  const pickFolder = async () => {
-    const chosen = await openDialog({ directory: true, multiple: false, title: "Choose a folder to share" });
-    if (typeof chosen === "string") p.onPickFolder(chosen);
-  };
 
   return (
     <div ref={ref} role="toolbar" aria-label="Device toolbar" className="relative flex items-center gap-1 border-b border-zinc-800 bg-zinc-900 px-3 py-1.5">
@@ -194,27 +187,86 @@ export function Toolbar(p: ToolbarProps) {
 
       {panel === "folder" && p.device ? (
         <Popover left={420} title="Shared folder">
-          <p className="truncate text-sm" data-testid="shared-folder-path">
-            {p.sharedFolder ?? "No folder chosen"}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <Button onClick={pickFolder}>Choose folder...</Button>
-            <Button variant="ghost" disabled={!p.sharedFolder} onClick={() => p.onPickFolder(null)}>
-              Remove
-            </Button>
-          </div>
-          <p className="mt-3 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300" data-testid="shared-folder-note">
-            {p.sharedFolderNote ?? "Placeholder: the choice is saved, but the emulator cannot share a folder with the guest yet."}
-          </p>
+          <FolderPanel
+            key={p.device.id}
+            device={p.device}
+            path={p.sharedFolder}
+            writable={p.settings.writable_shares.includes(p.device.id)}
+            busy={p.busy}
+            pick={p.onPickFolder}
+          />
         </Popover>
       ) : null}
     </div>
   );
 }
 
+function FolderPanel({ device, path, writable, busy, pick }: {
+  device: Device;
+  path: string | null;
+  writable: boolean;
+  busy: boolean;
+  pick: ToolbarProps["onPickFolder"];
+}) {
+  // Every native picker starts with its own consent choice, including after cancellation.
+  const [allowChanges, setAllowChanges] = useState(false);
+  if (device.backend !== "vz") {
+    return (
+      <p data-testid="shared-folder-note" className="text-sm text-zinc-300">
+        This QEMU guest cannot mount a host folder. Folder sharing is available on Apple silicon.
+      </p>
+    );
+  }
+  const stopped = device.state === "stopped";
+  const canRemove = !!path && (stopped || device.state === "error");
+  return (
+    <>
+      <p className="break-all text-sm text-zinc-100" data-testid="shared-folder-path">
+        {path ?? "No folder chosen"}
+      </p>
+      {path && (
+        <p className="mt-1 text-xs text-zinc-300" data-testid="shared-folder-access">
+          {writable ? "Read and write" : "Read only"} · {device.spec.name}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-zinc-400" data-testid="shared-folder-note">
+        {!stopped && "Power off the device to choose a folder. "}
+        {path
+          ? "After startup, check /Volumes/My Shared Files/Shared in the guest. Removing access leaves your files in place."
+          : "Choose a dedicated folder. The guest will be able to read everything inside it."}
+      </p>
+      {stopped && (
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" disabled={busy} checked={allowChanges}
+            onChange={(e) => setAllowChanges(e.target.checked)} />
+          Allow the guest to edit and delete files in the next folder I choose
+        </label>
+      )}
+      <div className="mt-3 flex gap-2">
+        <Button
+          disabled={busy || !stopped}
+          variant={allowChanges ? "danger" : "primary"}
+          onClick={() => {
+            setAllowChanges(false);
+            pick(true, allowChanges);
+          }}
+        >
+          {allowChanges ? "Choose writable folder…" : "Choose folder…"}
+        </Button>
+        <Button variant="ghost" disabled={busy || !canRemove} onClick={() => {
+          setAllowChanges(false);
+          pick(false);
+        }}>
+          Remove
+        </Button>
+      </div>
+    </>
+  );
+}
+
 function Popover({ title, left, children }: { title: string; left: number; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className="absolute top-full z-30 mt-1 w-80 rounded-lg border border-zinc-700 bg-zinc-900 p-3 shadow-xl" style={{ left }}>
+    <section aria-label={title} className="absolute top-full z-30 mt-1 w-80 rounded-lg border border-zinc-700 bg-zinc-900 p-3 shadow-xl" style={{ left: `clamp(0px, ${left}px, 100% - 20rem)` }}>
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">{title}</h3>
       {children}
     </section>

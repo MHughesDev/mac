@@ -70,6 +70,18 @@ pub trait SetupFlow: Send + Sync {
         false
     }
 
+    /// Probe on this run's channel. Custom flows that do not talk to the
+    /// guest retain the original port-based callback.
+    fn finished_on(
+        &self,
+        emulator: &Emulator,
+        id: &DeviceId,
+        guest_token: &str,
+        channel: Option<guest::Channel>,
+    ) -> bool {
+        self.finished(emulator, id, guest_token, channel.map(|ch| ch.port))
+    }
+
     /// Takes the device's baseline once its setup is finished (the guest is provisioned with `guest_token`): what
     /// `reset` returns to. Called by [`Server::finish_setup`](super::server::Server::finish_setup).
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()>;
@@ -110,17 +122,22 @@ impl SetupFlow for QemuSetup {
         guest_token: &str,
         guest_channel: Option<u16>,
     ) -> bool {
-        let Some(port) = guest_channel else {
-            return false;
-        };
-        guest::call(
-            port,
+        self.finished_on(
+            _emulator,
+            _id,
             guest_token,
-            "health",
-            serde_json::json!({}),
-            Duration::from_secs(3),
+            guest_channel.map(guest::Channel::new),
         )
-        .is_ok()
+    }
+
+    fn finished_on(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        guest_token: &str,
+        channel: Option<guest::Channel>,
+    ) -> bool {
+        guest_ready(guest_token, channel)
     }
 
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
@@ -155,22 +172,80 @@ impl SetupFlow for VzSetup {
         guest_token: &str,
         guest_channel: Option<u16>,
     ) -> bool {
-        let Some(port) = guest_channel else {
-            return false;
-        };
-        guest::call(
-            port,
+        self.finished_on(
+            _emulator,
+            _id,
             guest_token,
-            "health",
-            serde_json::json!({}),
-            Duration::from_secs(3),
+            guest_channel.map(guest::Channel::new),
         )
-        .is_ok()
+    }
+
+    fn finished_on(
+        &self,
+        _emulator: &Emulator,
+        _id: &DeviceId,
+        guest_token: &str,
+        channel: Option<guest::Channel>,
+    ) -> bool {
+        guest_ready(guest_token, channel)
     }
 
     fn take_baseline(&self, emulator: &Emulator, id: &DeviceId, _guest_token: &str) -> Result<()> {
         emulator.snapshot(id, CLEAN_SNAPSHOT)?;
         let dir = emulator.store().device_dir(id)?;
         macos_emulator_core::backend::vz::mark_setup_done(&dir)
+    }
+}
+
+/// A successful RPC can still report a guest that is unable to do its work.
+/// Never seal that state as the clean reset baseline.
+fn guest_ready(token: &str, channel: Option<guest::Channel>) -> bool {
+    channel.is_some_and(|ch| {
+        ch.call(
+            token,
+            "health",
+            serde_json::json!({}),
+            Duration::from_secs(3),
+        )
+        .is_ok_and(|result| result["ok"] == true)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{Ipv4Addr, TcpListener};
+
+    #[test]
+    fn only_positive_guest_health_finishes_setup() {
+        for (result, ready) in [
+            (json!({"ok":false}), false),
+            (json!({"ok":"true"}), false),
+            (json!({}), false),
+            (json!({"ok":true}), true),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let channel = guest::Channel::new(listener.local_addr().unwrap().port());
+            let agent = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+                for (method, answer) in [
+                    ("hello", json!({"protocol":"devicelab-guest/1"})),
+                    ("health", result),
+                ] {
+                    let request: serde_json::Value =
+                        serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+                    assert_eq!(request["method"], method);
+                    writeln!(socket, "{}", json!({"id":request["id"],"result":answer})).unwrap();
+                }
+            });
+            assert_eq!(guest_ready("test-device", Some(channel)), ready);
+            agent.join().unwrap();
+        }
     }
 }

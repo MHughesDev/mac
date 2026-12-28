@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use super::{str_param, Inner, Req};
 use crate::devicelab_emu::catalog;
 use crate::devicelab_emu::device::{self, Applied, Dev, DevState, Display, Meta, PState, StopAsk};
+use crate::devicelab_emu::guest::Channel;
 use crate::devicelab_emu::setup::Setup;
 use crate::devicelab_emu::wire::{as_int, PResult, ProtoError};
 
@@ -685,16 +686,12 @@ impl Inner {
             std::thread::sleep(Duration::from_millis(500));
             for dev in self.all_devices() {
                 {
-                    let g = dev.lock();
+                    let mut g = dev.lock();
                     if g.state != PState::Running || g.busy {
                         continue;
                     }
                     if g.meta.setup == Setup::InProgress {
-                        self.probe_setup(
-                            &dev,
-                            g.guest_token.clone(),
-                            g.rt.as_ref().and_then(|r| r.guest_channel),
-                        );
+                        self.probe_setup(&dev, g.guest_token.clone(), g.guest_channel());
                     }
                 }
                 let Ok(Some(exit)) = self.emu.reconcile(&Self::core_id(&dev.id)) else {
@@ -729,7 +726,7 @@ impl Inner {
 
     /// Asks the setup flow, off the monitor's thread, whether the person has finished a device's setup; when so, takes
     /// the baseline and marks it `done`. At most one probe per device runs at a time, a few seconds apart.
-    fn probe_setup(self: &Arc<Self>, dev: &Arc<Dev>, token: String, channel: Option<u16>) {
+    fn probe_setup(self: &Arc<Self>, dev: &Arc<Dev>, token: String, channel: Option<Channel>) {
         if channel.is_none() || dev.probing.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -737,7 +734,10 @@ impl Inner {
         std::thread::spawn(move || {
             let cid = Self::core_id(&dev.id);
             let mut pause = Duration::from_secs(3);
-            if inner.setup_flow.finished(&inner.emu, &cid, &token, channel) {
+            if inner
+                .setup_flow
+                .finished_on(&inner.emu, &cid, &token, channel)
+            {
                 if let Err(e) = inner.finish_setup(&dev.id) {
                     inner.log(
                         Some(&dev.id),

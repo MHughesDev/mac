@@ -12,7 +12,6 @@ use serde_json::{json, Map, Value};
 use super::{Inner, Req};
 use crate::devicelab_emu::catalog;
 use crate::devicelab_emu::device::{Dev, DevState, Display, PState};
-use crate::devicelab_emu::guest::{self, Bridge};
 use crate::devicelab_emu::input::{self, PointerAction, Press};
 use crate::devicelab_emu::time;
 use crate::devicelab_emu::wire::{as_int, PResult, ProtoError};
@@ -201,17 +200,11 @@ impl Inner {
         if g.state != PState::Running {
             return Err(Self::state_error(&g, "open the guest bridge"));
         }
-        if g.bridge.is_none() {
-            let channel =
-                g.rt.as_ref()
-                    .and_then(|r| r.guest_channel)
-                    .ok_or_else(|| ProtoError::failed("the device has no guest channel"))?;
-            let bridge = Bridge::start(channel).map_err(|e| {
-                ProtoError::failed(format!("the guest bridge could not listen: {e}"))
-            })?;
-            g.bridge = Some(bridge);
-        }
-        let port = g.bridge.as_ref().map_or(0, |b| b.port);
+        let port = g
+            .guest_bridge()
+            .ok_or_else(|| ProtoError::failed("the device has no guest channel"))?
+            .listen()
+            .map_err(|e| ProtoError::failed(format!("the guest bridge could not listen: {e}")))?;
         Ok(json!({"transport": "vsock-lines", "host": "127.0.0.1", "port": port}))
     }
 
@@ -423,7 +416,7 @@ impl Inner {
             PState::Running => {}
             _ => return Err(Self::state_error(&g, "change its display")),
         }
-        let channel = g.rt.as_ref().and_then(|r| r.guest_channel);
+        let channel = g.guest_channel();
         let token = g.guest_token.clone();
         let live = self.frames_screen();
         self.run_blocking(&dev, g, rq, move |inner, dev| {
@@ -441,8 +434,7 @@ impl Inner {
                         vec![],
                     );
                 };
-                guest::call(
-                    channel,
+                channel.call(
                     &token,
                     "set_display_size",
                     json!({"width": w, "height": h}),
@@ -500,11 +492,11 @@ impl Inner {
         let url = valid_url(rq.p.get("url"))?;
         let id = Self::device_param(rq.p)?;
         let dev = self.find(&id)?;
-        let g = self.lock_idle(&dev, rq);
+        let mut g = self.lock_idle(&dev, rq);
         if g.state != PState::Running {
             return Err(Self::state_error(&g, "open a URL"));
         }
-        let channel = g.rt.as_ref().and_then(|r| r.guest_channel);
+        let channel = g.guest_channel();
         let token = g.guest_token.clone();
         self.run_blocking(&dev, g, rq, move |inner, _| {
             let Some(channel) = channel else {
@@ -513,7 +505,7 @@ impl Inner {
                     vec![],
                 );
             };
-            match guest::call(channel, &token, "open_url", json!({"url": url}), GUEST_CALL) {
+            match channel.call(&token, "open_url", json!({"url": url}), GUEST_CALL) {
                 Ok(_) => (Ok(json!({})), vec![]),
                 Err(why) => {
                     let why = inner.logs.redact(&why);
