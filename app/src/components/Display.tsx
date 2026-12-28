@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type Device,
   displayClose,
@@ -55,6 +55,8 @@ export function Display(p: DisplayProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // The canvas is reused across devices. Only a painted frame owns a capture.
+  const frameOwner = useRef<symbol | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [closedReason, setClosedReason] = useState("");
   const [fb, setFb] = useState({ w: 0, h: 0 });
@@ -120,9 +122,24 @@ export function Display(p: DisplayProps) {
     setCapturedState(false);
   }, [keyboard, releasePointer, sendActions, setCapturedState]);
 
-  // Connect while the device runs.
+  // Retire the previous screen before the browser can paint it under a different device.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` and `reconnects` are reconnect triggers.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    const clearFrame = () => {
+      frameOwner.current = null;
+      fbRef.current = { w: 0, h: 0 };
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+    const painted = () => {
+      if (frameOwner.current !== null) return;
+      frameOwner.current = Symbol();
+      setStatus("live");
+    };
+    clearFrame();
     if (!id || !running) {
       setStatus("idle");
       return;
@@ -154,13 +171,16 @@ export function Display(p: DisplayProps) {
             const { width: w, height: h } = image;
             if (w < 1 || h < 1 || w > 8192 || h > 8192) throw new Error("Invalid display dimensions");
             if (fbRef.current.w !== w || fbRef.current.h !== h || c.width !== w || c.height !== h) {
+              frameOwner.current = null;
               c.width = w;
               c.height = h;
               fbRef.current = { w, h };
               setFb({ w, h });
             }
-            ctx()?.drawImage(image, 0, 0);
-            setStatus("live");
+            const g = ctx();
+            if (!g) return;
+            g.drawImage(image, 0, 0);
+            painted();
           } finally {
             image.close();
           }
@@ -168,6 +188,7 @@ export function Display(p: DisplayProps) {
       } catch (error) {
         if (cancelled || closed) return;
         closed = true;
+        clearFrame();
         setClosedReason(errorText(error));
         setStatus("closed");
         release();
@@ -186,6 +207,8 @@ export function Display(p: DisplayProps) {
           void paintNative();
           break;
         case "size": {
+          // A resize clears the backing store. Wait for pixels before allowing a capture.
+          frameOwner.current = null;
           const c = canvasRef.current;
           if (c) {
             c.width = m.width;
@@ -193,12 +216,14 @@ export function Display(p: DisplayProps) {
           }
           fbRef.current = { w: m.width, h: m.height };
           setFb({ w: m.width, h: m.height });
-          setStatus("live");
+          setStatus("connecting");
           break;
         }
         case "frame": {
           const g = ctx();
-          if (g) g.putImageData(new ImageData(m.rgba as Uint8ClampedArray<ArrayBuffer>, m.w, m.h), m.x, m.y);
+          if (!g || !m.w || !m.h || m.x >= g.canvas.width || m.y >= g.canvas.height) break;
+          g.putImageData(new ImageData(m.rgba as Uint8ClampedArray<ArrayBuffer>, m.w, m.h), m.x, m.y);
+          painted();
           break;
         }
         case "cursor": {
@@ -225,6 +250,7 @@ export function Display(p: DisplayProps) {
           break;
         case "closed":
           closed = true;
+          clearFrame();
           heldButtons.current = 0;
           setStatus("closed");
           setClosedReason(m.reason);
@@ -236,11 +262,14 @@ export function Display(p: DisplayProps) {
       }
     }).catch((e) => {
       if (cancelled) return;
+      closed = true;
+      clearFrame();
       setStatus("closed");
       setClosedReason(errorText(e));
     });
     return () => {
       cancelled = true;
+      clearFrame();
       pending = null;
       void displayClose(id).catch(() => {});
     };
@@ -351,12 +380,15 @@ export function Display(p: DisplayProps) {
         if (!canvasRef.current || !boxRef.current) throw new Error("No guest display is open.");
         await fitGuestWindow(canvasRef.current, boxRef.current);
       },
-      screenshot: () =>
-        new Promise((resolve) => {
-          const c = canvasRef.current;
-          if (!c || fbRef.current.w === 0) return resolve(null);
-          c.toBlob(async (b) => resolve(b ? new Uint8Array(await b.arrayBuffer()) : null), "image/png");
-        }),
+      screenshot: async () => {
+        const c = canvasRef.current;
+        const owner = frameOwner.current;
+        if (!c || owner === null) return null;
+        const png = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, "image/png"));
+        if (!png || frameOwner.current !== owner) return null;
+        const bytes = await png.arrayBuffer();
+        return frameOwner.current === owner ? new Uint8Array(bytes) : null;
+      },
       sendClipboard: async () => {
         if (!id) return false;
         const text = await navigator.clipboard.readText();

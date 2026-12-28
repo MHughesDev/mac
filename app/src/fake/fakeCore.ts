@@ -71,6 +71,8 @@ export interface FakeCoreHandle {
   /** While true, a duplicate stops at 40% until `releaseDuplicate` is called (so a test can see the progress). */
   holdDuplicate: boolean;
   releaseDuplicate(): void;
+  /** Delay or fail a captured snapshot list to exercise out-of-order replies. */
+  beforeSnapshotReply?: (id: string) => Promise<void>;
   devices(): Device[];
 }
 
@@ -382,8 +384,11 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
           }
           throw `unknown action ${String(a.action)}`;
         }
-        case "list_snapshots":
-          return structuredClone(snapshots.get(a.id as string) ?? []);
+        case "list_snapshots": {
+          const list = structuredClone(snapshots.get(a.id as string) ?? []);
+          await handle.beforeSnapshotReply?.(a.id as string);
+          return list;
+        }
         case "save_snapshot": {
           const d = find(a.id as string);
           const name = (a.name as string).trim();

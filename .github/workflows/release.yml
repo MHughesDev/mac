@@ -14,16 +14,24 @@ name: Release
 #   macOS (Developer ID)    MACOS_SIGNING_P12 (base64 .p12 with the Application and Installer identities),
 #                           MACOS_SIGNING_P12_PASSWORD, MACOS_CODESIGN_IDENTITY, MACOS_INSTALLER_IDENTITY;
 #                           notarization with APPLE_NOTARY_APPLE_ID, APPLE_NOTARY_TEAM_ID, APPLE_NOTARY_PASSWORD
-# Without them every build succeeds unsigned (the README documents installing unsigned builds).
+# Without credentials development builds remain unsigned. Production mode requires all Apple credentials and
+# verifies signed, notarized artifacts before upload. See docs/apple-distribution-verification.md.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      require_apple_notarization:
+        description: Require Developer ID signatures and notarization on Apple artifacts (publishes nothing)
+        type: boolean
+        default: false
+        required: false
   pull_request:
     paths:
       - '.github/workflows/release.yml'
       - 'packaging/**'
       - 'agent/**'
+      - 'vz-helper/**'
       - 'app/**'
       - 'cli/**'
       - 'core/**'
@@ -45,6 +53,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       agent: ${{ steps.v.outputs.agent }}
+      apple_distribution: ${{ steps.apple.outputs.mode || 'development' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,10 +65,29 @@ jobs:
           version="$(packaging/version.sh $tag)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "agent=$(tr -d '[:space:]' < agent/VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Validate Apple signing configuration
+        id: apple
+        if: github.event_name != 'pull_request'
+        env:
+          REQUIRE_APPLE_NOTARIZATION: ${{ inputs.require_apple_notarization == true || vars.REQUIRE_APPLE_NOTARIZATION == 'true' }}
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+        run: |
+          args=()
+          if [[ "$REQUIRE_APPLE_NOTARIZATION" == true ]]; then args+=(--require-notarization); fi
+          mode="$(python3 packaging/apple_distribution.py mode "${args[@]}")"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Apple distribution mode: $mode"
       - name: The packaging scripts
         run: |
           for f in packaging/*.sh packaging/qemu/*.sh; do bash -n "$f"; done
-          python3 -m py_compile packaging/smoke_headless.py
+          python3 -m py_compile packaging/smoke_headless.py packaging/apple_distribution.py
+          PYTHONPATH=packaging python3 -m unittest discover -s packaging/tests
           # The release asset names the README documents are the ones the script expects.
           packaging/release-assets.sh names "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.agent }}" | while read -r n; do
             grep -qF "$(echo "$n" | sed "s/${{ steps.v.outputs.version }}/<version>/; s/${{ steps.v.outputs.agent }}/<agent version>/")" README.md \
@@ -89,8 +117,8 @@ jobs:
             bundles: dmg
             qemu: unix
           - id: macos-arm64
-            # Cross-built on an Intel runner (Apple-silicon runners are scarce); the app and vz-helper are arm64.
-            runs-on: macos-15-intel
+            # Run the installed Apple silicon programs on their native architecture.
+            runs-on: macos-15
             bundles: dmg
             qemu: none
             target: aarch64-apple-darwin
@@ -358,6 +386,9 @@ jobs:
           Write-Host "installed at the contract path, started headless, uninstalled"
       - name: Verify the dmg (install into ~/Applications, the contract path)
         if: runner.os == 'macOS'
+        env:
+          APPLE_DISTRIBUTION: ${{ needs.version.outputs.apple_distribution }}
+          APPLE_NOTARY_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
         run: |
           dmg="$PWD/dist/macOS-Emulator-$VERSION-${{ matrix.id }}.dmg"
           mnt="$RUNNER_TEMP/dmg"; mkdir -p "$mnt"
@@ -372,20 +403,26 @@ jobs:
           app="$HOME/Applications/macOS Emulator.app"
           test -x "$app/Contents/MacOS/macos-emulator"
           test -x "$app/Contents/MacOS/macos-emulator-app"
-          codesign -dv "$app" 2>&1 | head -5 || true
+          if [[ "$APPLE_DISTRIBUTION" != development ]]; then
+            python3 packaging/apple_distribution.py app "$app" --mode "$APPLE_DISTRIBUTION"
+          else
+            codesign -dv "$app" 2>&1 | head -5 || true
+          fi
           test -s "$app/Contents/Resources/agent/devicelab-guest-agent-$AGENT_VERSION-macos-universal.pkg"
           if [ "${{ matrix.qemu }}" = unix ]; then
             test -x "$app/Contents/Resources/qemu/bin/qemu-system-x86_64"
             test -f "$app/Contents/Resources/qemu/licenses/QEMU-COPYING-GPL-2.0.txt"
             python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION"
           else
-            # Apple silicon: built on an Intel runner, so it cannot run here. Check what it is instead.
+            # Verify the installed sidecar and helper without requesting a VM on a hosted runner.
+            test "$(uname -m)" = arm64
             test "$(lipo -archs "$app/Contents/MacOS/macos-emulator")" = "arm64"
             test "$(lipo -archs "$app/Contents/MacOS/macos-emulator-app")" = "arm64"
             test -x "$app/Contents/MacOS/vz-helper"
             test "$(lipo -archs "$app/Contents/MacOS/vz-helper")" = "arm64"
             codesign -d --entitlements - "$app/Contents/MacOS/vz-helper" 2>&1 | grep -q 'com.apple.security.virtualization'
             test ! -e "$app/Contents/Resources/qemu/bin"
+            python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION" --apple-silicon
           fi
           rm -rf "$app"
 
@@ -399,8 +436,8 @@ jobs:
   agent:
     # The guest agent .pkg, in the same release (agent/README.md, "Releases").
     needs: version
-    # An Intel runner: Apple-silicon runner capacity is scarce, and the universal build cross-compiles arm64 there.
-    runs-on: macos-15-intel
+    # The package still requires both slices. Exercise the arm64 slice on Apple silicon.
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       SIGN: ${{ github.event_name != 'pull_request' && secrets.MACOS_SIGNING_P12 != '' }}
@@ -452,12 +489,19 @@ jobs:
           INSTALLER_IDENTITY: ${{ env.SIGN == 'true' && secrets.MACOS_INSTALLER_IDENTITY || '' }}
         run: agent/packaging/build-pkg.sh "$AGENT_VERSION"
       - name: Verify the package and its checksum
+        env:
+          APPLE_DISTRIBUTION: ${{ needs.version.outputs.apple_distribution }}
+          APPLE_NOTARY_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
         run: |
           name="devicelab-guest-agent-$AGENT_VERSION-macos-universal"
           python3 agent/packaging/verify-pkg.py "agent/out/$name.pkg" --version "$AGENT_VERSION"
           (cd agent/out && shasum -a 256 -c "$name.pkg.sha256")
           pkgutil --payload-files "agent/out/$name.pkg"
-          pkgutil --check-signature "agent/out/$name.pkg" || echo "(unsigned)"
+          if [[ "$APPLE_DISTRIBUTION" != development ]]; then
+            python3 packaging/apple_distribution.py pkg "agent/out/$name.pkg" --mode "$APPLE_DISTRIBUTION"
+          else
+            pkgutil --check-signature "agent/out/$name.pkg" || echo "(unsigned)"
+          fi
       - name: Smoke test the packaged daemon
         run: |
           name="devicelab-guest-agent-$AGENT_VERSION-macos-universal"
@@ -553,8 +597,8 @@ jobs:
           retention-days: 30
 
   publish:
-    # Only a v* tag publishes. A pull request or a dispatch stops at the artifact above.
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    # Only a push of a v* tag publishes. A pull request or a dispatch stops at the artifact above.
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: [version, checksums]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -576,13 +620,19 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
           AGENT: ${{ needs.version.outputs.agent }}
+          APPLE_DISTRIBUTION: ${{ needs.version.outputs.apple_distribution }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
           {
             echo "macOS Emulator $VERSION."
             echo
-            echo "Install the file for your computer. Builds are unsigned unless noted below; the README says how to open them"
-            echo "(Windows SmartScreen, macOS Gatekeeper). Check a download with \`sha256sum -c SHA256SUMS\`."
+            echo "Install the file for your computer. Windows builds may be unsigned; see the README for development builds."
+            case "$APPLE_DISTRIBUTION" in
+              notarized) echo "The macOS apps and guest package passed Developer ID signature and stapled notarization checks." ;;
+              signed) echo "The macOS apps and guest package passed Developer ID signature checks; they are not notarized." ;;
+              development) echo "The macOS artifacts are development builds without verified Developer ID signing or notarization." ;;
+            esac
+            echo "Check a download with \`sha256sum -c SHA256SUMS\`."
             echo
             echo "| File | For |"
             echo "|---|---|"

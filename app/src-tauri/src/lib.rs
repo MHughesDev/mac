@@ -358,11 +358,11 @@ async fn display_open(
         if w == 0 || h == 0 || w > limits::DISPLAY_MAX || h > limits::DISPLAY_MAX {
             return Err("Invalid guest display dimensions".into());
         }
-        let subscription = emulator
-            .subscribe_frames(&device)
+        let desktop = emulator
+            .desktop_display(&device)
             .map_err(|e| e.to_string())?
             .ok_or("the display is not running")?;
-        let screen = display::Screen::native(emulator, device, subscription, move |bytes| {
+        let screen = display::Screen::native(desktop, move |bytes| {
             on_event.send(InvokeResponseBody::Raw(bytes)).is_ok()
         })?;
         state.displays.insert(&id, screen);

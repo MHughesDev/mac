@@ -172,7 +172,10 @@ impl VzBackend {
                     |_| {},
                 )
                 .map_err(|e| e.to_string())?;
-                if m.get("virtualization").and_then(Value::as_bool) == Some(false) {
+                if m.get("arm64").and_then(Value::as_bool) != Some(true) {
+                    return Err("vz-helper did not confirm an Apple-silicon host".into());
+                }
+                if m.get("virtualization").and_then(Value::as_bool) != Some(true) {
                     return Err(m
                         .get("reason")
                         .and_then(Value::as_str)
@@ -891,6 +894,22 @@ impl Backend for VzBackend {
 
     fn subscribe_frames(&self, device: &Device) -> Option<Subscription> {
         self.live_run(device).map(|r| r.frames.subscribe())
+    }
+
+    fn desktop_display(&self, device: &Device) -> Option<super::DesktopDisplay> {
+        let run = self.live_run(device)?;
+        // A delayed key-up belongs to this exact helper, even after a restart
+        // under the same device id. The window must not keep an old VM alive.
+        let original = Arc::downgrade(&run);
+        Some(super::DesktopDisplay {
+            subscription: run.frames.subscribe(),
+            input: Box::new(move |event| {
+                let run = original
+                    .upgrade()
+                    .ok_or_else(|| Error::backend(BACKEND, "the display session ended"))?;
+                send_input(&run.helper, event)
+            }),
+        })
     }
 
     fn screen_size(&self, device: &Device) -> Option<(u32, u32)> {

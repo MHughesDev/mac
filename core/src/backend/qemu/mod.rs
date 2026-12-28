@@ -66,9 +66,9 @@ use super::{
 };
 use crate::device::Device;
 use crate::error::{Error, Result};
-use crate::macos::fetch::Progress;
+use crate::macos::fetch::{Progress, ProgressSink};
 use crate::macos::osk::OskStore;
-use crate::macos::setup::SetupSignals;
+use crate::macos::setup::{SetupSignals, SetupState};
 use crate::macos::smbios::{OsEntropy, Smbios};
 use crate::macos::{opencore, provision, recovery};
 use crate::spec::ImageRef;
@@ -271,8 +271,14 @@ impl QemuBackend {
         Ok(qcow2)
     }
 
-    /// The files that make the disks a Mac: the identity, the OpenCore disk, the installer and the provisioning disk.
-    fn prepare_machine_files(&self, device: &Device, dir: &Path) -> Result<()> {
+    /// OpenCore and the persisted SMBIOS must describe the same new identity.
+    /// Duplicates have their own progress bar, separate from the setup wizard.
+    fn build_boot_disk(
+        &self,
+        device: &Device,
+        dir: &Path,
+        progress: Option<&ProgressSink>,
+    ) -> Result<()> {
         let img = self.img()?;
         let cache = self.cache_dir(dir);
         let prov = &self.config.provision;
@@ -284,18 +290,24 @@ impl QemuBackend {
         })?;
         fs::write(dir.join(SMBIOS_FILE), json).map_err(|e| Error::io(dir.join(SMBIOS_FILE), e))?;
 
-        let archives =
-            opencore::fetch_archives(&prov.manifest, &cache, prov.kexts, prov.progress.as_ref())?;
-        self.progress("provision", "OpenCore disk", 0, None);
+        let archives = opencore::fetch_archives(&prov.manifest, &cache, prov.kexts, progress)?;
+        if progress.is_some() {
+            self.progress("provision", "OpenCore disk", 0, None);
+        }
         opencore::build_disk(
             &archives,
             &smbios,
             (device.spec.display.width, device.spec.display.height),
             &img,
             &dir.join(OPENCORE_FILE),
-        )?;
+        )
+    }
 
+    fn prepare_machine_files(&self, device: &Device, dir: &Path) -> Result<()> {
+        self.build_boot_disk(device, dir, self.config.provision.progress.as_ref())?;
         if let ImageRef::Recovery { version } = &device.spec.image {
+            let img = self.img()?;
+            let cache = self.cache_dir(dir);
             let base = fs::canonicalize(self.recovery_qcow2(version, &cache, &img)?)
                 .map_err(|e| Error::io(&cache, e))?;
             let info = img.info(&base, Some("qcow2"))?;
@@ -305,7 +317,17 @@ impl QemuBackend {
         }
 
         self.progress("provision", "guest agent disk", 0, None);
-        let pkg = prov.agent_pkg.clone().or_else(|| find_agent_pkg(&cache));
+        self.build_provision_disk(device, dir)
+    }
+
+    fn build_provision_disk(&self, device: &Device, dir: &Path) -> Result<()> {
+        let img = self.img()?;
+        let pkg = self
+            .config
+            .provision
+            .agent_pkg
+            .clone()
+            .or_else(|| find_agent_pkg(&self.cache_dir(dir)));
         provision::build_disk(
             &device.guest_token,
             pkg.as_deref(),
@@ -744,7 +766,7 @@ impl Backend for QemuBackend {
         &self,
         _source: &Device,
         source_dir: &Path,
-        _copy: &Device,
+        copy: &Device,
         copy_dir: &Path,
         progress: &dyn Fn(f64),
     ) -> Result<()> {
@@ -762,12 +784,26 @@ impl Backend for QemuBackend {
             needed = needed.saturating_add(base_info.actual_size);
             next = base_info.backing_filename;
         }
+        let needs_setup = copy.setup != SetupState::Done;
+        let recovery = source_dir.join(INSTALLER_FILE);
+        if needs_setup {
+            // Flatten the installer overlay too, preserving setup changes.
+            needed = needed.saturating_add(img.info(&recovery, Some("qcow2"))?.virtual_size);
+        }
         fs::create_dir_all(copy_dir).map_err(|e| Error::io(copy_dir, e))?;
         crate::disk::ensure_space(copy_dir, needed)?;
         let made = [copy_dir.join(DISK_FILE), copy_dir.join(VARS_FILE)];
         let result = (|| {
-            img.convert_qcow2_copy(&disk, &made[0], &|f| progress(f * 0.99))?;
+            img.convert_qcow2_copy(&disk, &made[0], &|f| progress(f * 0.95))?;
             img.convert_qcow2_copy(&vars, &made[1], &|_| {})?;
+            self.build_boot_disk(copy, copy_dir, None)?;
+            if needs_setup {
+                img.convert_qcow2_copy(&recovery, &copy_dir.join(INSTALLER_FILE), &|f| {
+                    progress(0.95 + f * 0.04)
+                })?;
+                // Never inherit the source's provisioning token.
+                self.build_provision_disk(copy, copy_dir)?;
+            }
             // The copy's reset baseline: what it is now, taken offline as a fresh device's is after setup.
             self.offline_snapshot(copy_dir, SnapshotOp::Create, CLEAN_SNAPSHOT)?;
             progress(1.0);
