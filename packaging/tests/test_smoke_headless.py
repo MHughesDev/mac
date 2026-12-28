@@ -2,7 +2,8 @@
 import io
 import json
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 import smoke_headless as smoke
 
@@ -25,6 +26,40 @@ def reply(value, tail=b""):
 
 
 class SmokeTests(unittest.TestCase):
+    @patch("smoke_headless.subprocess.run")
+    def test_vz_probe_requires_a_consistent_native_helper(self, run):
+        valid = {"arm64": True, "version": "2", "virtualization": True, "save_restore": False}
+        probe = valid
+
+        def execute(args, **kwargs):
+            kwargs["stdout"].write(b"2\n" if args[1] == "--version" else json.dumps(probe).encode())
+            return Mock(returncode=0)
+
+        run.side_effect = execute
+        helper = Path("installed app/vz-helper")
+        for supported in (True, False):
+            probe = {**valid, "virtualization": supported}
+            self.assertIs(smoke.check_vz_helper(helper, {}), supported)
+        for probe in ({}, [], {**valid, "version": "old"}, {**valid, "arm64": False},
+                      {**valid, "virtualization": 0}, {**valid, "save_restore": None}):
+            with self.subTest(probe=probe), self.assertRaises(smoke.SmokeFailure):
+                smoke.check_vz_helper(helper, {})
+
+    @patch("smoke_headless.subprocess.run")
+    def test_vz_refusal_requires_expected_reason_and_no_ready_line(self, run):
+        reason = b"Virtualization framework is not available"
+
+        def execute(args, **kwargs):
+            kwargs["stderr"].write(message)
+            return Mock(returncode=status, stdout=out)
+
+        run.side_effect = execute
+        status, out, message = 1, b"", reason
+        smoke.check_vz_refusal("macos-emulator", {})
+        for status, out, message in ((0, b"", reason), (1, b"ready", reason), (1, b"", b"missing helper")):
+            with self.assertRaises(smoke.SmokeFailure):
+                smoke.check_vz_refusal("macos-emulator", {})
+
     def test_ready_must_be_loopback_with_an_integer_port(self):
         ready = {"protocol": smoke.PROTOCOL, "host": "127.0.0.1", "port": 12345}
         self.assertEqual(smoke.ready_port(ready), 12345)
@@ -42,6 +77,8 @@ class SmokeTests(unittest.TestCase):
     def test_catalog_matches_live_build(self):
         for backend in ("qemu", "vz"):
             self.assertEqual(smoke.check_hello(hello(backend), "1.0.0"), backend)
+        with self.assertRaises(smoke.SmokeFailure):
+            smoke.check_hello(hello("qemu"), "1.0.0", "vz")
         good = hello()
         for change in ({"protocol": "other"}, {"images": []}, {"images": [None]},
                        {"images": [{"arch": "x86_64", "os": {"family": "ios"}}]},

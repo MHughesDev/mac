@@ -51,6 +51,16 @@ fn say(v: Value) {
 pub fn main(args: Vec<String>) {
     match args.first().map(String::as_str) {
         Some("--version") => println!("fake"),
+        Some("probe") if scenario("probe_missing_support") => say(json!({"arm64": true})),
+        Some("probe") if scenario("probe_invalid_support") => {
+            say(json!({"arm64": true, "virtualization": "false"}))
+        }
+        Some("probe") if scenario("probe_intel") => {
+            say(json!({"arm64": false, "virtualization": true}))
+        }
+        Some("probe") if scenario("probe_unavailable") => {
+            say(json!({"arm64": true, "virtualization": false, "reason": "disabled"}))
+        }
         Some("probe") => say(json!({
             "version": "fake", "macos": "15.0", "arm64": true, "virtualization": true,
             "save_restore": !scenario("no_save_restore"),

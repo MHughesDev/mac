@@ -89,13 +89,13 @@ def request(stream: BinaryIO, number: int, method: str, params: dict, *, refused
     return reply["result"]
 
 
-def check_hello(result: dict, version: str) -> str:
+def check_hello(result: dict, version: str, expected_backend: str | None = None) -> str:
     product = result.get("emulator")
     if (result.get("protocol") != PROTOCOL or not isinstance(product, dict)
             or product.get("name") != "macos-emulator" or product.get("version") != version):
         raise SmokeFailure("Live emulator identity disagrees with --protocols")
     backend = product.get("backend")
-    if backend not in ("qemu", "vz"):
+    if backend not in ("qemu", "vz") or (expected_backend and backend != expected_backend):
         raise SmokeFailure("Unexpected Mac backend")
     arch, screen = ("arm64", "frames") if backend == "vz" else ("x86_64", "rfb")
     images = result.get("images")
@@ -111,7 +111,7 @@ def check_hello(result: dict, version: str) -> str:
     return backend
 
 
-def check_control(port: int, token: str, version: str, *, shutdown: bool) -> None:
+def check_control(port: int, token: str, version: str, *, shutdown: bool, expected_backend: str | None) -> None:
     address = ("127.0.0.1", port)
     # A failed hello must close only its own connection, leaving the server usable.
     with socket.create_connection(address, timeout=10) as conn, conn.makefile("rwb") as stream:
@@ -121,7 +121,7 @@ def check_control(port: int, token: str, version: str, *, shutdown: bool) -> Non
     for reconnect in (False, True):
         with socket.create_connection(address, timeout=10) as conn, conn.makefile("rwb") as stream:
             hello = request(stream, 1, "hello", {"protocol": PROTOCOL, "token": token})
-            current = check_hello(hello, version)
+            current = check_hello(hello, version, expected_backend)
             if reconnect and current != backend:
                 raise SmokeFailure("Backend changed on reconnect")
             backend = current
@@ -131,7 +131,8 @@ def check_control(port: int, token: str, version: str, *, shutdown: bool) -> Non
                 request(stream, 3, "shutdown", {})
 
 
-def check_launch(exe: str, version: str, env: dict[str, str], *, token_file: bool) -> None:
+def check_launch(exe: str, version: str, env: dict[str, str], *, token_file: bool,
+                 expected_backend: str | None) -> None:
     token = secrets.token_urlsafe(32)
     mode = "token file / shutdown" if token_file else "environment / stdin EOF"
     with tempfile.TemporaryDirectory(prefix="macos-emulator-smoke-") as tmp, tempfile.TemporaryFile() as log:
@@ -151,7 +152,7 @@ def check_launch(exe: str, version: str, env: dict[str, str], *, token_file: boo
                 port = ready_port(read_message(proc.stdout))
                 if token_file:
                     key.unlink()
-                check_control(port, token, version, shutdown=token_file)
+                check_control(port, token, version, shutdown=token_file, expected_backend=expected_backend)
                 # Keep stdin open for the explicit shutdown so EOF cannot hide a broken method.
                 if not token_file:
                     proc.stdin.close()
@@ -170,11 +171,52 @@ def check_launch(exe: str, version: str, env: dict[str, str], *, token_file: boo
     print(f"Headless authentication, catalog, empty list and reconnect passed ({mode})")
 
 
+def check_vz_helper(helper: Path, env: dict[str, str]) -> bool:
+    """Use the helper shipped beside the installed CLI, even on runners without virtualization."""
+    def invoke(arg: str) -> bytes:
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run([str(helper), arg], stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.DEVNULL, env=env, timeout=30)
+            output.seek(0)
+            data = output.read(65537)
+            if result.returncode or not data or len(data) > 65536:
+                raise SmokeFailure("Installed vz-helper did not respond normally")
+            return data
+
+    version = invoke("--version").strip()
+    try:
+        probe = json.loads(invoke("probe").decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise SmokeFailure("Invalid vz-helper probe JSON") from None
+    if (not version or not isinstance(probe, dict) or not isinstance(probe.get("version"), str)
+            or probe["version"].encode("utf-8") != version or probe.get("arm64") is not True
+            or type(probe.get("virtualization")) is not bool or type(probe.get("save_restore")) is not bool):
+        raise SmokeFailure("Inconsistent or incomplete vz-helper probe")
+    return probe["virtualization"]
+
+
+def check_vz_refusal(exe: str, env: dict[str, str]) -> None:
+    """A host without virtualization must fail before emitting a ready line."""
+    token = secrets.token_urlsafe(32)
+    with tempfile.TemporaryDirectory(prefix="macos-emulator-probe-") as tmp, tempfile.TemporaryFile() as log:
+        result = subprocess.run([exe, "--headless", "--data-dir", tmp], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=log, env={**env, TOKEN_ENV: token}, timeout=45)
+        log.seek(0)
+        diagnostics = log.read(65537)
+        if (result.returncode != 1 or result.stdout or len(diagnostics) > 65536 or token.encode() in diagnostics
+                or b"Virtualization framework is not available" not in diagnostics):
+            raise SmokeFailure("Expected the installed CLI to report unavailable virtualization before startup")
+    print("Host lacks virtualization. Helper probe and CLI refusal passed. No live control session.")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("exe")
     ap.add_argument("--version", required=True)
-    ap.add_argument("--no-start", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--no-start", action="store_true")
+    mode.add_argument("--apple-silicon", action="store_true",
+                      help="Check the adjacent vz-helper, then require a working session or explicit host refusal")
     args = ap.parse_args()
     if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true":
         check_windows_runtime(args.exe)
@@ -197,11 +239,15 @@ def main() -> int:
         if (info.get("name") != "macos-emulator" or info.get("protocols") != [PROTOCOL]
                 or info.get("version") != args.version or out.read(1)):
             raise SmokeFailure("Unexpected --protocols declaration")
+    if args.apple_silicon and not check_vz_helper(Path(args.exe).absolute().with_name("vz-helper"), env):
+        check_vz_refusal(args.exe, env)
+        return 0
     if args.no_start:
         print("Declaration checked only. No headless session requested.")
     else:
         for token_file in (False, True):
-            check_launch(args.exe, args.version, env, token_file=token_file)
+            check_launch(args.exe, args.version, env, token_file=token_file,
+                         expected_backend="vz" if args.apple_silicon else None)
     return 0
 
 

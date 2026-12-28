@@ -14,7 +14,8 @@ name: Release
 #   macOS (Developer ID)    MACOS_SIGNING_P12 (base64 .p12 with the Application and Installer identities),
 #                           MACOS_SIGNING_P12_PASSWORD, MACOS_CODESIGN_IDENTITY, MACOS_INSTALLER_IDENTITY;
 #                           notarization with APPLE_NOTARY_APPLE_ID, APPLE_NOTARY_TEAM_ID, APPLE_NOTARY_PASSWORD
-# Without credentials development builds remain unsigned. Production mode requires all Apple credentials and\n# verifies signed, notarized artifacts before upload. See docs/apple-distribution-verification.md.
+# Without credentials development builds remain unsigned. Production mode requires all Apple credentials and
+# verifies signed, notarized artifacts before upload. See docs/apple-distribution-verification.md.
 on:
   push:
     tags: ['v*']
@@ -30,6 +31,7 @@ on:
       - '.github/workflows/release.yml'
       - 'packaging/**'
       - 'agent/**'
+      - 'vz-helper/**'
       - 'app/**'
       - 'cli/**'
       - 'core/**'
@@ -420,9 +422,7 @@ jobs:
             test "$(lipo -archs "$app/Contents/MacOS/vz-helper")" = "arm64"
             codesign -d --entitlements - "$app/Contents/MacOS/vz-helper" 2>&1 | grep -q 'com.apple.security.virtualization'
             test ! -e "$app/Contents/Resources/qemu/bin"
-            python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION" --no-start
-            helper_version="$("$app/Contents/MacOS/vz-helper" --version)"
-            test -n "$helper_version"
+            python3 packaging/smoke_headless.py "$app/Contents/MacOS/macos-emulator" --version "$VERSION" --apple-silicon
           fi
           rm -rf "$app"
 

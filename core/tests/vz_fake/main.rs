@@ -878,6 +878,19 @@ fn check_says_what_is_missing() {
         c.problem.unwrap().contains("vz-helper"),
         "a missing helper is named"
     );
+    for (scenario, reason) in [
+        ("probe_missing_support", "Virtualization"),
+        ("probe_invalid_support", "Virtualization"),
+        ("probe_intel", "Apple-silicon"),
+        ("probe_unavailable", "disabled"),
+    ] {
+        std::env::set_var("FAKE_VZ_SCENARIO", scenario);
+        let backend = VzBackend::with_config(config(Path::new("/tmp")));
+        let check = backend.check();
+        assert!(check.problem.unwrap().contains(reason), "{scenario}");
+        assert_eq!(check.live_snapshots, None);
+    }
+    std::env::remove_var("FAKE_VZ_SCENARIO");
     let fine = VzBackend::with_config(config(Path::new("/tmp")));
     let c = fine.check();
     assert_eq!(c.problem, None);
