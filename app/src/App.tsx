@@ -79,7 +79,7 @@ export function App() {
   const [wizardShown, setWizardShown] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [captured, setCaptured] = useState(false);
-  const [guestClip, setGuestClip] = useState("");
+  const [guestClip, setGuestClip] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateNotice | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -242,9 +242,11 @@ export function App() {
     }
   };
 
-  const clip = async (f: () => Promise<boolean> | undefined, ok: string, none: string) => {
+  const clip = async (f: () => Promise<boolean | null> | undefined, ok: string, none: string) => {
     try {
-      say((await f()) ? ok : none);
+      const result = await f();
+      if (result === null) return say("Clipboard transfer cancelled because the display changed.");
+      say(result ? ok : none);
     } catch {
       say("The system refused clipboard access. Allow it for this window and try again.", "error");
     }
@@ -418,6 +420,7 @@ export function App() {
               handleRef={displayRef}
               epoch={epoch}
               onCapture={setCaptured}
+              onGuestClipboard={setGuestClip}
               onMessage={(t) => say(t, "error")}
               onPowerOn={() => device && void power(device)}
               empty={
@@ -585,17 +588,6 @@ export function App() {
           }}
         />
       ) : null}
-      <GuestClipboardSync onText={setGuestClip} handleRef={displayRef} active={view === "display"} />
     </div>
   );
-}
-
-/** Mirrors the guest's last copied text into the toolbar's clipboard panel. */
-function GuestClipboardSync({ onText, handleRef, active }: { onText: (t: string) => void; handleRef: React.RefObject<DisplayHandle | null>; active: boolean }) {
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => onText(handleRef.current?.guestClipboard() ?? ""), 500);
-    return () => clearInterval(t);
-  }, [onText, handleRef, active]);
-  return null;
 }

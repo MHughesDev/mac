@@ -13,7 +13,7 @@ export interface ToolbarProps {
   fullscreen: boolean;
   busy: boolean;
   sharedFolder: string | null;
-  guestClipboard: string;
+  guestClipboard: string | null;
   onPower: () => void;
   onReset: () => void;
   onSaveSnapshot: (name: string) => void;
@@ -131,7 +131,7 @@ export function Toolbar(p: ToolbarProps) {
       <span className="mx-1 h-8 w-px bg-zinc-800" />
       <ToolButton label="Snapshots" icon="snapshot" active={panel === "snapshots"} disabled={!p.device || !settled} onClick={() => toggle("snapshots")} />
       <ToolButton label="Screenshot" icon="shot" disabled={!running} onClick={p.onScreenshot} />
-      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running || p.device?.backend === "vz"} title={p.device?.backend === "vz" ? "Clipboard sharing is unavailable on the Apple display" : undefined} onClick={() => toggle("clipboard")} />
+      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running || p.device?.backend === "vz" || p.guestClipboard === null} title={p.device?.backend === "vz" ? "Clipboard sharing is unavailable on the Apple display" : undefined} onClick={() => toggle("clipboard")} />
       <ToolButton label="Shared folder" icon="folder" active={panel === "folder"} disabled={!p.device} onClick={() => toggle("folder")} />
 
       <div className="ml-auto flex items-center gap-2">
@@ -205,7 +205,7 @@ export function Toolbar(p: ToolbarProps) {
           </label>
           <p className="mt-1 text-xs text-zinc-500">Text you copy on this computer is sent when you click the screen; text copied in macOS arrives here.</p>
           <div className="mt-3 flex gap-2">
-            <Button onClick={p.onSendClipboard}>Send to guest</Button>
+            <Button onClick={p.onSendClipboard} disabled={p.guestClipboard === null}>Send to guest</Button>
             <Button onClick={p.onCopyFromGuest} disabled={!p.guestClipboard}>
               Copy from guest
             </Button>
