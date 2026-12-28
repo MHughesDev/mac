@@ -32,6 +32,7 @@ export interface DisplayHandle {
 type Status = "idle" | "connecting" | "live" | "closed";
 
 export interface DisplayProps {
+  immersive: boolean;
   device: Device | null;
   settings: WindowSettings;
   zoom: Zoom;
@@ -115,16 +116,63 @@ export function Display(p: DisplayProps) {
       return;
     }
     let cancelled = false;
+    let closed = false;
+    let decoding = false;
+    let pending: Uint8Array | null = null;
     setStatus("connecting");
+    lastGuestText.current = "";
+    lastSentText.current = "";
     setClosedReason("");
     cursorShape.current = null;
     setHasCursor(false);
     const ctx = () => canvasRef.current?.getContext("2d") ?? null;
+    // Decode one native JPEG at a time. A slow webview keeps only the latest
+    // pending image, and an old session can never paint over a new guest.
+    const paintNative = async () => {
+      if (decoding) return;
+      decoding = true;
+      try {
+        while (pending && !cancelled && !closed) {
+          const blob = new Blob([new Uint8Array(pending)], { type: "image/jpeg" });
+          pending = null;
+          const image = await createImageBitmap(blob);
+          try {
+            const c = canvasRef.current;
+            if (cancelled || closed || !c) return;
+            const { width: w, height: h } = image;
+            if (w < 1 || h < 1 || w > 8192 || h > 8192) throw new Error("Invalid display dimensions");
+            if (fbRef.current.w !== w || fbRef.current.h !== h || c.width !== w || c.height !== h) {
+              c.width = w;
+              c.height = h;
+              fbRef.current = { w, h };
+              setFb({ w, h });
+            }
+            ctx()?.drawImage(image, 0, 0);
+            setStatus("live");
+          } finally {
+            image.close();
+          }
+        }
+      } catch (error) {
+        if (cancelled || closed) return;
+        closed = true;
+        setClosedReason(errorText(error));
+        setStatus("closed");
+        release();
+        void displayClose(id).catch(() => {});
+      } finally {
+        decoding = false;
+      }
+    };
     displayOpen(id, (data) => {
-      if (cancelled) return;
+      if (cancelled || closed) return;
       const m = decode(data);
       if (!m) return;
       switch (m.kind) {
+        case "jpeg":
+          pending = m.bytes;
+          void paintNative();
+          break;
         case "size": {
           const c = canvasRef.current;
           if (c) {
@@ -164,6 +212,7 @@ export function Display(p: DisplayProps) {
           }
           break;
         case "closed":
+          closed = true;
           setStatus("closed");
           setClosedReason(m.reason);
           if (keyboard.captured) {
@@ -179,9 +228,10 @@ export function Display(p: DisplayProps) {
     });
     return () => {
       cancelled = true;
+      pending = null;
       void displayClose(id).catch(() => {});
     };
-  }, [id, running, p.epoch, reconnects, keyboard, setCapturedState]);
+  }, [id, running, p.epoch, reconnects, keyboard, setCapturedState, release]);
 
   // The space the screen has, and the display's pixel ratio. (The box exists once there is a device.)
   const hasDevice = device !== null;
@@ -260,7 +310,7 @@ export function Display(p: DisplayProps) {
   };
 
   const syncClipboardToGuest = useCallback(async () => {
-    if (!id || !settingsRef.current.clipboard_sync) return;
+    if (!id || device?.backend === "vz" || !settingsRef.current.clipboard_sync) return;
     try {
       const text = await navigator.clipboard.readText();
       if (text && text !== lastSentText.current) {
@@ -270,7 +320,7 @@ export function Display(p: DisplayProps) {
     } catch {
       // The browser refused clipboard access; the manual buttons explain it.
     }
-  }, [id]);
+  }, [id, device?.backend]);
 
   const capture = useCallback(() => {
     if (keyboard.captured) return;
@@ -315,7 +365,8 @@ export function Display(p: DisplayProps) {
   return (
     <div
       ref={boxRef}
-      className="relative flex h-full w-full items-center justify-center overflow-auto bg-black/40"
+      className={cx("relative flex h-full w-full items-center justify-center", p.immersive ? "overflow-hidden bg-black" : "overflow-auto bg-black/40")}
+      style={p.immersive ? { backgroundColor: "#000" } : undefined}
       data-testid="display-area"
       data-status={status}
     >
@@ -329,7 +380,7 @@ export function Display(p: DisplayProps) {
         className={cx(
           "relative shrink-0 outline-none",
           live ? "block" : "hidden",
-          captured ? "ring-2 ring-sky-400" : "ring-1 ring-zinc-700",
+          p.immersive ? "overflow-hidden" : captured ? "ring-2 ring-sky-400" : "ring-1 ring-zinc-700",
         )}
         style={{ width: layout.cssW || undefined, height: layout.cssH || undefined }}
         onMouseDown={(e) => {
@@ -378,7 +429,7 @@ export function Display(p: DisplayProps) {
           className="pointer-events-none absolute"
           style={{ display: "none", imageRendering: layout.magnified ? "pixelated" : "auto" }}
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        {!p.immersive && <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <span
             data-testid="capture-hint"
             className={cx(
@@ -390,7 +441,7 @@ export function Display(p: DisplayProps) {
               ? `Keyboard captured. Press ${CHORD_LABEL[settings.release_chord]} to release.`
               : "Click the screen to capture the keyboard"}
           </span>
-        </div>
+        </div>}
       </div>
 
       {!live ? (

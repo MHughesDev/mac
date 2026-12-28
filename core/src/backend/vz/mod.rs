@@ -423,6 +423,33 @@ impl Backend for VzBackend {
         files::write_meta(dir, &VzMeta::default())
     }
 
+    fn installable_releases(&self, data_dir: &Path) -> Vec<super::MacosRelease> {
+        let folder = self
+            .config
+            .ipsw_dir
+            .clone()
+            .unwrap_or_else(|| data_dir.join("ipsw"));
+        let mut releases = vec![super::MacosRelease {
+            version: ipsw::LATEST.into(),
+            name: "(download from Apple)".into(),
+        }];
+        releases.extend(
+            ipsw::scan(&folder)
+                .into_iter()
+                .map(|image| super::MacosRelease {
+                    version: image.version,
+                    name: "(local IPSW)".into(),
+                }),
+        );
+        releases
+    }
+
+    fn finish_setup(&self, device: &Device, dir: &Path) -> Result<()> {
+        // The desktop stops the VM before confirmation, so this works without live save support.
+        self.snapshot(device, dir, CLEAN_SNAPSHOT)?;
+        mark_setup_done(dir)
+    }
+
     fn install(&self, device: &Device, dir: &Path, progress: Progress<'_>) -> Result<()> {
         let helper = self.helper_program()?;
         let ImageRef::Recovery { version } = &device.spec.image else {
@@ -1004,6 +1031,58 @@ fn send_input(helper: &HelperProcess, event: &InputEvent) -> Result<()> {
             }
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    #[test]
+    fn choices_match_the_restore_images_on_disk() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("ipsw");
+        let backend = VzBackend::with_config(VzConfig::default());
+        let versions = || {
+            backend
+                .installable_releases(data.path())
+                .into_iter()
+                .map(|r| r.version)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(versions(), ["latest"]);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("UniversalMac_15.2_24C101_Restore.ipsw"), b"x").unwrap();
+        assert_eq!(versions(), ["latest", "15.2"]);
+    }
+
+    #[test]
+    fn manual_confirmation_saves_a_stopped_baseline() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path();
+        files::write_meta(
+            dir,
+            &VzMeta {
+                installed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for name in [files::DISK, files::AUXILIARY] {
+            std::fs::write(dir.join(name), b"installed").unwrap();
+        }
+        let spec = crate::DeviceSpec::new("Test", BackendKind::Vz);
+        let mut device = Device::new(spec, BackendKind::Vz);
+        device.state = crate::DeviceState::Stopped;
+        VzBackend::with_config(VzConfig::default())
+            .finish_setup(&device, dir)
+            .unwrap();
+        assert!(files::read_meta(dir).setup_done);
+        assert!(
+            !files::read_snapshot(dir, CLEAN_SNAPSHOT)
+                .unwrap()
+                .includes_memory
+        );
     }
 }
 

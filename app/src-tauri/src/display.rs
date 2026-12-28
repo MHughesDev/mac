@@ -1,5 +1,4 @@
-//! The screen's path to the webview: one [`DisplaySession`] per open device, whose events become small binary
-//! messages on a Tauri channel (no JSON, no base64: a frame is a header and RGBA bytes).
+//! Each window receives binary messages from either an RFB session or a native frame subscription.
 //!
 //! Message layout, all integers big-endian, the first byte the kind:
 //!
@@ -8,19 +7,26 @@
 //! - `3` clipboard: the guest's text, UTF-8
 //! - `4` closed: the reason, UTF-8
 //! - `5` cursor: `hot_x u16, hot_y u16, w u16, h u16`, then `w * h * 4` bytes of RGBA (0x0: hide the pointer)
+//! - `6` complete JPEG picture from the Apple virtualization backend
 //!
 //! `app/src/display/protocol.ts` decodes the same layout.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use macos_emulator_core::{DisplayEvent, DisplaySession};
+use macos_emulator_core::backend::{InputEvent, KeyPress, PointerAction, PointerButton};
+use macos_emulator_core::frames::Subscription;
+use macos_emulator_core::{DeviceId, DisplayEvent, DisplaySession, Emulator};
 
 pub const KIND_SIZE: u8 = 1;
 pub const KIND_FRAME: u8 = 2;
 pub const KIND_CLIPBOARD: u8 = 3;
 pub const KIND_CLOSED: u8 = 4;
 pub const KIND_CURSOR: u8 = 5;
+const KIND_JPEG: u8 = 6;
 
 /// Encodes one event as a channel message.
 pub fn encode(event: &DisplayEvent) -> Vec<u8> {
@@ -66,15 +72,189 @@ fn text_message(kind: u8, text: &str) -> Vec<u8> {
     v
 }
 
+/// A native display has no RFB clipboard or socket. Keep its subscription inside
+/// this process so neither an endpoint nor a bearer token reaches the webview.
+pub enum Screen {
+    Rfb(Box<DisplaySession>),
+    Native {
+        emulator: Arc<Emulator>,
+        device: DeviceId,
+        buttons: Mutex<u8>,
+        stopped: Arc<AtomicBool>,
+    },
+}
+
+impl Screen {
+    pub fn native(
+        emulator: Arc<Emulator>,
+        device: DeviceId,
+        subscription: Subscription,
+        send: impl Fn(Vec<u8>) -> bool + Send + 'static,
+    ) -> Result<Self, String> {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::clone(&stopped);
+        std::thread::Builder::new()
+            .name("desktop-frames".into())
+            .spawn(move || {
+                let mut last = Instant::now();
+                while !cancel.load(Ordering::Acquire) {
+                    match subscription.frames.recv_timeout(Duration::from_millis(100)) {
+                        Ok(frame) => {
+                            if cancel.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let mut bytes = Vec::with_capacity(frame.jpeg.len() + 1);
+                            bytes.push(KIND_JPEG);
+                            bytes.extend_from_slice(&frame.jpeg);
+                            if !send(bytes) {
+                                break;
+                            }
+                            last = Instant::now();
+                        }
+                        Err(RecvTimeoutError::Timeout) if last.elapsed() < Duration::from_secs(15) => {}
+                        Err(reason) => {
+                            let message = match reason {
+                                RecvTimeoutError::Timeout => "No display frames received. Check Screen Recording access for vz-helper and reconnect.",
+                                RecvTimeoutError::Disconnected => "The virtual machine display stopped.",
+                            };
+                            send(text_message(KIND_CLOSED, message));
+                            break;
+                        }
+                    }
+                }
+                cancel.store(true, Ordering::Release);
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self::Native {
+            emulator,
+            device,
+            buttons: Mutex::new(0),
+            stopped,
+        })
+    }
+
+    fn close(&self) {
+        match self {
+            Self::Rfb(s) => s.close(),
+            Self::Native { stopped, .. } => stopped.store(true, Ordering::Release),
+        }
+    }
+
+    pub fn key(&self, keysym: u32, down: bool) -> Result<(), String> {
+        match self {
+            Self::Rfb(s) => s.key(keysym, down),
+            Self::Native {
+                emulator,
+                device,
+                stopped,
+                ..
+            } => {
+                if stopped.load(Ordering::Acquire) {
+                    return Err("The display is disconnected.".into());
+                }
+                emulator.send_input(
+                    device,
+                    &InputEvent::Key {
+                        keysym,
+                        press: if down { KeyPress::Down } else { KeyPress::Up },
+                        modifiers: vec![],
+                    },
+                )
+            }
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn pointer(&self, x: u16, y: u16, mask: u8) -> Result<(), String> {
+        match self {
+            Self::Rfb(s) => s.pointer(x, y, mask).map_err(|e| e.to_string()),
+            Self::Native {
+                emulator,
+                device,
+                buttons,
+                stopped,
+            } => {
+                let mut held = buttons.lock().unwrap_or_else(|e| e.into_inner());
+                pointer_events(&mut held, x, y, mask, |event| {
+                    if stopped.load(Ordering::Acquire) {
+                        return Err("The display is disconnected.".into());
+                    }
+                    emulator
+                        .send_input(device, &event)
+                        .map_err(|e| e.to_string())
+                })
+            }
+        }
+    }
+
+    pub fn cut_text(&self, text: &str) -> Result<(), String> {
+        match self {
+            Self::Rfb(s) => s.cut_text(text).map_err(|e| e.to_string()),
+            Self::Native { .. } => Err("Clipboard sharing is unavailable on this display.".into()),
+        }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        if let Self::Native { stopped, .. } = self {
+            stopped.store(true, Ordering::Release);
+        }
+    }
+}
+
+// The webview sends a complete RFB button mask, but native input takes transitions.
+// Advance the stored state only after the helper accepts each change.
+fn pointer_events(
+    held: &mut u8,
+    x: u16,
+    y: u16,
+    mask: u8,
+    mut send: impl FnMut(InputEvent) -> Result<(), String>,
+) -> Result<(), String> {
+    let pointer = |action, button, dy| InputEvent::Pointer {
+        action,
+        button,
+        x: x.into(),
+        y: y.into(),
+        dx: 0,
+        dy,
+        modifiers: vec![],
+    };
+    let changed = *held ^ mask;
+    // The native helper treats every non-right button as left. Never turn a middle click into a left click.
+    for (bit, button) in [(1, PointerButton::Left), (4, PointerButton::Right)] {
+        if changed & bit != 0 {
+            let action = if mask & bit == 0 {
+                PointerAction::Up
+            } else {
+                PointerAction::Down
+            };
+            send(pointer(action, button, 0))?;
+            *held ^= bit;
+        }
+    }
+    if mask & 24 != 0 {
+        send(pointer(
+            PointerAction::Scroll,
+            PointerButton::Left,
+            if mask & 8 != 0 { -1 } else { 1 },
+        ))?;
+    } else if changed & 5 == 0 {
+        send(pointer(PointerAction::Move, PointerButton::Left, 0))?;
+    }
+    Ok(())
+}
+
 /// The open screens, by device id.
 #[derive(Default)]
 pub struct Displays {
-    sessions: Mutex<HashMap<String, Arc<DisplaySession>>>,
+    sessions: Mutex<HashMap<String, Arc<Screen>>>,
 }
 
 impl Displays {
     /// Keeps `session` for `id`, closing the one it replaces.
-    pub fn insert(&self, id: &str, session: DisplaySession) {
+    pub fn insert(&self, id: &str, session: Screen) {
         let old = self
             .sessions
             .lock()
@@ -85,7 +265,7 @@ impl Displays {
         }
     }
 
-    pub fn get(&self, id: &str) -> Result<Arc<DisplaySession>, String> {
+    pub fn get(&self, id: &str) -> Result<Arc<Screen>, String> {
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -112,6 +292,46 @@ mod tests {
     use macos_emulator_core::rfb::Rect;
 
     use super::*;
+
+    #[test]
+    fn native_drag_scroll_release_and_failed_transitions() {
+        use PointerAction::{Down, Move, Scroll, Up};
+        use PointerButton::{Left, Right};
+        let mut held = 0;
+        let mut events = vec![];
+        for mask in [1, 1, 17, 0, 4, 0, 8] {
+            pointer_events(&mut held, 100, 50, mask, |event| {
+                let InputEvent::Pointer {
+                    action,
+                    button,
+                    x: 100,
+                    y: 50,
+                    dy,
+                    ..
+                } = event
+                else {
+                    panic!("unexpected pointer event")
+                };
+                events.push((action, button, dy));
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            events,
+            [
+                (Down, Left, 0),
+                (Move, Left, 0),
+                (Scroll, Left, 1),
+                (Up, Left, 0),
+                (Down, Right, 0),
+                (Up, Right, 0),
+                (Scroll, Left, -1)
+            ]
+        );
+        assert!(pointer_events(&mut held, 0, 0, 1, |_| Err("gone".into())).is_err());
+        assert_eq!(held, 0);
+    }
 
     #[test]
     fn messages_have_the_layout_the_frontend_decodes() {

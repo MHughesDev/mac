@@ -16,7 +16,7 @@ import type {
   SnapshotInfo,
   WindowSettings,
 } from "../core";
-import { encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED } from "../display/protocol";
+import { encodeFrame, encodeSize, encodeText, KIND_CLIPBOARD, KIND_CLOSED, KIND_JPEG } from "../display/protocol";
 import { arrowCursor, drawDesktop, type GuestScreenState } from "./desktop";
 
 const LIMITS: Limits = {
@@ -45,7 +45,7 @@ const MODELS = [
   { id: "MacBookPro16,1", name: "MacBook Pro 16-inch (2019)" },
 ];
 
-export type Scenario = "ready" | "first-run" | "slow" | "one-model";
+export type Scenario = "ready" | "first-run" | "first-run-vz" | "slow" | "one-model";
 
 export interface FakeCoreOptions {
   scenario: Scenario;
@@ -67,6 +67,7 @@ export interface FakeCoreHandle {
   guestCopy(text: string): void;
   /** Closes the open screen as if the VM had stopped. */
   dropScreen(): void;
+  nativeFrame(jpeg: Uint8Array): void;
   /** While true, a duplicate stops at 40% until `releaseDuplicate` is called (so a test can see the progress). */
   holdDuplicate: boolean;
   releaseDuplicate(): void;
@@ -127,16 +128,19 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
   const snapshots = new Map<string, SnapshotInfo[]>();
   const now = () => Math.floor(Date.now() / 1000);
   const slow = opts.scenario === "slow";
+  const vz = opts.scenario === "first-run-vz";
+  const fresh = opts.scenario === "first-run" || vz;
+  const backend = vz ? "vz" : "qemu";
 
   const add = (spec: DeviceSpec, state: Device["state"]): Device => {
-    const d: Device = { id: id(), spec, state, backend: "qemu", created_at: now() - 86400 };
+    const d: Device = { id: id(), spec, state, backend, setup: "done", created_at: now() - 86400 };
     devices.push(d);
     return d;
   };
   const runtimeFor = (d: Device): RuntimeView => ({
-    accelerator: slow ? "tcg" : "kvm",
+    accelerator: vz ? "vz" : slow ? "tcg" : "kvm",
     slow,
-    accelerator_reason: slow
+    accelerator_reason: vz ? "Apple Virtualization framework" : slow
       ? "No hypervisor is usable on this host, so QEMU emulates the CPU (TCG): macOS runs very slowly."
       : "KVM is available and /dev/kvm is writable.",
     applied: { cpus: d.spec.cpus, memory_mib: d.spec.memory_mib, disk_gib: d.spec.disk_gib },
@@ -150,7 +154,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     screen: true,
   });
 
-  if (opts.scenario !== "first-run") {
+  if (!fresh) {
     const a = add(newSpec("Sequoia dev", "15"), "running");
     a.spec.cpus = 6;
     a.spec.memory_mib = 16384;
@@ -168,13 +172,13 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     accelerator: "auto",
     clipboard_sync: true,
     check_updates: true,
-    setup_dismissed: opts.scenario !== "first-run",
+    setup_dismissed: !fresh,
     shared_folders: {},
   };
 
-  let osk = opts.scenario !== "first-run";
+  let osk = !fresh || vz;
   let install: SetupStatus["install"] = { phase: "idle", percent: null, message: "Nothing is installing." };
-  let installTimer: ReturnType<typeof setInterval> | undefined;
+  let releasePreparation: (() => void) | undefined;
 
   const setupStatus = (): SetupStatus => ({
     state:
@@ -234,6 +238,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
     autoInstall: true,
     setInstall(phase, percent, message) {
       install = { phase, percent, message: message ?? phase };
+      if (phase === "idle" || phase === "failed") releasePreparation?.();
     },
     guestCopy(text) {
       screen.clipboard = text;
@@ -242,6 +247,14 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
       paint(true);
     },
     dropScreen: () => closeScreen("the connection closed"),
+    nativeFrame(jpeg) {
+      if (tick) clearInterval(tick);
+      tick = undefined;
+      const packet = new Uint8Array(jpeg.length + 1);
+      packet[0] = KIND_JPEG;
+      packet.set(jpeg, 1);
+      send(packet);
+    },
     holdDuplicate: false,
     releaseDuplicate() {
       handle.holdDuplicate = false;
@@ -260,16 +273,16 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
 
   const appInfo = (): AppInfo => ({
     version: "0.1.0",
-    backend: "qemu",
+    backend,
     data_dir: opts.hostOs === "windows" ? "C:\\Users\\you\\AppData\\Roaming\\macos-emulator" : "/home/you/.local/share/macos-emulator",
     host_os: opts.hostOs,
     host_cpus: HOST_CPUS,
-    max_macos_major: 26,
+    max_macos_major: vz ? null : 26,
     // `one-model` is a backend with a short version list and a single Mac model, as the vz backend can be.
-    macos_versions: ALL_VERSIONS.slice(0, opts.scenario === "one-model" ? 3 : 5),
-    models: opts.scenario === "one-model" ? MODELS.slice(0, 1) : MODELS,
+    macos_versions: vz ? [{ version: "latest", name: "(download from Apple)" }, { version: "15.2", name: "(local IPSW)" }] : ALL_VERSIONS.slice(0, opts.scenario === "one-model" ? 3 : 5),
+    models: vz ? [{ id: "VirtualMac2,1", name: "Virtual Mac" }] : opts.scenario === "one-model" ? MODELS.slice(0, 1) : MODELS,
     unavailable_reason: null,
-    default_spec: { ...newSpec("macOS"), display: { width: 1920, height: 1080, hidpi: false } },
+    default_spec: { ...newSpec("macOS", vz ? "latest" : "26"), model: vz ? "VirtualMac2,1" : MODELS[0].id, display: { width: 1920, height: 1080, hidpi: false } },
     limits: LIMITS,
   });
 
@@ -285,7 +298,19 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
         case "create_device": {
           const spec = a.spec as DeviceSpec;
           validate(spec);
-          return structuredClone(add(spec, "stopped"));
+          if (fresh && spec.image.kind === "recovery") {
+            handle.setInstall("downloading", 0, "Downloading macOS from Apple");
+            if (!handle.autoInstall) {
+              await new Promise<void>((resolve) => (releasePreparation = resolve));
+              releasePreparation = undefined;
+              const result = setupStatus().install;
+              if (result.phase === "failed") throw result.message;
+            }
+            handle.setInstall("idle", null, "Ready to start the device.");
+          }
+          const created = add(spec, "stopped");
+          if (spec.image.kind === "recovery") created.setup = "required";
+          return structuredClone(created);
         }
         case "update_device": {
           const d = find(a.id as string);
@@ -333,6 +358,7 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
             case "start":
               if (d.state === "running") throw "cannot start a device that is running";
               d.state = "running";
+              if (d.setup === "required") d.setup = "in_progress";
               runtimes.set(d.id, runtimeFor(d));
               return null;
             case "stop":
@@ -480,21 +506,22 @@ export function installFakeCore(opts: FakeCoreOptions): FakeCoreHandle {
           osk = false;
           return null;
         case "setup_start_install": {
-          install = { phase: "downloading", percent: 0, message: "Downloading macOS recovery from Apple" };
-          if (installTimer) clearInterval(installTimer);
-          if (handle.autoInstall) {
-            installTimer = setInterval(() => {
-              const p = (install.percent ?? 0) + 10;
-              if (p >= 100 && install.phase === "installing") {
-                install = { phase: "done", percent: 100, message: "macOS is installed." };
-                clearInterval(installTimer);
-              } else if (p >= 100) {
-                install = { phase: "installing", percent: 0, message: "Installing macOS" };
-              } else {
-                install = { ...install, percent: p };
-              }
-            }, 150);
-          }
+          const d = find(a.id as string);
+          if (d.setup !== "required" || d.state !== "stopped") throw "device is not awaiting setup";
+          d.setup = "in_progress";
+          d.state = "running";
+          runtimes.set(d.id, runtimeFor(d));
+          return null;
+        }
+        case "setup_complete": {
+          const d = find(a.id as string);
+          if (d.setup !== "in_progress") throw "setup is not in progress";
+          d.state = "stopped";
+          d.setup = "done";
+          runtimes.delete(d.id);
+          if (screenFor === d.id) closeScreen("the VM stopped");
+          snapshots.set(d.id, [{ name: "clean", created_at: now(), includes_memory: false }]);
+          handle.setInstall("done", 100, "The clean snapshot was saved.");
           return null;
         }
         case "plugin:dialog|open":

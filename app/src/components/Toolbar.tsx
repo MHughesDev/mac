@@ -109,7 +109,7 @@ export function Toolbar(p: ToolbarProps) {
       <span className="mx-1 h-8 w-px bg-zinc-800" />
       <ToolButton label="Snapshots" icon="snapshot" active={panel === "snapshots"} disabled={!p.device || !settled} onClick={() => toggle("snapshots")} />
       <ToolButton label="Screenshot" icon="shot" disabled={!running} onClick={p.onScreenshot} />
-      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running} onClick={() => toggle("clipboard")} />
+      <ToolButton label="Clipboard" icon="clip" active={panel === "clipboard"} disabled={!running || p.device?.backend === "vz"} title={p.device?.backend === "vz" ? "Clipboard sharing is unavailable on the Apple display" : undefined} onClick={() => toggle("clipboard")} />
       <ToolButton label="Shared folder" icon="folder" active={panel === "folder"} disabled={!p.device} onClick={() => toggle("folder")} />
 
       <div className="ml-auto flex items-center gap-2">

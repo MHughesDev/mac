@@ -6,8 +6,10 @@ export const KIND_FRAME = 2;
 export const KIND_CLIPBOARD = 3;
 export const KIND_CLOSED = 4;
 export const KIND_CURSOR = 5;
+export const KIND_JPEG = 6;
 
 export type DisplayMessage =
+  | { kind: "jpeg"; bytes: Uint8Array }
   | { kind: "size"; width: number; height: number }
   | { kind: "frame"; x: number; y: number; w: number; h: number; rgba: Uint8ClampedArray }
   | { kind: "clipboard"; text: string }
@@ -29,6 +31,9 @@ export function decode(data: ArrayBuffer | ArrayBufferView | number[]): DisplayM
   if (b.length === 0) return null;
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   switch (b[0]) {
+    case KIND_JPEG:
+      if (b.length < 5 || b[1] !== 0xff || b[2] !== 0xd8) return null;
+      return { kind: "jpeg", bytes: b.subarray(1) };
     case KIND_SIZE:
       if (b.length < 5) return null;
       return { kind: "size", width: v.getUint16(1), height: v.getUint16(3) };

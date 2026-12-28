@@ -59,6 +59,19 @@ MACOS_EMULATOR_REAL_ASSETS=1 cargo test -p macos-emulator-core --test real_asset
 
 Not covered anywhere in CI: Apple's recovery servers, a real macOS install, and the guest agent's install. See `docs/macos-setup.md`, "Not verified here".
 
+## Desktop first boot
+
+Run `bun run test e2e/screen.spec.ts` from `app/` for the display checks. Chromium decodes a generated JPEG, reconnects after invalid image data, and checks the black margins on a wide screen. Confirm on a real host that a static screen stays connected, keyboard and pointer events reach the VM, the margins ignore clicks, and Esc restores windowed scale and releases held keys. Repeat after switching devices. On Apple silicon, also check the recovery message with Screen Recording denied and reconnect after granting access.
+
+Run `cargo test -p macos-emulator-core --lib` for the preparation, rollback, restore catalog and stopped baseline checks. From `app/`, run `bun run test e2e/setup.spec.ts` to exercise the interactive handoff in Chromium. The fake core holds preparation open, then yields the screen for keyboard input and manual confirmation. The Apple silicon case checks that the wizard offers the latest or a local IPSW and hides QEMU-specific settings.
+
+Before shipping, repeat the following checks with the installed desktop app on each supported Mac. Use a fresh data directory and a disposable device. Record the host model, OS and app versions, guest build, backend, time to first usable desktop, and result of each step.
+
+1. On Apple silicon, try a compatible download and a local IPSW separately. Grant the helper Screen Recording access. On an Intel Mac, use the [QEMU setup guide](docs/macos-setup.md).
+2. Interrupt a download. Check that retry works without leaving an extra device behind. Verify that preparation finishes before the first boot and that the wizard gives way to the guest screen.
+3. Interact with the guest, stop and reopen the device, then finish Setup Assistant. Cancel **Finish setup** once and verify that the VM stays running.
+4. Confirm **Stop and save**. Check for a stopped device with a disk-only `clean` snapshot. Restart the app and power on. Create a disposable file, then reset and confirm the desktop returns without that file or the installer.
+
 ## Installers and releases
 
 `.github/workflows/release.yml` runs on every pull request that touches the app, the core, the CLI, the agent or `packaging/`, on a dispatch and on a `v*` tag. Per OS it stages the pinned QEMU (`packaging/qemu/`, checksums in `pins.env`), checks that the staged QEMU runs (version, accelerators, q35, vmxnet3, user networking), builds the headless command and the installer with Tauri's bundler, and then **installs the installer on the runner and starts the installed headless command** (`packaging/smoke_headless.py`: `--protocols` says `devicelab-emu/1` and the version, then `--headless` with no QEMU on `PATH` must print its ready line and exit 0 when standard input closes, which it can only do with the bundled QEMU and firmware). Windows installs silently to `%LOCALAPPDATA%\Programs\macOS Emulator` and uninstalls again; Linux unpacks the `.deb` and the AppImage; macOS copies the app from the dmg to `~/Applications`. The `agent` job builds, checks and smoke-tests the guest agent `.pkg`. The `checksums` job writes `SHA256SUMS` and `packaging/release-assets.sh check` fails unless the release is exactly the documented files and the checksums verify. The update check's tests (`app/src-tauri/src/update.rs`, with a fake HTTP server) and the bundled-QEMU lookup (`core/src/bundled.rs`) are ordinary `cargo test` tests; `app/e2e/update.spec.ts` covers the notice.

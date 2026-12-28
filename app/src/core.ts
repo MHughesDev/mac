@@ -39,6 +39,7 @@ export interface Device {
   spec: DeviceSpec;
   state: DeviceState;
   backend: BackendKind;
+  setup: SetupState;
   created_at: number;
 }
 

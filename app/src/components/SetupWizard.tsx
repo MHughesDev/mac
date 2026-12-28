@@ -27,7 +27,8 @@ export interface WizardProps {
 }
 
 export function SetupWizard(p: WizardProps) {
-  const [step, setStep] = useState(p.setup.osk_stored ? 2 : 0);
+  const vz = p.info.backend === "vz";
+  const [step, setStep] = useState(vz ? 3 : p.setup.osk_stored ? 2 : 0);
   const [osk, setOsk] = useState("");
   const [accel, setAccel] = useState(p.settings.accelerator);
   const versions = p.info.macos_versions;
@@ -57,11 +58,11 @@ export function SetupWizard(p: WizardProps) {
     <Modal
       title="Set up macOS Emulator"
       wide
-      onClose={installing ? undefined : p.onClose}
+      onClose={busy ? undefined : p.onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={p.onClose} disabled={installing}>
-            {inst.phase === "done" ? "Close" : "Skip for now"}
+          <Button variant="ghost" onClick={p.onClose} disabled={busy}>
+            Skip for now
           </Button>
           {step > 0 && step < 3 ? (
             <Button onClick={() => setStep(step - 1)} disabled={busy}>
@@ -102,23 +103,30 @@ export function SetupWizard(p: WizardProps) {
               Continue
             </Button>
           ) : null}
-          {step === 3 && inst.phase !== "done" ? (
+          {step === 3 ? (
             <Button variant="primary" disabled={busy || installing} onClick={() => guard(() => p.onInstall(version))}>
-              {inst.phase === "failed" ? "Try again" : "Create device and install"}
+              {busy ? "Preparing device..." : error || inst.phase === "failed" ? "Try again" : "Create device and install"}
             </Button>
           ) : null}
         </>
       }
     >
-      <ol className="mb-5 flex items-center gap-2 text-xs" aria-label="Setup steps">
-        {STEPS.map((s, i) => (
-          <li key={s} aria-current={i === step ? "step" : undefined} className="flex items-center gap-2">
-            <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold ${i < step ? "bg-emerald-500 text-white" : i === step ? "bg-sky-500 text-white" : "bg-zinc-800 text-zinc-400"}`}>{i + 1}</span>
-            <span className={i === step ? "text-white" : "text-zinc-500"}>{s}</span>
-            {i < STEPS.length - 1 ? <span className="h-px w-6 bg-zinc-700" /> : null}
-          </li>
-        ))}
-      </ol>
+      {vz ? (
+        <p className="mb-4 text-sm text-zinc-300">
+          This Mac uses Apple’s Virtualization framework. Choose the latest compatible release or a local restore image (IPSW).
+          Allow Screen Recording for vz-helper when prompted. After installation, finish Setup Assistant in the device window.
+        </p>
+      ) : (
+        <ol className="mb-5 flex items-center gap-2 text-xs" aria-label="Setup steps">
+          {STEPS.map((s, i) => (
+            <li key={s} aria-current={i === step ? "step" : undefined} className="flex items-center gap-2">
+              <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold ${i < step ? "bg-emerald-500 text-white" : i === step ? "bg-sky-500 text-white" : "bg-zinc-800 text-zinc-400"}`}>{i + 1}</span>
+              <span className={i === step ? "text-white" : "text-zinc-500"}>{s}</span>
+              {i < STEPS.length - 1 ? <span className="h-px w-6 bg-zinc-700" /> : null}
+            </li>
+          ))}
+        </ol>
+      )}
 
       {p.setup.stub ? (
         <p data-testid="setup-stub" className="mb-4 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
@@ -150,7 +158,8 @@ export function SetupWizard(p: WizardProps) {
       {step === 2 ? (
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm text-zinc-300">How should macOS be accelerated?</legend>
-          {ACCEL_CHOICES.map((c) => (
+          <p className="text-xs text-zinc-400">Changes to the accelerator take effect when the app next starts.</p>
+          {ACCEL_CHOICES.filter((c) => !c.hosts || c.hosts.includes(p.info.host_os)).map((c) => (
             <label key={c.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${accel === c.id ? "border-sky-500 bg-sky-500/5" : "border-zinc-800 hover:border-zinc-700"}`}>
               <input type="radio" name="accel" className="mt-1" checked={accel === c.id} onChange={() => setAccel(c.id)} />
               <span>
@@ -167,10 +176,10 @@ export function SetupWizard(p: WizardProps) {
 
       {step === 3 ? (
         <div className="space-y-4">
-          {inst.phase === "idle" ? (
+          {!installing ? (
             <Field label="macOS version">
               {(id) => (
-                <select id={id} className={inputClass} value={version} onChange={(e) => setVersion(e.target.value)}>
+                <select id={id} className={inputClass} disabled={busy} value={version} onChange={(e) => setVersion(e.target.value)}>
                   {versions.map((v) => (
                     <option key={v.version} value={v.version}>
                       macOS {v.version} {v.name}
@@ -180,14 +189,15 @@ export function SetupWizard(p: WizardProps) {
               )}
             </Field>
           ) : null}
-          <div data-testid="install-state" data-phase={inst.phase}>
-            <div className="mb-1 flex items-center justify-between text-sm">
-              <span className="text-zinc-200">{inst.message}</span>
-              <SetupBadge setup={p.setup} />
+          {inst.phase !== "done" ? (
+            <div data-testid="install-state" data-phase={inst.phase}>
+              <div className="mb-1 flex items-center justify-between text-sm">
+                <span className="text-zinc-200">{inst.message}</span>
+                <SetupBadge setup={p.setup} />
+              </div>
+              <ProgressBar percent={installing ? inst.percent : 0} label="Install progress" />
             </div>
-            <ProgressBar percent={installing || inst.phase === "done" ? inst.percent : 0} label="Install progress" />
-          </div>
-          {inst.phase === "done" ? <p className="text-sm text-emerald-300">macOS is installed. Power the device on from the toolbar.</p> : null}
+          ) : null}
         </div>
       ) : null}
 
