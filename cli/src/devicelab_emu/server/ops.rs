@@ -453,19 +453,15 @@ impl Inner {
                     )
                 }
                 Ok(v) => {
-                    // The guest picks the nearest mode it has; what is reported is never more than was asked.
-                    let got_w = v
-                        .get("width")
-                        .and_then(as_int)
-                        .map_or(w, |n| (n.max(1) as u32).min(w));
-                    let got_h = v
-                        .get("height")
-                        .and_then(as_int)
-                        .map_or(h, |n| (n.max(1) as u32).min(h));
-                    let now = Display {
-                        width: got_w,
-                        height: got_h,
-                        scale,
+                    let Some(now) = applied_display(&v, asked) else {
+                        // The guest may already have changed modes. Drop the old input mapping.
+                        dev.lock().input = None;
+                        return (
+                            Err(ProtoError::failed(
+                                "the guest did not confirm a display within the requested size",
+                            )),
+                            vec![],
+                        );
                     };
                     let _ = inner
                         .emu
@@ -787,5 +783,47 @@ mod url_tests {
             assert_eq!(valid_url(Some(&v)).unwrap_err().code, "bad_params", "{v}");
         }
         assert!(valid_url(None).is_err());
+    }
+}
+
+/// The guest can select a smaller native mode. Never fabricate a size by
+/// clamping one axis or filling in a missing value from the request.
+fn applied_display(result: &Value, asked: Display) -> Option<Display> {
+    let dimension = |key: &str, max: u32| {
+        let value = u32::try_from(as_int(result.get(key)?)?).ok()?;
+        (1..=max).contains(&value).then_some(value)
+    };
+    Some(Display {
+        width: dimension("width", asked.width)?,
+        height: dimension("height", asked.height)?,
+        scale: asked.scale,
+    })
+}
+
+#[cfg(test)]
+mod display_reply_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_the_confirmed_mode_and_rejects_invalid_dimensions() {
+        let asked = Display {
+            width: 1600,
+            height: 1000,
+            scale: 2,
+        };
+        let actual = applied_display(&json!({"width":1440,"height":900}), asked).unwrap();
+        assert_eq!((actual.width, actual.height, actual.scale), (1440, 900, 2));
+        for reply in [
+            json!({}),
+            json!({"width":1600}),
+            json!({"width":false,"height":900}),
+            json!({"width":-1,"height":900}),
+            json!({"width":1600,"height":0}),
+            json!({"width":1601,"height":900}),
+            json!({"width":1440,"height":1001}),
+            json!({"width":4294967300_u64,"height":900}),
+        ] {
+            assert!(applied_display(&reply, asked).is_none());
+        }
     }
 }
